@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import { Researcher } from "../agents/researcher";
 import { VideoOrchestrator } from "../agents/orchestrator";
@@ -23,11 +24,11 @@ export interface PipelineResult {
 }
 
 export interface PipelineProgress {
-  step: "research" | "analyze" | "script" | "narrate" | "voice_clone" | "audio" | "render";
+  step: "research" | "analyze" | "script" | "narrate" | "voice_clone" | "audio" | "render" | "cleanup";
   message: string;
 }
 
-type ProgressCallback = (progress: PipelineProgress) => void;
+type ProgressCallback = (p: PipelineProgress) => void;
 
 export async function runPipeline(
   input: PipelineInput,
@@ -36,36 +37,35 @@ export async function runPipeline(
   const emit = (step: PipelineProgress["step"], message: string) =>
     onProgress?.({ step, message });
 
-  const researcher = new Researcher();
+  const researcher  = new Researcher();
   const orchestrator = new VideoOrchestrator();
-  const narrator = new Narrator();
-  const tts = new ElevenLabsService();
-  const renderer = new VideoRenderer(input.rendererOptions);
+  const narrator    = new Narrator();
+  const tts         = new ElevenLabsService();
+  const renderer    = new VideoRenderer(input.rendererOptions);
 
-  // 1. Research
-  emit("research", `Researching topic: ${input.topic}`);
+  // 1. Research → plain-text file content
+  emit("research", `Researching: ${input.topic}`);
   const researchOutput = await researcher.research(input.topic);
-  const fileContent = await researcher.toFileContent(researchOutput);
+  const fileContent    = await researcher.toFileContent(researchOutput);
 
-  // 2. Analyze style
-  emit("analyze", "Analyzing content structure and classifying style");
-  const { classification: style, rationale } =
-    await orchestrator.analyzeResearch(fileContent);
+  // 2. Classify style
+  emit("analyze", "Classifying content style");
+  const { classification: style, rationale } = await orchestrator.analyzeResearch(fileContent);
 
-  // 3. Generate script
-  emit("script", `Generating script in style: ${style}`);
+  // 3. Generate scene script
+  emit("script", `Generating script — style: ${style}`);
   const scenes = await orchestrator.generateScript(fileContent, style);
 
-  // 4. Narrate
+  // 4. Narrate scenes
   emit("narrate", `Narrating ${scenes.length} scenes`);
   const narration = await narrator.narrate(scenes, style);
 
   // 5. Clone voice
-  emit("voice_clone", `Cloning voice from: ${input.voiceSamplePath}`);
+  emit("voice_clone", `Cloning voice: ${input.voiceSamplePath}`);
   const voiceId = await tts.cloneUserVoice(input.voiceSamplePath, input.voiceName);
 
-  // 6. Generate audio per scene
-  emit("audio", `Generating audio for ${narration.lines.length} narration lines`);
+  // 6. Generate per-scene audio + collect timestamps
+  emit("audio", `Synthesising ${narration.lines.length} audio tracks`);
   const audioDir = path.join(input.outputDir, "audio");
   const audioPaths: string[] = [];
   const timestampsByScene = new Map<number, unknown>();
@@ -77,20 +77,19 @@ export async function runPipeline(
     timestampsByScene.set(line.sceneId, timestamps);
   }
 
-  // Align scenes to audio paths (narration lines may be reordered by sceneId)
-  const audioBySceneId = new Map(
-    narration.lines.map((l, i) => [l.sceneId, audioPaths[i]])
-  );
+  // Align audio paths to scene order
+  const audioBySceneId = new Map(narration.lines.map((l, i) => [l.sceneId, audioPaths[i]]));
   const orderedAudioPaths = scenes.map((s) => {
     const p = audioBySceneId.get(s.sceneId);
-    if (!p) throw new Error(`No audio generated for sceneId ${s.sceneId}`);
+    if (!p) throw new Error(`No audio for sceneId ${s.sceneId}`);
     return p;
   });
 
   // 7. Render
-  emit("render", `Rendering ${scenes.length} scenes to video`);
-  const scenesDir = path.join(input.outputDir, "scenes");
+  emit("render", `Rendering ${scenes.length} scenes`);
+  const scenesDir   = path.join(input.outputDir, "scenes");
   const finalOutput = path.join(input.outputDir, "final.mp4");
+
   const renderResult = await renderer.renderFull(
     scenes,
     orderedAudioPaths,
@@ -99,6 +98,21 @@ export async function runPipeline(
     narration,
     Object.fromEntries(timestampsByScene)
   );
+
+  // 8. Clean up per-scene MP4 artifacts
+  emit("cleanup", "Removing temporary scene files");
+  try {
+    const sceneFiles = scenes.map((s) => path.join(path.resolve(scenesDir), `scene_${s.sceneId}.mp4`));
+    for (const f of sceneFiles) {
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+    const resolvedScenesDir = path.resolve(scenesDir);
+    if (fs.existsSync(resolvedScenesDir) && fs.readdirSync(resolvedScenesDir).length === 0) {
+      fs.rmdirSync(resolvedScenesDir);
+    }
+  } catch {
+    // Non-fatal — final video already written
+  }
 
   return {
     topic: researchOutput.topic,

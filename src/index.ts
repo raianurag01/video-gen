@@ -1,41 +1,53 @@
 import path from "path";
+import fs from "fs";
+import { config } from "dotenv";
 import { runPipeline, PipelineInput, PipelineProgress } from "./pipeline";
 
-function usage(): void {
+// Load .env from project root
+config({ path: path.resolve(__dirname, "../.env") });
+
+function usage(): never {
   console.error(`
 Usage: ts-node src/index.ts [options]
 
 Required:
   --topic        <string>   Topic to research and generate a video about
-  --voice        <string>   Path to a local voice sample audio file
-  --output       <string>   Directory to write audio, scenes, and final video
+  --voice        <string>   Path to a local voice sample audio file (MP3/WAV)
+  --output       <string>   Directory to write audio and final video
 
 Optional:
   --voice-name   <string>   Label for the cloned voice  (default: "my-voice")
-  --avatar       <string>   Path to an avatar image file (optional)
+  --avatar       <string>   Path to an avatar image file
 `);
+  process.exit(1);
 }
 
-function parseArgs(argv: string[]): PipelineInput | null {
-  const args = argv.slice(2);
-  const get = (flag: string): string | undefined => {
-    const i = args.indexOf(flag);
-    return i !== -1 ? args[i + 1] : undefined;
-  };
+function getArg(args: string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  return i !== -1 && i + 1 < args.length ? args[i + 1] : undefined;
+}
 
-  const topic = get("--topic");
-  const voice = get("--voice");
-  const output = get("--output");
+function parseArgs(argv: string[]): PipelineInput {
+  const args  = argv.slice(2);
+  const topic = getArg(args, "--topic");
+  const voice = getArg(args, "--voice");
+  const output = getArg(args, "--output");
 
-  if (!topic || !voice || !output) return null;
+  if (!topic || !voice || !output) usage();
+
+  const resolvedVoice = path.resolve(voice!);
+  if (!fs.existsSync(resolvedVoice)) {
+    console.error(`Error: voice file not found: ${resolvedVoice}`);
+    process.exit(1);
+  }
 
   return {
-    topic,
-    voiceSamplePath: voice,
-    voiceName: get("--voice-name") ?? "my-voice",
-    outputDir: path.resolve(output),
+    topic: topic!,
+    voiceSamplePath: resolvedVoice,
+    voiceName: getArg(args, "--voice-name") ?? "my-voice",
+    outputDir: path.resolve(output!),
     rendererOptions: {
-      avatarPath: get("--avatar"),
+      avatarPath: getArg(args, "--avatar"),
     },
   };
 }
@@ -45,19 +57,24 @@ function onProgress(p: PipelineProgress): void {
   console.log(`[${ts}] [${p.step.padEnd(11)}] ${p.message}`);
 }
 
-async function main(): Promise<void> {
-  const input = parseArgs(process.argv);
-  if (!input) {
-    usage();
+function assertEnv(...keys: string[]): void {
+  const missing = keys.filter((k) => !process.env[k]);
+  if (missing.length) {
+    console.error(`Missing required environment variables: ${missing.join(", ")}`);
     process.exit(1);
   }
+}
+
+async function main(): Promise<void> {
+  assertEnv("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY");
+
+  const input = parseArgs(process.argv);
 
   console.log(`\nVideo Gen — topic: "${input.topic}"\n`);
 
-  try {
-    const result = await runPipeline(input, onProgress);
+  const result = await runPipeline(input, onProgress);
 
-    console.log(`
+  console.log(`
 Done.
   Style       : ${result.style}
   Rationale   : ${result.rationale}
@@ -66,10 +83,9 @@ Done.
   Output      : ${result.render.outputFile}
   Duration    : ${result.render.durationSeconds.toFixed(1)}s
 `);
-  } catch (err) {
-    console.error(`\nPipeline failed: ${(err as Error).message}`);
-    process.exit(1);
-  }
 }
 
-main();
+main().catch((err: Error) => {
+  console.error(`\nPipeline failed: ${err.message}`);
+  process.exit(1);
+});
