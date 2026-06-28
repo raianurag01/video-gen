@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080" />
+  <title>Video Gen Frame</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="stage">
+  <div id="avatar-wrap">
+    <div id="avatar-placeholder"></div>
+    <img id="avatar" alt="" style="display:none;" />
+  </div>
+  <div id="scene-label"></div>
+  <div id="subtitle-wrap">
+    <div id="subtitle-box">
+      <div id="subtitle-text"></div>
+    </div>
+  </div>
+</div>
+
+<audio id="narration" preload="auto"></audio>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ── Data ─────────────────────────────────────────────────────────── */
+  const data = window.VIDEO_DATA || {};
+  const scenes     = data.scenes     || [];
+  const narration  = data.narration  || { lines: [] };
+  const audioPath  = data.audioPath  || '';
+  const timestamps = data.timestamps || null;
+  const avatarPath = data.avatarPath || '';
+
+  /* ── Elements ─────────────────────────────────────────────────────── */
+  const audio       = document.getElementById('narration');
+  const avatarImg   = document.getElementById('avatar');
+  const avatarBg    = document.getElementById('avatar-placeholder');
+  const sceneLabel  = document.getElementById('scene-label');
+  const subtitleEl  = document.getElementById('subtitle-text');
+
+  /* ── Avatar ───────────────────────────────────────────────────────── */
+  if (avatarPath) {
+    avatarImg.src = avatarPath;
+    avatarImg.style.display = 'block';
+    avatarBg.style.display = 'none';
+  }
+
+  /* ── Build word-timestamp index ───────────────────────────────────── */
+  // timestamps shape: { characters: string[], character_start_times_seconds: number[], character_end_times_seconds: number[] }
+  // We group characters into words and track their time windows.
+  const wordTimings = [];
+
+  if (timestamps && timestamps.characters) {
+    const chars  = timestamps.characters;
+    const starts = timestamps.character_start_times_seconds;
+    const ends   = timestamps.character_end_times_seconds;
+
+    let buf = '';
+    let wStart = null;
+    let wEnd = null;
+
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      if (ch === ' ' || ch === '\n') {
+        if (buf.trim()) {
+          wordTimings.push({ word: buf.trim(), start: wStart, end: wEnd });
+        }
+        buf = '';
+        wStart = null;
+        wEnd = null;
+      } else {
+        if (wStart === null) wStart = starts[i];
+        wEnd = ends[i];
+        buf += ch;
+      }
+    }
+    if (buf.trim()) {
+      wordTimings.push({ word: buf.trim(), start: wStart, end: wEnd });
+    }
+  }
+
+  /* ── Scene / subtitle state ───────────────────────────────────────── */
+  // Build a flat word list from narration lines, with scene boundaries.
+  const allWords = [];
+  for (const line of narration.lines) {
+    const scene = scenes.find(s => s.sceneId === line.sceneId);
+    const words = line.plainText.split(/\s+/).filter(Boolean);
+    for (const w of words) {
+      allWords.push({ text: w, sceneId: line.sceneId, visualCue: scene ? scene.visualCue : '' });
+    }
+  }
+
+  // Match allWords to wordTimings by index (same word order).
+  const timedWords = allWords.map((w, i) => ({
+    ...w,
+    start: wordTimings[i] ? wordTimings[i].start : null,
+    end:   wordTimings[i] ? wordTimings[i].end   : null,
+  }));
+
+  let currentSceneId = null;
+  let spanEls = [];
+
+  function buildSubtitleDOM(sceneId) {
+    if (sceneId === currentSceneId) return;
+    currentSceneId = sceneId;
+
+    const line = narration.lines.find(l => l.sceneId === sceneId);
+    const scene = scenes.find(s => s.sceneId === sceneId);
+
+    sceneLabel.textContent = scene ? scene.visualCue : '';
+
+    if (!line) { subtitleEl.innerHTML = ''; spanEls = []; return; }
+
+    const words = line.plainText.split(/\s+/).filter(Boolean);
+    subtitleEl.innerHTML = words.map((w, i) =>
+      `<span class="word" data-idx="${i}">${w}</span>`
+    ).join(' ');
+    spanEls = Array.from(subtitleEl.querySelectorAll('.word'));
+  }
+
+  function highlightWord(currentTime) {
+    // Find the active word by time
+    let activeGlobalIdx = -1;
+    for (let i = 0; i < timedWords.length; i++) {
+      const tw = timedWords[i];
+      if (tw.start !== null && tw.end !== null) {
+        if (currentTime >= tw.start && currentTime <= tw.end) {
+          activeGlobalIdx = i;
+          break;
+        }
+      }
+    }
+
+    if (activeGlobalIdx === -1) return;
+    const activeWord = timedWords[activeGlobalIdx];
+
+    // Switch scene DOM if needed
+    buildSubtitleDOM(activeWord.sceneId);
+
+    // Count the word's index within its scene
+    let withinScene = 0;
+    for (let i = 0; i < activeGlobalIdx; i++) {
+      if (timedWords[i].sceneId === activeWord.sceneId) withinScene++;
+    }
+
+    spanEls.forEach((el, i) => {
+      if (i === withinScene) el.classList.add('active');
+      else el.classList.remove('active');
+    });
+  }
+
+  /* ── Audio ────────────────────────────────────────────────────────── */
+  if (audioPath) {
+    // audioPath is an absolute file path; convert to file:// URL for the browser
+    const fileUrl = audioPath.startsWith('file://')
+      ? audioPath
+      : 'file:///' + audioPath.replace(/\\/g, '/');
+    audio.src = fileUrl;
+  }
+
+  // Prime first scene
+  if (scenes.length > 0) buildSubtitleDOM(scenes[0].sceneId);
+
+  audio.addEventListener('timeupdate', function () {
+    highlightWord(audio.currentTime);
+  });
+
+  audio.addEventListener('ended', function () {
+    console.log('RENDER_COMPLETE');
+  });
+
+  audio.addEventListener('canplaythrough', function () {
+    audio.play().catch(function (err) {
+      // Autoplay blocked — signal complete anyway so Playwright doesn't hang
+      console.warn('Autoplay blocked:', err.message);
+      console.log('RENDER_COMPLETE');
+    });
+  });
+
+  // Fallback: if audio never loads, complete after a generous timeout
+  setTimeout(function () {
+    if (!audio.ended) {
+      console.log('RENDER_COMPLETE');
+    }
+  }, 300000);
+})();
+</script>
+</body>
+</html>
