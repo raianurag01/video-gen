@@ -243,19 +243,36 @@ html, body {
 .word {
   display: inline-block;
   transform-origin: center bottom;
-  transition:
-    color       100ms ease,
-    transform   100ms ease,
-    text-shadow 100ms ease;
-  will-change: transform, color;
+  transition: transform 100ms ease;
+  will-change: transform;
 }
 
 .word-active {
-  color: var(--word-active-color);
+  --word-progress: 0%;
+  background: linear-gradient(
+    to right,
+    var(--word-active-color) var(--word-progress),
+    var(--subtitle-color)    var(--word-progress)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
   transform: scale(1.15);
-  text-shadow:
-    0 0 18px var(--word-active-glow1),
-    0 0 40px var(--word-active-glow2);
+  filter:
+    drop-shadow(0 0 10px var(--word-active-glow1))
+    drop-shadow(0 0 24px var(--word-active-glow2));
+}
+
+@keyframes chunk-pop {
+  0%   { transform: scale(0.93) translateY(8px); opacity: 0.65; }
+  55%  { transform: scale(1.05) translateY(-2px); opacity: 1;   }
+  80%  { transform: scale(0.98) translateY(0);                   }
+  100% { transform: scale(1)    translateY(0);                   }
+}
+
+#subtitle-text.chunk-pop {
+  animation: chunk-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 /* ── Scene label ──────────────────────────────────────────────────── */

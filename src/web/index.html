@@ -104,44 +104,108 @@
 
   const maxTime = timedWords.reduce((m, w) => w.end !== null ? Math.max(m, w.end) : m, 0);
 
-  /* ── Subtitle DOM ─────────────────────────────────────────────────── */
-  let currentSceneId = null;
-  let spanEls        = [];
+  /* ── Phrase chunks (max 3 words, scene-bounded) ───────────────────── */
+  const phraseChunks     = [];
+  const wordChunkIdx     = new Array(timedWords.length).fill(-1);
+  const phraseChunkStart = [];
 
-  function buildSubtitleDOM(sceneId) {
-    if (sceneId === currentSceneId) return;
-    currentSceneId = sceneId;
-    const line  = narration.lines.find(l => l.sceneId === sceneId);
-    const scene = scenes.find(s => s.sceneId === sceneId);
-    sceneLabel.textContent = scene ? scene.visualCue : '';
-    if (!line) { subtitleEl.innerHTML = ''; spanEls = []; return; }
-    const words = line.plainText.split(/\s+/).filter(Boolean);
-    subtitleEl.innerHTML = words.map((w, i) =>
-      `<span class="word" data-idx="${i}">${w}</span>`
-    ).join(' ');
-    spanEls = Array.from(subtitleEl.querySelectorAll('.word'));
-  }
-
-  function highlightWord(currentTime) {
-    let activeGlobalIdx = -1;
-    for (let i = 0; i < timedWords.length; i++) {
-      const tw = timedWords[i];
-      if (tw.start !== null && tw.end !== null && currentTime >= tw.start && currentTime <= tw.end) {
-        activeGlobalIdx = i; break;
+  {
+    let i = 0;
+    while (i < timedWords.length) {
+      const sceneId = timedWords[i].sceneId;
+      const chunk   = [];
+      const startGi = i;
+      while (i < timedWords.length && timedWords[i].sceneId === sceneId && chunk.length < 3) {
+        wordChunkIdx[i] = phraseChunks.length;
+        chunk.push(timedWords[i]);
+        i++;
+      }
+      if (chunk.length > 0) {
+        phraseChunkStart.push(startGi);
+        phraseChunks.push(chunk);
       }
     }
-    if (activeGlobalIdx === -1) return;
-    const activeWord = timedWords[activeGlobalIdx];
-    buildSubtitleDOM(activeWord.sceneId);
-    let withinScene = 0;
-    for (let i = 0; i < activeGlobalIdx; i++) {
-      if (timedWords[i].sceneId === activeWord.sceneId) withinScene++;
+  }
+
+  /* ── Subtitle / chunk DOM ─────────────────────────────────────────── */
+  let currentSceneId  = null;
+  let currentChunkIdx = -1;
+  let spanEls         = [];
+
+  function buildChunkDOM(chunkIdx) {
+    if (chunkIdx === currentChunkIdx) return;
+    currentChunkIdx = chunkIdx;
+    const chunk   = phraseChunks[chunkIdx];
+    const sceneId = chunk[0].sceneId;
+
+    subtitleEl.innerHTML = chunk.map((tw, i) =>
+      `<span class="word" data-idx="${i}">${tw.text}</span>`
+    ).join(' ');
+    spanEls = Array.from(subtitleEl.querySelectorAll('.word'));
+
+    subtitleEl.classList.remove('chunk-pop');
+    void subtitleEl.offsetWidth;
+    subtitleEl.classList.add('chunk-pop');
+
+    if (sceneId !== currentSceneId) {
+      const scene = scenes.find(s => s.sceneId === sceneId);
+      sceneLabel.textContent = scene ? scene.visualCue : '';
+      currentSceneId = sceneId;
+      applyZoom(sceneId);
+      applyOverlay(sceneId);
     }
-    spanEls.forEach((el, i) => el.classList.toggle('word-active', i === withinScene));
   }
 
   /* ── Backdrop Engine ──────────────────────────────────────────────── */
   const W = 1080, H = 1920;
+
+  // Offscreen canvas — all draw functions render here; compositeFrame blits to main ctx
+  const offscreen   = document.createElement('canvas');
+  offscreen.width   = W;
+  offscreen.height  = H;
+  const octx        = offscreen.getContext('2d');
+
+  /* ── Emphasis glitch state ────────────────────────────────────────── */
+  const EMPHASIS_WORDS = new Set([
+    'breakthrough','collapse','explosive','insane','immediate',
+    'fail','failure','success','shocking','unbelievable','revolutionary',
+    'disaster','critical','massive','extreme','unstoppable','powerful',
+    'instant','viral','impossible','destroy','explode','crash','surge',
+  ]);
+
+  let emphasisActive  = false;
+  let emphasisMult    = 1;   // velocity multiplier; lerps to 1 when inactive
+  let glitchIntensity = 0;   // 0–1 chromatic split; lerps to 0 when inactive
+  const GLITCH_DECAY  = 300; // ms for full decay
+
+  function lerp(a, b, t) { return a + (b - a) * Math.min(t, 1); }
+
+  function compositeFrame(gi) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalAlpha               = 1;
+    ctx.globalCompositeOperation  = 'source-over';
+    ctx.drawImage(offscreen, 0, 0);
+    if (gi < 0.01) return;
+
+    const dx = (4 + Math.random() * 4) * gi;
+    const dy = (Math.random() - 0.5) * 3 * gi;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha              = gi * 0.55;
+    ctx.filter = 'saturate(400%) hue-rotate(-30deg)';
+    ctx.drawImage(offscreen, dx, dy);
+    ctx.filter = 'none';
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha              = gi * 0.45;
+    ctx.filter = 'saturate(400%) hue-rotate(150deg)';
+    ctx.drawImage(offscreen, -dx, -dy);
+    ctx.filter = 'none';
+    ctx.restore();
+  }
 
   // keyword classifiers
   const TECH_RE    = /\b(ai|code|open.source|wasm|webassembly|runtime|api|edge|server|cloud|module|compile|digital|tech|data|binary|cpu|gpu|byte|algorithm|software|hardware|function|deploy|package|framework|component|interface|network|compute)\b/i;
@@ -167,6 +231,7 @@
   }
 
   function drawGrid(t, pulse) {
+    const ctx = octx;
     ctx.clearRect(0, 0, W, H);
     // base background
     ctx.fillStyle = '#000a0a';
@@ -230,6 +295,7 @@
   const CONNECT_DIST = 220;
 
   function drawParticles(t, pulse) {
+    const ctx = octx;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#05040f';
     ctx.fillRect(0, 0, W, H);
@@ -305,6 +371,7 @@
   }
 
   function drawGradient(t, pulse) {
+    const ctx = octx;
     const cycleSpeed = 0.12 + pulse * 0.15;
     gradT = (gradT + cycleSpeed * 0.016) % 1;
     if (gradT < 0.016 * cycleSpeed) {
@@ -333,8 +400,8 @@
   }
 
   /* ── Backdrop clock (driven by master rAF tick) ───────────────────── */
-  let backdropT     = 0;   // seconds, increments each frame
-  let backdropPulse = 0;   // 0–1 intensity driven by word-progress
+  let backdropT     = 0;
+  let backdropPulse = 0;
 
   function setProgress(fraction) {
     if (timelineFill) timelineFill.style.width = (Math.min(fraction, 1) * 100).toFixed(2) + '%';
@@ -342,17 +409,28 @@
 
   function tickBackdrop(dtMs, progressFraction) {
     setProgress(progressFraction);
-    backdropT     += dtMs / 1000;
-    // pulse: sine wave biased by overall progress so energy builds over time
-    backdropPulse  = 0.3 + 0.7 * Math.abs(Math.sin(backdropT * 1.8)) * (0.4 + 0.6 * progressFraction);
+
+    // Emphasis: snap to 3× velocity + full glitch; lerp back to baseline over GLITCH_DECAY ms
+    if (emphasisActive) {
+      emphasisMult    = 3;
+      glitchIntensity = 1;
+    } else {
+      const t = dtMs / GLITCH_DECAY;
+      emphasisMult    = lerp(emphasisMult,    1, t);
+      glitchIntensity = lerp(glitchIntensity, 0, t);
+    }
+
+    backdropT    += (dtMs / 1000) * emphasisMult;
+    backdropPulse = 0.3 + 0.7 * Math.abs(Math.sin(backdropT * 1.8)) * (0.4 + 0.6 * progressFraction);
 
     const scene = scenes.find(s => s.sceneId === currentSceneId) || scenes[0];
-    const cue   = scene ? scene.visualCue : '';
-    const mode  = classifyCue(cue);
+    const mode  = classifyCue(scene ? scene.visualCue : '');
 
     if      (mode === 'grid')      drawGrid(backdropT, backdropPulse);
     else if (mode === 'particles') drawParticles(backdropT, backdropPulse);
     else                           drawGradient(backdropT, backdropPulse);
+
+    compositeFrame(glitchIntensity);
   }
 
   /* ── Playback ─────────────────────────────────────────────────────── */
@@ -378,9 +456,6 @@
     }
   }
 
-  // Patch buildSubtitleDOM to also trigger zoom on scene change
-  const _origBuild = buildSubtitleDOM;
-  // Override inline — redefine after original declaration
   /* ── B-roll overlay ──────────────────────────────────────────────── */
   let overlaySceneId = null;
 
@@ -393,7 +468,6 @@
     overlayEl.classList.remove('overlay-visible');
 
     if (broll) {
-      // Replace child img (or create one)
       let img = overlayEl.querySelector('img');
       if (!img) {
         img = document.createElement('img');
@@ -402,7 +476,6 @@
       }
       const src = broll.startsWith('file://') ? broll : 'file:///' + broll.replace(/\\/g, '/');
       img.src = src;
-      // Force reflow so transition fires from hidden state
       void overlayEl.offsetWidth;
       overlayEl.classList.add('overlay-visible');
     } else {
@@ -411,16 +484,7 @@
     }
   }
 
-  function buildSubtitleDOMWithZoom(sceneId) {
-    const prev = currentSceneId;
-    _origBuild(sceneId);
-    if (currentSceneId !== prev) {
-      applyZoom(sceneId);
-      applyOverlay(sceneId);
-    }
-  }
-
-  // Replace highlightWord's call target
+  /* ── Highlight + sub-word karaoke progress ────────────────────────── */
   function highlightWordAndZoom(currentTime) {
     let activeGlobalIdx = -1;
     for (let i = 0; i < timedWords.length; i++) {
@@ -429,18 +493,32 @@
         activeGlobalIdx = i; break;
       }
     }
-    if (activeGlobalIdx === -1) return;
-    const activeWord = timedWords[activeGlobalIdx];
-    buildSubtitleDOMWithZoom(activeWord.sceneId);
-    let withinScene = 0;
-    for (let i = 0; i < activeGlobalIdx; i++) {
-      if (timedWords[i].sceneId === activeWord.sceneId) withinScene++;
-    }
-    spanEls.forEach((el, i) => el.classList.toggle('word-active', i === withinScene));
+    if (activeGlobalIdx === -1) { emphasisActive = false; return; }
+
+    const chunkIdx = wordChunkIdx[activeGlobalIdx];
+    if (chunkIdx === -1) { emphasisActive = false; return; }
+
+    buildChunkDOM(chunkIdx);
+
+    const activeWord   = timedWords[activeGlobalIdx];
+    emphasisActive = EMPHASIS_WORDS.has(activeWord.text.toLowerCase().replace(/[^a-z]/g, ''));
+    const withinChunk  = activeGlobalIdx - phraseChunkStart[chunkIdx];
+    const dur          = (activeWord.end !== null && activeWord.start !== null)
+                           ? activeWord.end - activeWord.start : 0;
+    const pct = dur > 0
+      ? Math.min((currentTime - activeWord.start) / dur, 1)
+      : 1;
+
+    spanEls.forEach((el, i) => {
+      const isActive = i === withinChunk;
+      el.classList.toggle('word-active', isActive);
+      if (isActive) el.style.setProperty('--word-progress', (pct * 100).toFixed(1) + '%');
+    });
   }
 
-  if (scenes.length > 0) {
-    buildSubtitleDOM(scenes[0].sceneId);
+  if (phraseChunks.length > 0) {
+    buildChunkDOM(0);
+  } else if (scenes.length > 0) {
     applyZoom(scenes[0].sceneId);
     applyOverlay(scenes[0].sceneId);
   }

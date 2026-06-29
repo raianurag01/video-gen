@@ -56,12 +56,13 @@ export async function runMockPipeline(
   );
 
   const renderResult = await renderer.renderFull(
-    MOCK_SCENES,
+    MOCK_SCENES as any,
     audioPaths,
     scenesDir,
     silentOutputPath,
     MOCK_NARRATION,
-    timestampsMap
+    timestampsMap,
+    input.signal
   );
 
   return {

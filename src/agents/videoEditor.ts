@@ -1,4 +1,4 @@
-import { exec } from "child_process";
+import { spawn } from "child_process";
 import * as path from "path";
 
 const BGM_MAP: Record<string, string> = {
@@ -15,6 +15,32 @@ interface Scene {
   actionMarker: "zoom_in" | "zoom_out" | "none";
 }
 
+function spawnFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ffmpeg = process.env.FFMPEG_PATH ?? "ffmpeg";
+    const proc = spawn(ffmpeg, args, { stdio: "pipe", signal });
+
+    const stderr: Buffer[] = [];
+    proc.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+
+    proc.on("error", (err) => {
+      if ((err as NodeJS.ErrnoException).code === "ABORT_ERR") {
+        reject(new Error("ffmpeg aborted"));
+      } else {
+        reject(new Error(`ffmpeg error: ${err.message}`));
+      }
+    });
+
+    proc.on("close", (code) => {
+      if (code === 0 || code === null) {
+        resolve();
+      } else {
+        reject(new Error(`ffmpeg exited ${code}: ${Buffer.concat(stderr).toString().slice(-300)}`));
+      }
+    });
+  });
+}
+
 export class VideoEditorAgent {
   selectBgmTrack(style: string): string {
     const track = BGM_MAP[style];
@@ -27,15 +53,15 @@ export class VideoEditorAgent {
     voicePath: string,
     style: string,
     outputPath: string,
-    scenes: Scene[] = []
+    scenes: Scene[] = [],
+    signal?: AbortSignal
   ): Promise<string> {
-    const videoAbs  = path.resolve(silentVideoPath);
-    const voiceAbs  = path.resolve(voicePath);
-    const outAbs    = path.resolve(outputPath);
-    const bgmAbs    = path.resolve(this.selectBgmTrack(style));
-    const sfxAbs    = path.resolve(SFX_WHOOSH);
+    const videoAbs = path.resolve(silentVideoPath);
+    const voiceAbs = path.resolve(voicePath);
+    const outAbs   = path.resolve(outputPath);
+    const bgmAbs   = path.resolve(this.selectBgmTrack(style));
+    const sfxAbs   = path.resolve(SFX_WHOOSH);
 
-    // Compute cumulative start times (ms) for scenes with a zoom marker (index > 0)
     const sfxDelays: number[] = [];
     let cursor = 0;
     for (let i = 0; i < scenes.length; i++) {
@@ -47,14 +73,6 @@ export class VideoEditorAgent {
 
     const hasSfx = sfxDelays.length > 0;
 
-    // inputs: 0=video 1=voice 2=bgm [3=sfx if needed]
-    const inputs = [
-      `"${videoAbs}"`,
-      `"${voiceAbs}"`,
-      `-stream_loop -1 -i "${bgmAbs}"`,
-      ...(hasSfx ? [`-i "${sfxAbs}"`] : []),
-    ];
-
     const filterParts: string[] = [
       "[1:a]asplit=2[voice][voicetrig]",
       "[2:a][voicetrig]sidechaincompress=threshold=0.03:ratio=4:attack=100:release=300[ducked]",
@@ -64,51 +82,36 @@ export class VideoEditorAgent {
     let finalLabel = "mixed";
 
     if (hasSfx) {
-      // Build one delayed+mixed sfx chain per transition timestamp
-      const sfxInputIdx = 3;
       const delayedLabels: string[] = sfxDelays.map((ms, i) => {
         const label = `sfx${i}`;
-        filterParts.push(
-          `[${sfxInputIdx}:a]adelay=${ms}|${ms}[${label}]`
-        );
+        filterParts.push(`[3:a]adelay=${ms}|${ms}[${label}]`);
         return `[${label}]`;
       });
-
-      // amix the combined mix with all sfx tracks
-      const allInputs = `[mixed]${delayedLabels.join("")}`;
+      const allInputs  = `[mixed]${delayedLabels.join("")}`;
       const totalInputs = 1 + delayedLabels.length;
-      const weights = ["1", ...delayedLabels.map(() => "0.6")].join(" ");
-      filterParts.push(
-        `${allInputs}amix=inputs=${totalInputs}:weights=${weights}[final]`
-      );
+      const weights    = ["1", ...delayedLabels.map(() => "0.6")].join(" ");
+      filterParts.push(`${allInputs}amix=inputs=${totalInputs}:weights=${weights}[final]`);
       finalLabel = "final";
     }
 
     const filterComplex = filterParts.join(";");
 
-    const cmd = [
-      "ffmpeg -y",
-      `-i ${inputs[0]}`,
-      `-i ${inputs[1]}`,
-      inputs[2],
-      ...(hasSfx ? [inputs[3]] : []),
-      `-filter_complex "${filterComplex}"`,
-      `-map 0:v`,
-      `-map "[${finalLabel}]"`,
-      `-shortest`,
-      `-c:v copy`,
-      `-c:a aac`,
-      `"${outAbs}"`,
-    ].join(" ");
+    const args = [
+      "-y",
+      "-i", videoAbs,
+      "-i", voiceAbs,
+      "-stream_loop", "-1", "-i", bgmAbs,
+      ...(hasSfx ? ["-i", sfxAbs] : []),
+      "-filter_complex", filterComplex,
+      "-map", "0:v",
+      "-map", `[${finalLabel}]`,
+      "-shortest",
+      "-c:v", "copy",
+      "-c:a", "aac",
+      outAbs,
+    ];
 
-    return new Promise((resolve, reject) => {
-      exec(cmd, (error, _stdout, stderr) => {
-        if (error) {
-          reject(new Error(`ffmpeg failed: ${stderr || error.message}`));
-          return;
-        }
-        resolve(outAbs);
-      });
-    });
+    await spawnFfmpeg(args, signal);
+    return outAbs;
   }
 }

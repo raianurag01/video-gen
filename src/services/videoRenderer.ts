@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { execSync } from "child_process";
+import { spawn } from "child_process";
 import { chromium } from "playwright";
 import { z } from "zod";
 import type { NarrationOutput } from "../agents/narrator";
@@ -29,6 +29,37 @@ export interface RenderResult {
 const HTML_PATH = path.resolve(__dirname, "../web/index.html");
 const FFMPEG    = process.env.FFMPEG_PATH ?? "ffmpeg";
 
+function spawnFfmpeg(args: string[], signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, args, { stdio: "pipe", signal });
+    const stderr: Buffer[] = [];
+    proc.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+    proc.on("error", (err) => {
+      if ((err as NodeJS.ErrnoException).code === "ABORT_ERR") {
+        reject(new Error("ffmpeg aborted"));
+      } else {
+        reject(new Error(`ffmpeg error: ${err.message}`));
+      }
+    });
+    proc.on("close", (code) => {
+      if (code === 0 || code === null) resolve();
+      else reject(new Error(`ffmpeg exited ${code}: ${Buffer.concat(stderr).toString().slice(-300)}`));
+    });
+  });
+}
+
+function probeDuration(filePath: string): number {
+  try {
+    const { execSync } = require("child_process") as typeof import("child_process");
+    const out = execSync(
+      `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${filePath}"`
+    ).toString().trim();
+    return parseFloat(out) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export class VideoRenderer {
   private avatarPath: string;
 
@@ -42,7 +73,8 @@ export class VideoRenderer {
     outputDir: string,
     finalOutputPath: string,
     narration: NarrationOutput,
-    timestamps: unknown
+    timestamps: unknown,
+    signal?: AbortSignal
   ): Promise<RenderResult> {
     if (scenes.length !== audioPaths.length) {
       throw new Error("scenes and audioPaths must have the same length");
@@ -54,17 +86,13 @@ export class VideoRenderer {
     const scenePaths: string[] = [];
 
     for (let i = 0; i < scenes.length; i++) {
+      if (signal?.aborted) throw new Error("Render aborted");
       const sceneOut = path.join(resolvedDir, `scene_${scenes[i].sceneId}.mp4`);
-      await this.renderScene(
-        scenes[i],
-        audioPaths[i],
-        sceneOut,
-        narration,
-        timestamps,
-        scenes
-      );
+      await this.renderScene(scenes[i], audioPaths[i], sceneOut, narration, timestamps, scenes, signal);
       scenePaths.push(sceneOut);
     }
+
+    if (signal?.aborted) throw new Error("Render aborted");
 
     const finalResolved = path.resolve(finalOutputPath);
     const finalDir = path.dirname(finalResolved);
@@ -78,16 +106,13 @@ export class VideoRenderer {
         listFile,
         scenePaths.map(p => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n")
       );
-      execSync(
-        `"${FFMPEG}" -y -f concat -safe 0 -i "${listFile}" -c copy "${finalResolved}"`,
-        { stdio: "pipe" }
-      );
+      await spawnFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", finalResolved], signal);
       fs.unlinkSync(listFile);
     }
 
     return {
       outputFile: finalResolved,
-      durationSeconds: this.probeDuration(finalResolved),
+      durationSeconds: probeDuration(finalResolved),
       sceneCount: scenes.length,
     };
   }
@@ -98,12 +123,12 @@ export class VideoRenderer {
     outputPath: string,
     narration: NarrationOutput,
     timestamps: unknown,
-    allScenes: Scene[]
+    allScenes: Scene[],
+    signal?: AbortSignal
   ): Promise<void> {
     const resolvedAudio = path.resolve(audioPath);
-    if (!fs.existsSync(resolvedAudio)) {
-      throw new Error(`Audio not found: ${resolvedAudio}`);
-    }
+    if (!fs.existsSync(resolvedAudio)) throw new Error(`Audio not found: ${resolvedAudio}`);
+    if (signal?.aborted) throw new Error("Render aborted");
 
     const tmpDir = path.join(path.dirname(outputPath), `_tmp_scene_${scene.sceneId}`);
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
@@ -117,66 +142,62 @@ export class VideoRenderer {
     };
 
     const isMock = process.argv.includes("--mock");
-    const browser = await chromium.launch({ headless: !isMock, slowMo: isMock ? 50 : undefined });
-    const context = await browser.newContext({
-      viewport: { width: 1080, height: 1920 },
-      recordVideo: {
-        dir: tmpDir,
-        size: { width: 1080, height: 1920 },
-      },
+    const browser = await chromium.launch({
+      headless: !isMock,
+      slowMo:   isMock ? 50 : undefined,
     });
 
-    const page = await context.newPage();
+    // Abort handler: close browser immediately on cancellation
+    const abortHandler = async () => {
+      try { await browser.close(); } catch {}
+    };
+    signal?.addEventListener("abort", abortHandler, { once: true });
 
-    await page.addInitScript((data: unknown) => {
-      /* eslint-disable no-undef */
-      (globalThis as unknown as Record<string, unknown>).VIDEO_DATA = data;
-    }, videoData);
-
-    const renderComplete = new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error(`Scene ${scene.sceneId} render timed out`)), 360_000);
-      page.on("console", msg => {
-        if (msg.text() === "RENDER_COMPLETE") {
-          clearTimeout(timeout);
-          resolve();
-        }
+    try {
+      const context = await browser.newContext({
+        viewport: { width: 1080, height: 1920 },
+        recordVideo: { dir: tmpDir, size: { width: 1080, height: 1920 } },
       });
-    });
 
-    await page.goto(`file:///${HTML_PATH.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded" });
-    await renderComplete;
+      const page = await context.newPage();
 
-    // Pre-flight layout validation before capturing the frame
-    const layout = await validateVideoLayout(page);
-    if (!layout.success) {
+      await page.addInitScript((data: unknown) => {
+        (globalThis as unknown as Record<string, unknown>).VIDEO_DATA = data;
+      }, videoData);
+
+      const renderComplete = new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error(`Scene ${scene.sceneId} render timed out`)), 360_000);
+        signal?.addEventListener("abort", () => { clearTimeout(timeout); reject(new Error("Render aborted")); }, { once: true });
+        page.on("console", msg => {
+          if (msg.text() === "RENDER_COMPLETE") { clearTimeout(timeout); resolve(); }
+        });
+      });
+
+      await page.goto(`file:///${HTML_PATH.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded" });
+      await renderComplete;
+
+      if (signal?.aborted) { await context.close(); await browser.close(); throw new Error("Render aborted"); }
+
+      const layout = await validateVideoLayout(page);
+      if (!layout.success) {
+        await context.close();
+        await browser.close();
+        throw new Error(`Layout validation failed for scene ${scene.sceneId}:\n  ${layout.errors.join("\n  ")}`);
+      }
+
+      const silentMp4 = await page.video()!.path();
       await context.close();
       await browser.close();
-      throw new Error(
-        `Layout validation failed for scene ${scene.sceneId}:\n  ${layout.errors.join("\n  ")}`
+
+      await spawnFfmpeg(
+        ["-y", "-i", silentMp4, "-i", resolvedAudio,
+         "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+         "-c:a", "aac", "-b:a", "192k", "-shortest", outputPath],
+        signal
       );
-    }
-
-    const silentMp4 = await page.video()!.path();
-    await context.close();
-    await browser.close();
-
-    // Mux silent video with ElevenLabs audio
-    execSync(
-      `"${FFMPEG}" -y -i "${silentMp4}" -i "${resolvedAudio}" -c:v libx264 -preset fast -crf 23 -c:a aac -b:a 192k -shortest "${outputPath}"`,
-      { stdio: "pipe" }
-    );
-
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  }
-
-  private probeDuration(filePath: string): number {
-    try {
-      const out = execSync(
-        `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${filePath}"`
-      ).toString().trim();
-      return parseFloat(out) || 0;
-    } catch {
-      return 0;
+    } finally {
+      signal?.removeEventListener("abort", abortHandler);
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     }
   }
 }

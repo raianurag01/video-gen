@@ -12,6 +12,7 @@ export interface PipelineInput {
   voiceName: string;
   outputDir: string;
   rendererOptions?: RendererOptions;
+  signal?: AbortSignal;
 }
 
 export interface PipelineResult {
@@ -96,7 +97,8 @@ export async function runPipeline(
     scenesDir,
     finalOutput,
     narration,
-    Object.fromEntries(timestampsByScene)
+    Object.fromEntries(timestampsByScene),
+    input.signal
   );
 
   // 8. Clean up per-scene MP4 artifacts

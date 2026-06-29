@@ -4,6 +4,9 @@ import { config } from "dotenv";
 import { runPipeline, PipelineInput, PipelineProgress } from "./pipeline";
 import { runMockPipeline } from "./pipeline/mock";
 import { scaffoldLocalAssets } from "./test/setupAssets";
+import { JobQueueManager } from "./pipeline/queue";
+import { startServer } from "./server/index";
+import { startMcpServer } from "./mcp/index";
 
 // Load .env from project root
 config({ path: path.resolve(__dirname, "../.env") });
@@ -77,6 +80,26 @@ function assertEnv(...keys: string[]): void {
 }
 
 async function main(): Promise<void> {
+  const args      = process.argv.slice(2);
+  const queueTest = hasFlag(args, "--queue-test");
+  const server    = hasFlag(args, "--server");
+  const mcp       = hasFlag(args, "--mcp");
+
+  // In MCP mode parse args leniently — topic/output may be omitted
+  if (mcp) {
+    const voice  = getArg(args, "--voice") ?? "./samples/my-voice.mp3";
+    const output = getArg(args, "--output") ?? "./output";
+    const mock   = hasFlag(args, "--mock");
+    if (mock) await scaffoldLocalAssets();
+    startMcpServer({
+      voicePath:  path.resolve(voice),
+      outputBase: path.resolve(output),
+      mock,
+      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
+    });
+    return;
+  }
+
   const { input, mock } = parseArgs(process.argv);
 
   if (!mock) {
@@ -84,6 +107,56 @@ async function main(): Promise<void> {
   }
 
   if (mock) await scaffoldLocalAssets();
+
+  if (server) {
+    startServer({
+      voicePath:  input.voiceSamplePath,
+      outputBase: input.outputDir,
+      mock,
+      voiceName:  input.voiceName,
+    });
+    return; // keep process alive — Express owns the event loop
+  }
+
+  if (queueTest) {
+    const TOPICS = [
+      "The Rise of WebAssembly",
+      "How Rust Rewrote Systems Programming",
+      "The Future of Edge Computing",
+    ];
+
+    const queue = new JobQueueManager({
+      voicePath:  input.voiceSamplePath,
+      outputBase: input.outputDir,
+      mock,
+      voiceName:  input.voiceName,
+    });
+
+    console.log("\nQueue Test — enqueuing 3 jobs simultaneously\n");
+    const ids = TOPICS.map((topic) => {
+      const id = queue.addJob(topic);
+      console.log(`  enqueued [${id.slice(0, 8)}] "${topic}"`);
+      return id;
+    });
+
+    // Poll until all jobs are settled
+    await new Promise<void>((resolve) => {
+      const iv = setInterval(() => {
+        const jobs = queue.allJobs();
+        const done = jobs.every((j) => j.status === "completed" || j.status === "failed");
+        if (!done) return;
+        clearInterval(iv);
+        console.log("\nAll jobs settled:");
+        for (const j of jobs) {
+          const out = j.outputPath ?? j.error ?? "-";
+          console.log(`  [${j.id.slice(0, 8)}] ${j.status.padEnd(10)} ${out}`);
+        }
+        resolve();
+      }, 500);
+    });
+
+    return;
+  }
 
   console.log(`\nVideo Gen — topic: "${input.topic}"${mock ? " [MOCK MODE]" : ""}\n`);
 
