@@ -206,12 +206,9 @@ html, body {
   bottom: 160px;
   left: 54px;
   right: 54px;
-  /* fixed height eliminates layout shift when chunk word-count varies */
-  height: calc(1920px * 0.18);
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   pointer-events: none;
   overflow: hidden;
   z-index: 2;

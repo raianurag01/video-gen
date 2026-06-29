@@ -25,10 +25,30 @@ export function startServer(opts: {
   const app  = express();
   const port = opts.port ?? 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: '50mb' }));
 
   // Serve src/web directory (dashboard.html, index.html, style.css, etc.)
   app.use(express.static(WEB_DIR));
+
+  /* POST /api/assets/upload */
+  app.post("/api/assets/upload", (req: Request, res: Response) => {
+    try {
+      const { filename, base64Data } = req.body as { filename?: string; base64Data?: string };
+      if (!filename || !base64Data) {
+        res.status(400).json({ error: "filename and base64Data are required" });
+        return;
+      }
+      const safe    = path.basename(filename);
+      const brollDir = path.resolve(__dirname, "../../assets/images/broll");
+      if (!fs.existsSync(brollDir)) fs.mkdirSync(brollDir, { recursive: true });
+      const raw     = base64Data.replace(/^data:[^;]+;base64,/, "");
+      const buf     = Buffer.from(raw, "base64");
+      fs.writeFileSync(path.join(brollDir, safe), buf);
+      res.json({ success: true, message: "Asset saved successfully" });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
 
   // Serve arbitrary local video files with HTTP 206 range support
   // GET /files?path=<absolute-path>
