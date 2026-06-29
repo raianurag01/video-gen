@@ -5,3 +5,7 @@ output/
 *.mp4
 *.mp3
 node_modules
+
+# Generated B-roll assets and runtime job state
+assets/
+src/test/db.json
