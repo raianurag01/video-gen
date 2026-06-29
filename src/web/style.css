@@ -122,9 +122,6 @@ html, body {
 #avatar-wrap {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   z-index: 1;
 }
 
@@ -135,10 +132,81 @@ html, body {
   display: block;
 }
 
-#avatar-placeholder {
+/* ── Dual-avatar conversational staging ───────────────────────────── */
+.avatar {
+  position: absolute;
+  bottom: 520px;             /* anchored in the lower bounds of the stage */
+  width: 380px;
+  height: 380px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: center bottom;
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.4, 0.64, 1),
+    opacity   420ms ease,
+    filter    420ms ease;
+}
+
+#avatar-a { left: 60px; }     /* left speaker  */
+#avatar-b { right: 60px; }    /* right speaker */
+
+.avatar-face {
+  position: relative;
   width: 100%;
   height: 100%;
-  background: transparent;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 38%,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.02) 45%,
+      transparent 70%),
+    var(--avatar-face-bg, #1a1a24);
+  border: 3px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 -20px 60px rgba(0, 0, 0, 0.5);
+}
+
+/* audio-reactive mouth mesh — scaleY driven by --mouth-open (0–1) */
+.mouth {
+  --mouth-open: 0;
+  position: absolute;
+  left: 50%;
+  bottom: 30%;
+  width: 90px;
+  height: 46px;
+  margin-left: -45px;
+  border-radius: 50%;
+  background: #0a0a0f;
+  box-shadow: inset 0 4px 10px rgba(0, 0, 0, 0.8);
+  transform: scaleY(calc(0.12 + var(--mouth-open) * 0.88));
+  transform-origin: center center;
+  transition: transform 40ms linear;
+}
+
+.speaker-active {
+  transform: scale(1.05);
+  opacity: 1;
+  filter: none;
+}
+
+.speaker-active .avatar-face {
+  border-color: var(--word-active-color, #FFE31A);
+  box-shadow:
+    inset 0 -20px 60px rgba(0, 0, 0, 0.5),
+    0 0 28px var(--word-active-glow1, rgba(255, 227, 26, 0.7)),
+    0 0 64px var(--word-active-glow2, rgba(255, 227, 26, 0.3));
+}
+
+.speaker-listening {
+  opacity: 0.5;
+  transform: scale(0.92);
+  filter: grayscale(0.4) brightness(0.8);
+  animation: avatar-breathe 4.2s ease-in-out infinite;
+}
+
+@keyframes avatar-breathe {
+  0%, 100% { transform: scale(0.92); }
+  50%      { transform: scale(0.95); }
 }
 
 /* ── Cinematic progress bar ───────────────────────────────────────── */

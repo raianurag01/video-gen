@@ -10,8 +10,13 @@
 <div id="stage">
   <canvas id="backdrop-canvas"></canvas>
   <div id="avatar-wrap">
-    <div id="avatar-placeholder"></div>
     <img id="avatar" alt="" style="display:none;" />
+    <div id="avatar-a" class="avatar">
+      <div class="avatar-face"><div class="mouth"></div></div>
+    </div>
+    <div id="avatar-b" class="avatar">
+      <div class="avatar-face"><div class="mouth"></div></div>
+    </div>
   </div>
   <div id="scene-label"></div>
   <div id="timeline-bar"><div id="timeline-fill"></div></div>
@@ -41,10 +46,18 @@
   /* ── Theme ────────────────────────────────────────────────────────── */
   if (videoStyle) document.body.setAttribute('data-theme', videoStyle);
 
+  /* ── Scene tracking interface ─────────────────────────────────────── */
+  /** @typedef {{ sceneId:number, text:string, visualCue:string,
+   *   durationEstimate:number, actionMarker:'zoom_in'|'zoom_out'|'none',
+   *   brollAssetPath?:string, speaker?:'avatarA'|'avatarB' }} Scene */
+
   /* ── Elements ─────────────────────────────────────────────────────── */
   const audio      = document.getElementById('narration');
   const avatarImg  = document.getElementById('avatar');
-  const avatarBg   = document.getElementById('avatar-placeholder');
+  const avatarA    = document.getElementById('avatar-a');
+  const avatarB    = document.getElementById('avatar-b');
+  const mouthA     = avatarA.querySelector('.mouth');
+  const mouthB     = avatarB.querySelector('.mouth');
   const sceneLabel = document.getElementById('scene-label');
   const subtitleEl  = document.getElementById('subtitle-text');
   const overlayEl   = document.getElementById('overlay-container');
@@ -59,7 +72,62 @@
   if (avatarPath) {
     avatarImg.src = avatarPath;
     avatarImg.style.display = 'block';
-    avatarBg.style.display  = 'none';
+  }
+
+  /* ── Dual-avatar conversational staging ───────────────────────────── */
+  let activeMouth   = mouthA;   // mouth mesh of the current speaker
+  let listenMouth   = mouthB;
+  let talking       = false;    // true while a word is actively voiced
+
+  function updateSpeaker(scene) {
+    // explicit speaker wins; otherwise alternate by scene parity for staging
+    const sp = (scene && scene.speaker) ||
+               ((scene && scene.sceneId % 2 === 0) ? 'avatarB' : 'avatarA');
+    const aSpeaks = sp === 'avatarA';
+    avatarA.classList.toggle('speaker-active',    aSpeaks);
+    avatarA.classList.toggle('speaker-listening', !aSpeaks);
+    avatarB.classList.toggle('speaker-active',    !aSpeaks);
+    avatarB.classList.toggle('speaker-listening', aSpeaks);
+    activeMouth = aSpeaks ? mouthA : mouthB;
+    listenMouth = aSpeaks ? mouthB : mouthA;
+  }
+
+  /* ── Audio-reactive mouth mesh ────────────────────────────────────── */
+  let analyser = null, freqData = null, mouthOpen = 0;
+
+  function initAnalyser() {
+    if (analyser) return;
+    try {
+      const AC  = window.AudioContext || window.webkitAudioContext;
+      const ac  = new AC();
+      const src = ac.createMediaElementSource(audio);
+      analyser  = ac.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      analyser.connect(ac.destination);
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+    } catch (e) { analyser = null; }
+  }
+
+  // Runs only on the .speaker-active mouth; listener stays shut
+  function mouthTick(dtMs, tSec) {
+    let target = 0;
+    if (talking) {
+      if (analyser) {
+        analyser.getByteFrequencyData(freqData);
+        let sum = 0;
+        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
+        const avg = sum / freqData.length / 255;       // 0–1
+        target = Math.min(avg * 2.4, 1);
+      }
+      // synthetic flutter — guarantees motion when audio is silent (mock mode)
+      const flutter = 0.5 + 0.5 * Math.sin(tSec * 22);
+      target = Math.max(target, 0.25 + flutter * 0.6);
+    }
+    // ease toward target
+    mouthOpen += (target - mouthOpen) * Math.min(dtMs / 60, 1);
+    activeMouth.style.setProperty('--mouth-open', mouthOpen.toFixed(3));
+    listenMouth.style.setProperty('--mouth-open', '0');
   }
 
   /* ── Word-timing parser ───────────────────────────────────────────── */
@@ -162,6 +230,7 @@
       currentSceneId = sceneId;
       applyZoom(sceneId);
       applyOverlay(sceneId);
+      updateSpeaker(scene);
     }
   }
 
@@ -502,7 +571,8 @@
         activeGlobalIdx = i; break;
       }
     }
-    if (activeGlobalIdx === -1) { emphasisActive = false; return; }
+    if (activeGlobalIdx === -1) { emphasisActive = false; talking = false; return; }
+    talking = true;
 
     const chunkIdx = wordChunkIdx[activeGlobalIdx];
     if (chunkIdx === -1) { emphasisActive = false; return; }
@@ -531,6 +601,7 @@
     applyZoom(scenes[0].sceneId);
     applyOverlay(scenes[0].sceneId);
   }
+  updateSpeaker(scenes[0]);
 
   let usedRaf  = false;
 
@@ -550,6 +621,7 @@
       const t = elapsed / 1000;
       highlightWordAndZoom(t);
       tickBackdrop(dt, Math.min(elapsed / totalMs, 1));
+      mouthTick(dt, t);
 
       if (elapsed < totalMs) {
         requestAnimationFrame(tick);
@@ -574,6 +646,7 @@
       const dt = ts - lastTs;
       lastTs   = ts;
       tickBackdrop(dt, audio.currentTime / dur);
+      mouthTick(dt, audio.currentTime);
       requestAnimationFrame(raf);
     }
     requestAnimationFrame(raf);
@@ -583,7 +656,10 @@
     highlightWordAndZoom(audio.currentTime);
   });
 
-  audio.addEventListener('play', startAudioBackdropLoop);
+  audio.addEventListener('play', function () {
+    initAnalyser();
+    startAudioBackdropLoop();
+  });
 
   audio.addEventListener('ended', function () {
     console.log('RENDER_COMPLETE');
