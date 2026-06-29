@@ -5,6 +5,7 @@ import { VideoOrchestrator } from "../agents/orchestrator";
 import { Narrator } from "../agents/narrator";
 import { ElevenLabsService } from "../services/elevenlabs";
 import { VideoRenderer, RendererOptions, RenderResult } from "../services/videoRenderer";
+import { AssetMatcherAgent } from "../agents/assetMatcher";
 
 export interface PipelineInput {
   topic: string;
@@ -38,11 +39,12 @@ export async function runPipeline(
   const emit = (step: PipelineProgress["step"], message: string) =>
     onProgress?.({ step, message });
 
-  const researcher  = new Researcher();
-  const orchestrator = new VideoOrchestrator();
-  const narrator    = new Narrator();
-  const tts         = new ElevenLabsService();
-  const renderer    = new VideoRenderer(input.rendererOptions);
+  const researcher    = new Researcher();
+  const orchestrator  = new VideoOrchestrator();
+  const narrator      = new Narrator();
+  const tts           = new ElevenLabsService();
+  const renderer      = new VideoRenderer(input.rendererOptions);
+  const assetMatcher  = new AssetMatcherAgent();
 
   // 1. Research → plain-text file content
   emit("research", `Researching: ${input.topic}`);
@@ -55,7 +57,8 @@ export async function runPipeline(
 
   // 3. Generate scene script
   emit("script", `Generating script — style: ${style}`);
-  const scenes = await orchestrator.generateScript(fileContent, style);
+  const rawScenes = await orchestrator.generateScript(fileContent, style);
+  const scenes    = assetMatcher.matchSceneAssets(rawScenes as any) as typeof rawScenes;
 
   // 4. Narrate scenes
   emit("narrate", `Narrating ${scenes.length} scenes`);

@@ -206,11 +206,12 @@ html, body {
   bottom: 160px;
   left: 54px;
   right: 54px;
-  max-height: calc(1920px * 0.35);
+  /* fixed height eliminates layout shift when chunk word-count varies */
+  height: calc(1920px * 0.18);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
   pointer-events: none;
   overflow: hidden;
   z-index: 2;
@@ -221,6 +222,11 @@ html, body {
   border-radius: 18px;
   padding: 28px 36px;
   width: 100%;
+  /* fixed min-height locks the box so chunk swaps don't reflow surrounding layers */
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -237,13 +243,19 @@ html, body {
   color: var(--subtitle-color);
   word-break: break-word;
   overflow-wrap: break-word;
+  width: 100%;
 }
 
 /* ── Word tokens ──────────────────────────────────────────────────── */
+.word-sep {
+  display: inline;
+  white-space: pre;
+}
+
 .word {
   display: inline-block;
   transform-origin: center bottom;
-  transition: transform 100ms ease;
+  transition: transform 80ms ease;
   will-change: transform;
 }
 
@@ -251,28 +263,31 @@ html, body {
   --word-progress: 0%;
   background: linear-gradient(
     to right,
-    var(--word-active-color) var(--word-progress),
-    var(--subtitle-color)    var(--word-progress)
+    #FFE31A var(--word-progress),
+    #FFFFFF var(--word-progress)
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  color: transparent;
-  transform: scale(1.15);
+  transform: scale(1.12);
   filter:
-    drop-shadow(0 0 10px var(--word-active-glow1))
-    drop-shadow(0 0 24px var(--word-active-glow2));
+    drop-shadow(0 0 8px rgba(255, 227, 26, 0.75))
+    drop-shadow(0 0 20px rgba(255, 227, 26, 0.35));
+}
+
+.letter {
+  display: inline;
 }
 
 @keyframes chunk-pop {
-  0%   { transform: scale(0.93) translateY(8px); opacity: 0.65; }
-  55%  { transform: scale(1.05) translateY(-2px); opacity: 1;   }
-  80%  { transform: scale(0.98) translateY(0);                   }
-  100% { transform: scale(1)    translateY(0);                   }
+  0%   { transform: scale(0.94) translateY(6px); opacity: 0.6; }
+  60%  { transform: scale(1.08) translateY(0);   opacity: 1;   }
+  80%  { transform: scale(0.99);                               }
+  100% { transform: scale(1);                                  }
 }
 
 #subtitle-text.chunk-pop {
-  animation: chunk-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: chunk-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
 /* ── Scene label ──────────────────────────────────────────────────── */

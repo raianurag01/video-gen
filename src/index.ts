@@ -85,18 +85,28 @@ async function main(): Promise<void> {
   const server    = hasFlag(args, "--server");
   const mcp       = hasFlag(args, "--mcp");
 
-  // In MCP mode parse args leniently — topic/output may be omitted
-  if (mcp) {
-    const voice  = getArg(args, "--voice") ?? "./samples/my-voice.mp3";
+  // Server and MCP modes don't require --topic / --voice / --output
+  if (server || mcp) {
+    const voice  = getArg(args, "--voice")  ?? "./samples/my-voice.mp3";
     const output = getArg(args, "--output") ?? "./output";
     const mock   = hasFlag(args, "--mock");
     if (mock) await scaffoldLocalAssets();
-    startMcpServer({
-      voicePath:  path.resolve(voice),
-      outputBase: path.resolve(output),
-      mock,
-      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
-    });
+
+    if (mcp) {
+      startMcpServer({
+        voicePath:  path.resolve(voice),
+        outputBase: path.resolve(output),
+        mock,
+        voiceName:  getArg(args, "--voice-name") ?? "my-voice",
+      });
+    } else {
+      startServer({
+        voicePath:  path.resolve(voice),
+        outputBase: path.resolve(output),
+        mock,
+        voiceName:  getArg(args, "--voice-name") ?? "my-voice",
+      });
+    }
     return;
   }
 
@@ -107,16 +117,6 @@ async function main(): Promise<void> {
   }
 
   if (mock) await scaffoldLocalAssets();
-
-  if (server) {
-    startServer({
-      voicePath:  input.voiceSamplePath,
-      outputBase: input.outputDir,
-      mock,
-      voiceName:  input.voiceName,
-    });
-    return; // keep process alive — Express owns the event loop
-  }
 
   if (queueTest) {
     const TOPICS = [

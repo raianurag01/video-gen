@@ -5,6 +5,7 @@ import { PipelineInput, PipelineProgress, PipelineResult } from "./index";
 import { VideoRenderer } from "../services/videoRenderer";
 import { VideoEditorAgent } from "../agents/videoEditor";
 import { MOCK_SCENES, MOCK_NARRATION, MOCK_TIMESTAMPS } from "../test/fixtures";
+import { AssetMatcherAgent } from "../agents/assetMatcher";
 
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
 
@@ -47,16 +48,19 @@ export async function runMockPipeline(
   });
 
   emit("render", `Rendering ${MOCK_SCENES.length} mock scenes`);
-  const renderer = new VideoRenderer(input.rendererOptions);
+  const renderer  = new VideoRenderer(input.rendererOptions);
   const scenesDir = path.join(input.outputDir, "scenes");
   const silentOutputPath = path.join(input.outputDir, "final_silent.mp4");
 
+  const assetMatcher  = new AssetMatcherAgent();
+  const matchedScenes = assetMatcher.matchSceneAssets(MOCK_SCENES as any);
+
   const timestampsMap = Object.fromEntries(
-    MOCK_SCENES.map((s, i) => [s.sceneId, MOCK_TIMESTAMPS[i]])
+    matchedScenes.map((s, i) => [s.sceneId, MOCK_TIMESTAMPS[i]])
   );
 
   const renderResult = await renderer.renderFull(
-    MOCK_SCENES as any,
+    matchedScenes as any,
     audioPaths,
     scenesDir,
     silentOutputPath,
