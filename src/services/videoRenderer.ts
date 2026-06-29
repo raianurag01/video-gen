@@ -4,6 +4,7 @@ import { execSync } from "child_process";
 import { chromium } from "playwright";
 import { z } from "zod";
 import type { NarrationOutput } from "../agents/narrator";
+import { validateVideoLayout } from "../test/layoutValidator";
 
 const SceneSchema = z.object({
   sceneId: z.number(),
@@ -115,7 +116,8 @@ export class VideoRenderer {
       avatarPath: this.avatarPath,
     };
 
-    const browser = await chromium.launch({ headless: true });
+    const isMock = process.argv.includes("--mock");
+    const browser = await chromium.launch({ headless: !isMock, slowMo: isMock ? 50 : undefined });
     const context = await browser.newContext({
       viewport: { width: 1080, height: 1920 },
       recordVideo: {
@@ -144,13 +146,23 @@ export class VideoRenderer {
     await page.goto(`file:///${HTML_PATH.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded" });
     await renderComplete;
 
+    // Pre-flight layout validation before capturing the frame
+    const layout = await validateVideoLayout(page);
+    if (!layout.success) {
+      await context.close();
+      await browser.close();
+      throw new Error(
+        `Layout validation failed for scene ${scene.sceneId}:\n  ${layout.errors.join("\n  ")}`
+      );
+    }
+
     const silentMp4 = await page.video()!.path();
     await context.close();
     await browser.close();
 
     // Mux silent video with ElevenLabs audio
     execSync(
-      `"${FFMPEG}" -y -i "${silentMp4}" -i "${resolvedAudio}" -c:v copy -c:a aac -b:a 192k -shortest "${outputPath}"`,
+      `"${FFMPEG}" -y -i "${silentMp4}" -i "${resolvedAudio}" -c:v libx264 -preset fast -crf 23 -c:a aac -b:a 192k -shortest "${outputPath}"`,
       { stdio: "pipe" }
     );
 

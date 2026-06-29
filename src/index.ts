@@ -2,6 +2,8 @@ import path from "path";
 import fs from "fs";
 import { config } from "dotenv";
 import { runPipeline, PipelineInput, PipelineProgress } from "./pipeline";
+import { runMockPipeline } from "./pipeline/mock";
+import { scaffoldLocalAssets } from "./test/setupAssets";
 
 // Load .env from project root
 config({ path: path.resolve(__dirname, "../.env") });
@@ -18,6 +20,7 @@ Required:
 Optional:
   --voice-name   <string>   Label for the cloned voice  (default: "my-voice")
   --avatar       <string>   Path to an avatar image file
+  --mock                    Bypass all live API calls; use hardcoded fixture data
 `);
   process.exit(1);
 }
@@ -27,27 +30,35 @@ function getArg(args: string[], flag: string): string | undefined {
   return i !== -1 && i + 1 < args.length ? args[i + 1] : undefined;
 }
 
-function parseArgs(argv: string[]): PipelineInput {
+function hasFlag(args: string[], flag: string): boolean {
+  return args.includes(flag);
+}
+
+function parseArgs(argv: string[]): { input: PipelineInput; mock: boolean } {
   const args  = argv.slice(2);
   const topic = getArg(args, "--topic");
   const voice = getArg(args, "--voice");
   const output = getArg(args, "--output");
+  const mock = hasFlag(args, "--mock");
 
   if (!topic || !voice || !output) usage();
 
   const resolvedVoice = path.resolve(voice!);
-  if (!fs.existsSync(resolvedVoice)) {
+  if (!mock && !fs.existsSync(resolvedVoice)) {
     console.error(`Error: voice file not found: ${resolvedVoice}`);
     process.exit(1);
   }
 
   return {
-    topic: topic!,
-    voiceSamplePath: resolvedVoice,
-    voiceName: getArg(args, "--voice-name") ?? "my-voice",
-    outputDir: path.resolve(output!),
-    rendererOptions: {
-      avatarPath: getArg(args, "--avatar"),
+    mock,
+    input: {
+      topic: topic!,
+      voiceSamplePath: resolvedVoice,
+      voiceName: getArg(args, "--voice-name") ?? "my-voice",
+      outputDir: path.resolve(output!),
+      rendererOptions: {
+        avatarPath: getArg(args, "--avatar"),
+      },
     },
   };
 }
@@ -66,13 +77,19 @@ function assertEnv(...keys: string[]): void {
 }
 
 async function main(): Promise<void> {
-  assertEnv("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY");
+  const { input, mock } = parseArgs(process.argv);
 
-  const input = parseArgs(process.argv);
+  if (!mock) {
+    assertEnv("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY");
+  }
 
-  console.log(`\nVideo Gen — topic: "${input.topic}"\n`);
+  if (mock) await scaffoldLocalAssets();
 
-  const result = await runPipeline(input, onProgress);
+  console.log(`\nVideo Gen — topic: "${input.topic}"${mock ? " [MOCK MODE]" : ""}\n`);
+
+  const result = mock
+    ? await runMockPipeline(input, onProgress)
+    : await runPipeline(input, onProgress);
 
   console.log(`
 Done.
