@@ -12,6 +12,37 @@
     .progress-bar { transition: width 0.4s ease; }
     @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.3} }
     .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+    .av-col-header { letter-spacing:.08em; font-size:.65rem; font-weight:700; }
+    .scene-row:nth-child(odd) .av-cell { background:#18181b; }
+    .scene-row:nth-child(even) .av-cell { background:#141417; }
+    .scene-row { border-bottom:1px solid #27272a; }
+    .av-cell textarea { resize:vertical; min-height:72px; }
+    .tab-btn.active { background:#facc15; color:#000; }
+    .tab-btn { transition:background .15s,color .15s; }
+    @keyframes fadeIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+    .fade-in { animation:fadeIn .25s ease forwards; }
+    @keyframes shimmer { 0%{background-position:200% center} 100%{background-position:-200% center} }
+    .btn-generating {
+      background: linear-gradient(90deg,#78350f,#ca8a04,#78350f);
+      background-size:200% auto;
+      animation:shimmer 2s linear infinite;
+      color:#fff;
+      cursor:not-allowed;
+    }
+    .style-card { cursor:pointer; transition:border-color .15s,background .15s; }
+    .style-card.selected { border-color:#facc15 !important; background:#1c1a05; }
+    .style-card:hover:not(.selected) { border-color:#52525b; }
+    .avatar-card { cursor:pointer; transition:border-color .15s,background .15s; }
+    .avatar-card.selected { border-color:#facc15 !important; }
+    .avatar-card:hover:not(.selected) { border-color:#52525b; }
+    .palette-chip { cursor:pointer; border-radius:8px; padding:2px; border:2px solid transparent; transition:border-color .15s,transform .15s; }
+    .palette-chip:hover { transform:scale(1.05); }
+    .palette-chip.selected { border-color:#facc15; }
+    .palette-chip .swatch-pair { display:flex; border-radius:5px; overflow:hidden; width:40px; height:24px; }
+    input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
+    input[type=color]::-webkit-color-swatch { border:none; border-radius:4px; }
+    @keyframes render-sweep { 0%{transform:translateX(-100%)} 100%{transform:translateX(400%)} }
+    .render-sweep { animation: render-sweep 1.8s ease-in-out infinite; }
   </style>
 </head>
 <body class="min-h-screen p-6 md:p-10">
@@ -44,6 +75,237 @@
       </button>
     </form>
     <p id="submit-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
+  </section>
+
+  <!-- Draft Script -->
+  <section class="mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Script Workshop</h2>
+      <button
+        id="draft-script-btn"
+        class="bg-zinc-800 hover:bg-yellow-400 hover:text-black text-zinc-200 font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors border border-zinc-700"
+      >
+        Draft Script ✦
+      </button>
+    </div>
+    <div id="draft-input-row" class="hidden mb-4">
+      <textarea
+        id="research-text-input"
+        rows="4"
+        placeholder="Paste your research document here…"
+        class="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent resize-y"
+      ></textarea>
+      <div class="flex gap-3 mt-3">
+        <button
+          id="draft-submit-btn"
+          class="bg-yellow-400 hover:bg-yellow-300 text-black font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors"
+        >Generate Variants ↗</button>
+        <p id="draft-status" class="self-center text-xs text-zinc-500 hidden"></p>
+      </div>
+    </div>
+
+    <!-- AV Script Workspace (hidden until draft returns) -->
+    <div id="av-workspace" class="hidden fade-in">
+
+      <!-- Tab bar -->
+      <div class="flex gap-2 mb-5 flex-wrap">
+        <button class="tab-btn active px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_1_suspense">Suspense Matrix (140 WPM)</button>
+        <button class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_2_action">Action Loop (160 WPM)</button>
+        <button class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_3_interactive">Interactive Avatar (130 WPM)</button>
+      </div>
+
+      <!-- Metadata card -->
+      <div id="meta-card" class="mb-5 grid grid-cols-3 gap-3">
+        <div class="bg-zinc-800 rounded-xl p-4 text-center">
+          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Total Words</p>
+          <p id="meta-words" class="text-2xl font-bold text-yellow-400">—</p>
+        </div>
+        <div class="bg-zinc-800 rounded-xl p-4 text-center">
+          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Target Pace</p>
+          <p id="meta-wpm" class="text-2xl font-bold text-yellow-400">—</p>
+        </div>
+        <div class="bg-zinc-800 rounded-xl p-4 text-center">
+          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Est. Duration</p>
+          <p id="meta-duration" class="text-2xl font-bold text-yellow-400">—</p>
+        </div>
+      </div>
+
+      <!-- Dual-column AV grid -->
+      <div class="rounded-xl overflow-hidden border border-zinc-700 mb-5">
+        <!-- Column headers -->
+        <div class="grid grid-cols-2 bg-zinc-800 border-b border-zinc-700">
+          <div class="px-4 py-3 border-r border-zinc-700">
+            <p class="av-col-header text-zinc-400 uppercase">🎬 Visual Instructions <span class="text-zinc-600 font-normal normal-case">(What We See)</span></p>
+          </div>
+          <div class="px-4 py-3">
+            <p class="av-col-header text-zinc-400 uppercase">🎙 Audio Track &amp; Dialogue <span class="text-zinc-600 font-normal normal-case">(What We Hear)</span></p>
+          </div>
+        </div>
+        <!-- Scene rows injected here -->
+        <div id="av-scene-rows"></div>
+      </div>
+
+      <!-- Revision chat input -->
+      <div class="mb-5">
+        <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">What does this script lack?</label>
+        <div class="flex gap-3">
+          <input
+            id="revision-input"
+            type="text"
+            placeholder="e.g. 'Add a stronger hook in scene 1' or 'Make audio more punchy'…"
+            class="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
+          />
+          <button
+            id="revision-send-btn"
+            class="bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-semibold px-5 py-3 rounded-xl text-sm transition-colors"
+          >Send ↗</button>
+        </div>
+        <div id="revision-log" class="mt-3 space-y-2 text-xs text-zinc-500"></div>
+      </div>
+
+      <!-- Approve & Generate Voiceover -->
+      <div id="voiceover-zone">
+        <button
+          id="approve-btn"
+          class="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-bold py-4 rounded-xl text-sm tracking-wide transition-colors"
+        >
+          Approve Script Structure &amp; Generate Voiceover ▶
+        </button>
+        <p id="approve-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Visual Staging (revealed after audio checkpoint passes) -->
+  <section id="visual-staging-zone" class="hidden mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
+
+    <!-- Header -->
+    <div class="flex items-center gap-3 mb-6">
+      <div class="w-6 h-6 rounded-md bg-yellow-400 flex items-center justify-center shrink-0">
+        <svg class="w-3.5 h-3.5 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z"/></svg>
+      </div>
+      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Visual Style &amp; Avatar Selection</h2>
+      <span class="ml-auto text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2.5 py-0.5 rounded-full">Audio Locked ✓</span>
+    </div>
+
+    <!-- Style Cards -->
+    <div class="mb-7">
+      <p class="text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-3">Production Pipeline</p>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+
+        <div class="style-card border-2 border-zinc-700 rounded-xl p-5" data-style="whiteboard">
+          <div class="flex items-center gap-2 mb-3">
+            <span class="text-2xl">✏️</span>
+            <p class="text-sm font-bold text-zinc-200">Whiteboard Drawing Simulation</p>
+          </div>
+          <ul class="space-y-1.5">
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Hand-drawn SVG path tracing on live canvas</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Continuous camera pan &amp; navigation sweeps</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Multi-element scene locking per beat</li>
+          </ul>
+        </div>
+
+        <div class="style-card border-2 border-zinc-700 rounded-xl p-5" data-style="explainer">
+          <div class="flex items-center gap-2 mb-3">
+            <span class="text-2xl">📐</span>
+            <p class="text-sm font-bold text-zinc-200">2D Vector Explainer</p>
+          </div>
+          <ul class="space-y-1.5">
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Template-based slide layout system</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Slide-to-slide move transitions</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Automated asset entrance timing sequences</li>
+          </ul>
+        </div>
+
+        <div class="style-card selected border-2 border-zinc-700 rounded-xl p-5" data-style="cinematic">
+          <div class="flex items-center gap-2 mb-3">
+            <span class="text-2xl">🎬</span>
+            <p class="text-sm font-bold text-zinc-200">Cinematic Puppet Stage</p>
+          </div>
+          <ul class="space-y-1.5">
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Audio-reactive dual-avatar canvas grids</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Syllable-mapped mouth mesh animation</li>
+            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Rhythmic idle breathing loops</li>
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Configuration row -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-7">
+
+      <!-- Avatar dropdown -->
+      <div>
+        <label for="avatar-select" class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">Select Host Avatar</label>
+        <select id="avatar-select"
+          class="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm text-zinc-200 focus:outline-none focus:ring-2 focus:ring-yellow-400 appearance-none cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed">
+          <option value="avatarA">Avatar A — Neutral presenter, face-cam style</option>
+          <option value="avatarB">Avatar B — Dynamic speaker, high-energy motion</option>
+        </select>
+        <p id="avatar-disabled-note" class="mt-1.5 text-[10px] text-zinc-600 hidden">Avatar disabled for this pipeline — voiceover-only mode active</p>
+      </div>
+
+      <!-- Color palette -->
+      <div>
+        <p class="text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">Channel Color Palette</p>
+        <div id="theme-presets-container" class="flex gap-2 flex-wrap"></div>
+      </div>
+
+    </div>
+
+    <!-- Submit CTA -->
+    <div id="vs-cta-zone">
+      <button id="lock-visuals-btn"
+        class="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-bold py-4 rounded-xl text-sm tracking-wide transition-colors">
+        Compile Project &amp; Launch Master Render ▶
+      </button>
+      <p id="vs-status" class="mt-3 text-xs hidden"></p>
+    </div>
+
+  </section>
+
+  <!-- Studio Review Player (revealed when render is done) -->
+  <section id="studio-review-section" class="hidden mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
+    <div class="flex items-center gap-3 mb-6">
+      <div class="w-6 h-6 rounded-md bg-emerald-500 flex items-center justify-center shrink-0">
+        <svg class="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+      </div>
+      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Studio Review</h2>
+      <span class="ml-auto text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2.5 py-0.5 rounded-full">Render Complete ✓</span>
+    </div>
+
+    <!-- 9:16 player -->
+    <div class="flex flex-col items-center gap-6">
+      <div class="relative w-full max-w-[360px]">
+        <video
+          id="studio-player"
+          controls
+          playsinline
+          class="w-full max-w-[360px] aspect-[9/16] rounded-2xl border-4 border-zinc-800 bg-black shadow-2xl object-contain"
+        ></video>
+      </div>
+
+      <!-- Patch input -->
+      <div class="w-full max-w-[640px]">
+        <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">
+          What does this video lack? Type adjustments here to patch your timeline...
+        </label>
+        <div class="flex gap-3">
+          <input
+            id="patch-input"
+            type="text"
+            placeholder="e.g. 'Cut scene 3 to 4 seconds' or 'Boost the accent color contrast'…"
+            class="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
+          />
+          <button
+            id="patch-send-btn"
+            class="bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-semibold px-5 py-3 rounded-xl text-sm transition-colors"
+          >Patch ↗</button>
+        </div>
+        <div id="patch-log" class="mt-3 space-y-1.5 text-xs text-zinc-500"></div>
+      </div>
+    </div>
   </section>
 
   <!-- B-Roll Uploader -->
@@ -285,6 +547,524 @@
       };
       reader.readAsDataURL(file);
     });
+  });
+
+  /* ── Draft Script Workspace ── */
+  const draftScriptBtn  = document.getElementById('draft-script-btn');
+  const draftInputRow   = document.getElementById('draft-input-row');
+  const researchInput   = document.getElementById('research-text-input');
+  const draftSubmitBtn  = document.getElementById('draft-submit-btn');
+  const draftStatus     = document.getElementById('draft-status');
+  const avWorkspace     = document.getElementById('av-workspace');
+  const avSceneRows     = document.getElementById('av-scene-rows');
+  const metaWords       = document.getElementById('meta-words');
+  const metaWpm         = document.getElementById('meta-wpm');
+  const metaDuration    = document.getElementById('meta-duration');
+  const revisionInput   = document.getElementById('revision-input');
+  const revisionSendBtn = document.getElementById('revision-send-btn');
+  const revisionLog     = document.getElementById('revision-log');
+  const approveBtn = document.getElementById('approve-btn');
+  const tabBtns    = document.querySelectorAll('.tab-btn');
+
+  let draftData   = null; // full variants object from API
+  let activeVariant = 'variant_1_suspense';
+  let draftId     = null;
+
+  draftScriptBtn.addEventListener('click', () => {
+    draftInputRow.classList.toggle('hidden');
+    if (!draftInputRow.classList.contains('hidden')) researchInput.focus();
+  });
+
+  function fmtSeconds(s) {
+    const m = Math.floor(s / 60);
+    const sec = Math.round(s % 60);
+    return m > 0 ? `${m}m ${sec}s` : `${sec}s`;
+  }
+
+  function renderMeta(variant) {
+    if (!variant) return;
+    const m = variant.meta;
+    metaWords.textContent    = m.wordCount.toLocaleString();
+    metaWpm.textContent      = m.targetWpm + ' WPM';
+    metaDuration.textContent = fmtSeconds(m.totalSeconds);
+  }
+
+  function buildSceneRows(variant) {
+    if (!variant || !variant.scenes) return;
+    avSceneRows.innerHTML = '';
+    variant.scenes.forEach((scene, idx) => {
+      const row = document.createElement('div');
+      row.className = 'scene-row grid grid-cols-2';
+      row.dataset.sceneId = scene.sceneId;
+      row.innerHTML = `
+        <div class="av-cell px-4 py-3 border-r border-zinc-700">
+          <p class="text-[10px] text-zinc-600 font-mono mb-1">SCENE ${scene.sceneId} · ${escHtml(scene.visual.transition.toUpperCase())} · t=${scene.visual.timestamp}s</p>
+          <textarea
+            data-field="visual"
+            data-scene="${scene.sceneId}"
+            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded px-1 py-0.5"
+          >${escHtml(scene.visual.action)}</textarea>
+          <p class="text-[10px] text-zinc-600 mt-1">Asset: ${escHtml(scene.visual.asset || '—')}</p>
+        </div>
+        <div class="av-cell px-4 py-3">
+          <p class="text-[10px] text-zinc-600 font-mono mb-1">t=${scene.audio.timestamp}s · pause=${scene.audio.pauseAfter}s</p>
+          <textarea
+            data-field="audio"
+            data-scene="${scene.sceneId}"
+            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded px-1 py-0.5"
+          >${escHtml(scene.audio.text)}</textarea>
+          ${scene.audio.emphasis && scene.audio.emphasis.length
+            ? `<p class="text-[10px] text-zinc-600 mt-1">Emphasis: ${escHtml(scene.audio.emphasis.join(', '))}</p>`
+            : ''}
+        </div>
+      `;
+      avSceneRows.appendChild(row);
+    });
+  }
+
+  function switchTab(variantKey) {
+    activeVariant = variantKey;
+    tabBtns.forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.variant === variantKey);
+    });
+    const variant = draftData && draftData.variants ? draftData.variants[variantKey] : null;
+    renderMeta(variant);
+    buildSceneRows(variant);
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.variant));
+  });
+
+  draftSubmitBtn.addEventListener('click', async () => {
+    const researchText = researchInput.value.trim();
+    if (!researchText) { researchInput.focus(); return; }
+
+    draftSubmitBtn.disabled = true;
+    draftStatus.textContent = 'Generating variants…';
+    draftStatus.classList.remove('hidden');
+
+    try {
+      const res  = await fetch('/api/jobs/draft-script', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ researchText }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      draftData = data;
+      draftId   = data.id;
+      draftStatus.textContent = `Draft saved (${data.id.slice(0,8)})`;
+
+      avWorkspace.classList.remove('hidden');
+      avWorkspace.classList.add('fade-in');
+      switchTab('variant_1_suspense');
+      draftInputRow.classList.add('hidden');
+    } catch (err) {
+      draftStatus.textContent = `Error: ${err.message}`;
+    } finally {
+      draftSubmitBtn.disabled = false;
+    }
+  });
+
+  /* Collect current edited scenes from DOM */
+  function collectScenes() {
+    const rows = avSceneRows.querySelectorAll('.scene-row');
+    return Array.from(rows).map(row => {
+      const sceneId = Number(row.dataset.sceneId);
+      const visualTa = row.querySelector('textarea[data-field="visual"]');
+      const audioTa  = row.querySelector('textarea[data-field="audio"]');
+      return {
+        sceneId,
+        visual: { action: visualTa ? visualTa.value : '' },
+        audio:  { text:   audioTa  ? audioTa.value  : '' },
+      };
+    });
+  }
+
+  /* Revision prompt */
+  function appendLog(text, colorClass) {
+    const p = document.createElement('p');
+    p.className = colorClass;
+    p.textContent = text;
+    revisionLog.appendChild(p);
+    revisionLog.scrollTop = revisionLog.scrollHeight;
+    return p;
+  }
+
+  async function sendRevision() {
+    const msg = revisionInput.value.trim();
+    if (!msg || !draftId) return;
+
+    appendLog(`› ${msg}`, 'text-zinc-300');
+    revisionInput.value = '';
+    revisionSendBtn.disabled = true;
+    const thinking = appendLog('Revising script…', 'text-zinc-600 italic');
+
+    try {
+      const res = await fetch('/api/jobs/revise-script', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId, feedbackText: msg, activeTab: activeVariant }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      // Merge revised script into local draftData and re-render
+      draftData.variants[activeVariant] = data.script;
+      thinking.textContent = `✓ Script revised (${data.script.meta.wordCount} words, ${data.script.meta.totalSeconds}s)`;
+      thinking.className = 'text-emerald-400';
+      renderMeta(data.script);
+      buildSceneRows(data.script);
+    } catch (err) {
+      thinking.textContent = `Error: ${err.message}`;
+      thinking.className = 'text-red-400';
+    } finally {
+      revisionSendBtn.disabled = false;
+    }
+  }
+
+  revisionSendBtn.addEventListener('click', sendRevision);
+  revisionInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendRevision(); }
+  });
+
+  /* Approve & voiceover pipeline with long-poll tracking */
+  const voiceoverZone = document.getElementById('voiceover-zone');
+  const approveStatus = document.getElementById('approve-status');
+  let voicePollTimer  = null;
+
+  function stopVoicePoll() {
+    if (voicePollTimer !== null) { clearInterval(voicePollTimer); voicePollTimer = null; }
+  }
+
+  function mountAudioPlayer(audioPath) {
+    const audioSrc = '/files?path=' + encodeURIComponent(audioPath);
+    voiceoverZone.innerHTML = `
+      <div class="fade-in space-y-3">
+        <p class="text-xs font-semibold text-emerald-400 uppercase tracking-widest">✓ Voiceover Ready</p>
+        <audio id="vo-player" controls class="w-full h-12 rounded-lg bg-zinc-800" src="${audioSrc}"></audio>
+        <div class="flex gap-3 items-center">
+          <button
+            id="lock-audio-btn"
+            disabled
+            class="flex-1 bg-zinc-700 text-zinc-400 font-bold py-3 rounded-xl text-sm tracking-wide cursor-not-allowed transition-colors"
+          >
+            Lock Audio &amp; Advance to Visual Staging ▶
+          </button>
+          <p class="text-xs text-zinc-600">Play to unlock</p>
+        </div>
+      </div>
+    `;
+    const player     = document.getElementById('vo-player');
+    const lockBtn    = document.getElementById('lock-audio-btn');
+
+    player.addEventListener('play', () => {
+      lockBtn.disabled = false;
+      lockBtn.className = 'flex-1 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-3 rounded-xl text-sm tracking-wide transition-colors';
+    });
+
+    lockBtn.addEventListener('click', () => {
+      if (lockBtn.disabled) return;
+      lockBtn.disabled = true;
+      lockBtn.textContent = '✓ Audio Locked';
+      lockBtn.className = 'flex-1 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl text-sm tracking-wide cursor-not-allowed';
+      revealVisualStaging();
+    });
+  }
+
+  function startVoicePoll(id) {
+    stopVoicePoll();
+    voicePollTimer = setInterval(async () => {
+      try {
+        const res  = await fetch(`/api/jobs/audio-status/${id}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+
+        if (data.audioStatus === 'generating') {
+          const dots = '.'.repeat((Math.floor(Date.now() / 600) % 3) + 1);
+          const lbl  = voiceoverZone.querySelector('#vo-generating-label');
+          if (lbl) lbl.textContent = `Synthesizing Your Cloned Voice Tracker${dots}`;
+        } else if (data.audioStatus === 'ready') {
+          stopVoicePoll();
+          mountAudioPlayer(data.audioPath);
+        }
+      } catch { /* transient — keep polling */ }
+    }, 2000);
+  }
+
+  function setGeneratingState() {
+    voiceoverZone.innerHTML = `
+      <div class="w-full btn-generating font-bold py-4 rounded-xl text-sm tracking-wide text-center select-none">
+        <span id="vo-generating-label">Synthesizing Your Cloned Voice Tracker...</span>
+      </div>
+      <p class="mt-2 text-xs text-zinc-600 text-center">This takes ~15 seconds — stay on the page</p>
+    `;
+  }
+
+  approveBtn.addEventListener('click', async () => {
+    if (!draftId) return;
+    approveBtn.disabled = true;
+    approveStatus.classList.add('hidden');
+
+    try {
+      const res  = await fetch('/api/jobs/generate-voice', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ draftId, variantId: activeVariant }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      setGeneratingState();
+      startVoicePoll(draftId);
+    } catch (err) {
+      approveBtn.disabled = false;
+      approveStatus.textContent = `Error: ${err.message}`;
+      approveStatus.classList.remove('hidden');
+    }
+  });
+
+  /* ── Visual Staging ── */
+  const vsZone        = document.getElementById('visual-staging-zone');
+  const lockVisualsBtn = document.getElementById('lock-visuals-btn');
+  const vsStatus      = document.getElementById('vs-status');
+  const avatarSelect  = document.getElementById('avatar-select');
+  const avatarNote    = document.getElementById('avatar-disabled-note');
+  const themPresetsContainer = document.getElementById('theme-presets-container');
+
+  const THEME_PRESETS = [
+    { id: 'combo06', label: 'Combo 06', sub: 'Milky & Mantis',              bg: '#FFFDF1', accent: '#59C749' },
+    { id: 'combo07', label: 'Combo 07', sub: 'Turmeric & Malt',             bg: '#2A2312', accent: '#FFBE0B' },
+    { id: 'combo08', label: 'Combo 08', sub: 'Silver & Luminous Moss',      bg: '#141414', accent: '#2BEE34' },
+    { id: 'combo09', label: 'Combo 09', sub: 'Vulcanico & Noturno',         bg: '#001621', accent: '#FF4103' },
+    { id: 'combo10', label: 'Combo 10', sub: 'Skin Tone & Bridal Burgundy', bg: '#741A2F', accent: '#FFC6A8' },
+  ];
+
+  let activeThemeColors = ['#2A2312', '#FFBE0B']; // Combo 07 flagship default
+  let vsConfig = { styleType: 'cinematic', avatarId: 'avatarA', themeColors: activeThemeColors };
+
+  function renderThemePresets() {
+    themPresetsContainer.innerHTML = '';
+    THEME_PRESETS.forEach(preset => {
+      const isActive = activeThemeColors[0] === preset.bg && activeThemeColors[1] === preset.accent;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.presetId = preset.id;
+      btn.className = [
+        'group flex flex-col items-center gap-1.5 p-2 rounded-xl border-2 transition-all',
+        isActive
+          ? 'border-yellow-400 bg-yellow-950/30 active-preset'
+          : 'border-zinc-700 hover:border-zinc-500 bg-zinc-800/50',
+      ].join(' ');
+      btn.innerHTML = `
+        <div style="display:flex;width:48px;height:28px;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.08)">
+          <div style="flex:1;background:${preset.bg}"></div>
+          <div style="flex:1;background:${preset.accent}"></div>
+        </div>
+        <p style="font-size:9px;font-weight:600;color:${isActive ? '#facc15' : '#a1a1aa'};letter-spacing:.04em;white-space:nowrap">${preset.label}</p>
+        <p style="font-size:8px;color:#52525b;white-space:nowrap;max-width:64px;overflow:hidden;text-overflow:ellipsis">${preset.sub}</p>
+      `;
+      btn.addEventListener('click', () => {
+        activeThemeColors = [preset.bg, preset.accent];
+        vsConfig.themeColors = activeThemeColors;
+        renderThemePresets();
+      });
+      themPresetsContainer.appendChild(btn);
+    });
+  }
+
+  function revealVisualStaging() {
+    vsZone.classList.remove('hidden');
+    vsZone.classList.add('fade-in');
+    vsZone.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    renderThemePresets();
+  }
+
+  // Style card selection
+  document.querySelectorAll('.style-card').forEach(card => {
+    card.addEventListener('click', () => {
+      document.querySelectorAll('.style-card').forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      vsConfig.styleType = card.dataset.style;
+
+      const noAvatar = vsConfig.styleType === 'whiteboard' || vsConfig.styleType === 'explainer';
+      avatarSelect.disabled = noAvatar;
+      avatarNote.classList.toggle('hidden', !noAvatar);
+      if (noAvatar) vsConfig.avatarId = null;
+      else vsConfig.avatarId = avatarSelect.value;
+    });
+  });
+
+  avatarSelect.addEventListener('change', () => {
+    vsConfig.avatarId = avatarSelect.value;
+  });
+
+  const studioReviewSection = document.getElementById('studio-review-section');
+  const studioPlayer        = document.getElementById('studio-player');
+  const patchInput          = document.getElementById('patch-input');
+  const patchSendBtn        = document.getElementById('patch-send-btn');
+  const patchLog            = document.getElementById('patch-log');
+  let renderPollTimer       = null;
+
+  function stopRenderPoll() {
+    if (renderPollTimer !== null) { clearInterval(renderPollTimer); renderPollTimer = null; }
+  }
+
+  function setRenderingState(vsCta) {
+    vsCta.innerHTML = `
+      <div class="space-y-3">
+        <div class="overflow-hidden rounded-full h-2 bg-zinc-800 relative">
+          <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-yellow-400 to-transparent rounded-full"></div>
+        </div>
+        <p id="render-status-label" class="text-xs text-zinc-400 text-center tracking-wide">
+          Assembling High-Retention Visual Layers &amp; Audio Sidechains...
+        </p>
+      </div>
+    `;
+  }
+
+  function mountStudioPlayer(renderPath) {
+    const src = '/files?path=' + encodeURIComponent(renderPath);
+    studioPlayer.src = src;
+    studioReviewSection.classList.remove('hidden');
+    studioReviewSection.classList.add('fade-in');
+    studioReviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function startRenderPoll(id, vsCta) {
+    stopRenderPoll();
+    let dots = 0;
+    renderPollTimer = setInterval(async () => {
+      try {
+        const res2  = await fetch('/api/jobs/render-status/' + id);
+        const data  = await res2.json();
+        if (!res2.ok) throw new Error(data.error);
+
+        if (data.renderStatus === 'rendering') {
+          dots = (dots + 1) % 4;
+          const lbl = document.getElementById('render-status-label');
+          if (lbl) lbl.textContent = 'Assembling High-Retention Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
+        } else if (data.renderStatus === 'done') {
+          stopRenderPoll();
+          vsCta.innerHTML = `<p class="text-xs text-emerald-400 font-semibold text-center">✓ Render complete — see Studio Review below</p>`;
+          if (data.renderPath) mountStudioPlayer(data.renderPath);
+        }
+      } catch { /* transient */ }
+    }, 2000);
+  }
+
+  lockVisualsBtn.addEventListener('click', async () => {
+    if (!draftId) {
+      vsStatus.textContent = 'No active draft — generate a script first.';
+      vsStatus.className = 'mt-3 text-xs text-red-400';
+      vsStatus.classList.remove('hidden');
+      return;
+    }
+
+    lockVisualsBtn.disabled = true;
+    vsStatus.textContent = 'Locking visual configuration…';
+    vsStatus.className = 'mt-3 text-xs text-zinc-500';
+    vsStatus.classList.remove('hidden');
+
+    try {
+      // Step 1: lock visual config
+      const cfgRes  = await fetch('/api/jobs/configure-visuals', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          draftId,
+          styleType:   vsConfig.styleType,
+          avatarId:    vsConfig.avatarId,
+          themeColors: activeThemeColors,
+        }),
+      });
+      const cfgData = await cfgRes.json();
+      if (!cfgRes.ok) throw new Error(cfgData.error || cfgRes.statusText);
+
+      // Step 2: kick off render
+      const rndrRes  = await fetch('/api/jobs/render-video', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ draftId }),
+      });
+      const rndrData = await rndrRes.json();
+      if (!rndrRes.ok) throw new Error(rndrData.error || rndrRes.statusText);
+
+      vsStatus.classList.add('hidden');
+      const vsCta = document.getElementById('vs-cta-zone');
+      setRenderingState(vsCta);
+      startRenderPoll(draftId, vsCta);
+    } catch (err) {
+      vsStatus.textContent = `Error: ${err.message}`;
+      vsStatus.className = 'mt-3 text-xs text-red-400';
+      vsStatus.classList.remove('hidden');
+      lockVisualsBtn.disabled = false;
+    }
+  });
+
+  // Patch log helpers
+  function patchLogEntry(text, cls) {
+    const p = document.createElement('p');
+    p.className = cls;
+    p.textContent = text;
+    patchLog.appendChild(p);
+    patchLog.scrollTop = patchLog.scrollHeight;
+    return p;
+  }
+
+  async function submitPatch() {
+    const msg = patchInput.value.trim();
+    if (!msg || !draftId) return;
+
+    patchInput.value = '';
+    patchSendBtn.disabled = true;
+    patchLogEntry(`› ${msg}`, 'text-zinc-300');
+
+    // Inline progress bar
+    const progressWrap = document.createElement('div');
+    progressWrap.className = 'space-y-1 my-1';
+    progressWrap.innerHTML = `
+      <div class="overflow-hidden rounded-full h-1.5 bg-zinc-800 relative">
+        <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-yellow-400 to-transparent rounded-full"></div>
+      </div>
+      <p class="text-[10px] text-zinc-500 italic">Surgically Patching Timeline Assets...</p>
+    `;
+    patchLog.appendChild(progressWrap);
+
+    try {
+      const res  = await fetch('/api/jobs/patch-timeline', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ draftId, chatCommand: msg }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      progressWrap.remove();
+      patchLogEntry(`✓ Scene ${data.targetSceneId} patched`, 'text-emerald-400');
+
+      // Refresh video player with cache-busting timestamp
+      if (data.paths?.finalRender) {
+        const freshSrc = '/files?path=' + encodeURIComponent(data.paths.finalRender)
+          + '&t=' + Date.now();
+        studioPlayer.src = freshSrc;
+        studioPlayer.load();
+      }
+
+      studioReviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+      progressWrap.remove();
+      patchLogEntry(`Error: ${err.message}`, 'text-red-400');
+    } finally {
+      patchSendBtn.disabled = false;
+    }
+  }
+
+  patchSendBtn.addEventListener('click', submitPatch);
+  patchInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitPatch(); }
   });
 
   /* ── Submit ── */
