@@ -1,339 +1,378 @@
 <!DOCTYPE html>
-<html lang="en" class="bg-zinc-950 text-white">
+<html lang="en" class="bg-canvas text-zinc-100">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Video Gen — Dashboard</title>
+  <title>Video Gen Studio — Dashboard</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            malt: '#2A2312',
+            turmeric: '#FFBE0B',
+            canvas: '#120F0A',
+          },
+        },
+      },
+    };
+  </script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
     body { font-family: 'Inter', sans-serif; }
     video { background: #000; }
     .progress-bar { transition: width 0.4s ease; }
     @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.3} }
     .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
     .av-col-header { letter-spacing:.08em; font-size:.65rem; font-weight:700; }
-    .scene-row:nth-child(odd) .av-cell { background:#18181b; }
-    .scene-row:nth-child(even) .av-cell { background:#141417; }
-    .scene-row { border-bottom:1px solid #27272a; }
+    .scene-row:nth-child(odd) .av-cell { background:rgba(42,35,18,.35); }
+    .scene-row:nth-child(even) .av-cell { background:rgba(24,24,27,.5); }
+    .scene-row { border-bottom:1px solid rgba(90,74,32,.4); }
     .av-cell textarea { resize:vertical; min-height:72px; }
-    .tab-btn.active { background:#facc15; color:#000; }
-    .tab-btn { transition:background .15s,color .15s; }
+
+    .bento-card {
+      background: linear-gradient(160deg, rgba(42,35,18,.55), rgba(20,18,10,.7));
+      border: 1px solid rgba(255,190,11,.12);
+      border-radius: 1.25rem;
+      padding: 1.5rem;
+      backdrop-filter: blur(14px);
+      box-shadow: 0 20px 40px -14px rgba(0,0,0,.65), 0 0 0 1px rgba(255,190,11,.04) inset;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .bento-card:hover { border-color: rgba(255,190,11,.28); box-shadow: 0 20px 40px -14px rgba(0,0,0,.65), 0 0 28px -6px rgba(255,190,11,.16); }
+    .bento-head { font-size:.68rem; font-weight:800; text-transform:uppercase; letter-spacing:.14em; color:#c9a862; margin-bottom:1rem; }
+
+    .tab-btn { background:none !important; border-bottom:2px solid transparent; color:#71717a; font-weight:600; padding:.5rem .25rem; transition:color .15s,border-color .15s; }
+    .tab-btn.active { color:#FFBE0B; border-color:#FFBE0B; }
+
     @keyframes fadeIn { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
     .fade-in { animation:fadeIn .25s ease forwards; }
     @keyframes shimmer { 0%{background-position:200% center} 100%{background-position:-200% center} }
     .btn-generating {
-      background: linear-gradient(90deg,#78350f,#ca8a04,#78350f);
+      background: linear-gradient(90deg,#3d3210 0%,#FFBE0B 50%,#3d3210 100%);
       background-size:200% auto;
       animation:shimmer 2s linear infinite;
       color:#fff;
       cursor:not-allowed;
     }
     .style-card { cursor:pointer; transition:border-color .15s,background .15s; }
-    .style-card.selected { border-color:#facc15 !important; background:#1c1a05; }
-    .style-card:hover:not(.selected) { border-color:#52525b; }
+    .style-card.selected { border-color:#FFBE0B !important; background:#241d08; }
+    .style-card:hover:not(.selected) { border-color:#5c4d22; }
     .avatar-card { cursor:pointer; transition:border-color .15s,background .15s; }
-    .avatar-card.selected { border-color:#facc15 !important; }
-    .avatar-card:hover:not(.selected) { border-color:#52525b; }
+    .avatar-card.selected { border-color:#FFBE0B !important; }
+    .avatar-card:hover:not(.selected) { border-color:#5c4d22; }
     .palette-chip { cursor:pointer; border-radius:8px; padding:2px; border:2px solid transparent; transition:border-color .15s,transform .15s; }
     .palette-chip:hover { transform:scale(1.05); }
-    .palette-chip.selected { border-color:#facc15; }
-    .palette-chip .swatch-pair { display:flex; border-radius:5px; overflow:hidden; width:40px; height:24px; }
+    .palette-chip.selected { border-color:#FFBE0B; }
     input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
     input[type=color]::-webkit-color-swatch { border:none; border-radius:4px; }
     @keyframes render-sweep { 0%{transform:translateX(-100%)} 100%{transform:translateX(400%)} }
     .render-sweep { animation: render-sweep 1.8s ease-in-out infinite; }
+    .phone-frame { box-shadow: 0 25px 50px -12px rgba(0,0,0,.8), 0 0 30px -8px rgba(255,190,11,.2); }
   </style>
 </head>
-<body class="min-h-screen p-6 md:p-10">
+<body class="min-h-screen">
 
-  <!-- Header -->
-  <header class="mb-8 flex items-center gap-3">
-    <div class="w-8 h-8 rounded-lg bg-yellow-400 flex items-center justify-center">
-      <svg class="w-4 h-4 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h6l2 2h4a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
+  <!-- Top Navigation Bar -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-canvas/85 border-b border-zinc-800/70">
+    <div class="max-w-7xl mx-auto px-6 py-4 flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-turmeric flex items-center justify-center shrink-0">
+        <svg class="w-4 h-4 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h6l2 2h4a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
+      </div>
+      <h1 class="text-lg font-bold tracking-tight">Video Gen <span class="text-turmeric">Studio</span></h1>
+      <div class="ml-auto flex items-center gap-2 text-xs text-zinc-500 font-mono">
+        <span class="w-2 h-2 rounded-full bg-turmeric pulse-dot"></span>
+        http://localhost:3000
+      </div>
     </div>
-    <h1 class="text-xl font-bold tracking-tight">Video Gen</h1>
-    <span class="ml-auto text-xs text-zinc-500 font-mono">http://localhost:3000</span>
   </header>
 
-  <!-- Submit form -->
-  <section class="mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-    <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">New Job</h2>
-    <form id="job-form" class="flex gap-3">
-      <input
-        id="topic-input"
-        type="text"
-        placeholder="Enter video topic…"
-        required
-        class="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
-      />
-      <button
-        type="submit"
-        class="bg-yellow-400 hover:bg-yellow-300 text-black font-semibold px-6 py-3 rounded-xl text-sm transition-colors"
-      >
-        Generate ↗
-      </button>
-    </form>
-    <p id="submit-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
-  </section>
+  <div class="max-w-7xl mx-auto p-6">
 
-  <!-- Draft Script -->
-  <section class="mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-    <div class="flex items-center justify-between mb-4">
-      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Script Workshop</h2>
-      <button
-        id="draft-script-btn"
-        class="bg-zinc-800 hover:bg-yellow-400 hover:text-black text-zinc-200 font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors border border-zinc-700"
-      >
-        Draft Script ✦
-      </button>
-    </div>
-    <div id="draft-input-row" class="hidden mb-4">
-      <textarea
-        id="research-text-input"
-        rows="4"
-        placeholder="Paste your research document here…"
-        class="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent resize-y"
-      ></textarea>
-      <div class="flex gap-3 mt-3">
-        <button
-          id="draft-submit-btn"
-          class="bg-yellow-400 hover:bg-yellow-300 text-black font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors"
-        >Generate Variants ↗</button>
-        <p id="draft-status" class="self-center text-xs text-zinc-500 hidden"></p>
-      </div>
-    </div>
+    <!-- Bento Grid -->
+    <div class="grid grid-cols-3 gap-6">
 
-    <!-- AV Script Workspace (hidden until draft returns) -->
-    <div id="av-workspace" class="hidden fade-in">
+      <!-- LEFT COLUMN (span 2) -->
+      <div class="col-span-2 flex flex-col gap-6">
 
-      <!-- Tab bar -->
-      <div class="flex gap-2 mb-5 flex-wrap">
-        <button class="tab-btn active px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_1_suspense">Suspense Matrix (140 WPM)</button>
-        <button class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_2_action">Action Loop (160 WPM)</button>
-        <button class="tab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-zinc-800 text-zinc-300" data-variant="variant_3_interactive">Interactive Avatar (130 WPM)</button>
-      </div>
+        <!-- Card A: Project Ingestion Control -->
+        <section class="bento-card">
+          <h2 class="bento-head">Project Ingestion Control</h2>
+          <form id="job-form" class="flex gap-3">
+            <input
+              id="topic-input"
+              type="text"
+              placeholder="Enter video topic…"
+              required
+              class="flex-1 bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent"
+            />
+            <button
+              type="submit"
+              class="bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-3 rounded-xl text-sm transition-colors shrink-0"
+            >
+              Generate ↗
+            </button>
+          </form>
+          <p id="submit-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
 
-      <!-- Metadata card -->
-      <div id="meta-card" class="mb-5 grid grid-cols-3 gap-3">
-        <div class="bg-zinc-800 rounded-xl p-4 text-center">
-          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Total Words</p>
-          <p id="meta-words" class="text-2xl font-bold text-yellow-400">—</p>
-        </div>
-        <div class="bg-zinc-800 rounded-xl p-4 text-center">
-          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Target Pace</p>
-          <p id="meta-wpm" class="text-2xl font-bold text-yellow-400">—</p>
-        </div>
-        <div class="bg-zinc-800 rounded-xl p-4 text-center">
-          <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Est. Duration</p>
-          <p id="meta-duration" class="text-2xl font-bold text-yellow-400">—</p>
-        </div>
-      </div>
-
-      <!-- Dual-column AV grid -->
-      <div class="rounded-xl overflow-hidden border border-zinc-700 mb-5">
-        <!-- Column headers -->
-        <div class="grid grid-cols-2 bg-zinc-800 border-b border-zinc-700">
-          <div class="px-4 py-3 border-r border-zinc-700">
-            <p class="av-col-header text-zinc-400 uppercase">🎬 Visual Instructions <span class="text-zinc-600 font-normal normal-case">(What We See)</span></p>
+          <div class="mt-4 pt-4 border-t border-zinc-800/70">
+            <label for="research-file-input" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">or upload Research File (.pdf, .docx)</label>
+            <label
+              id="research-file-label"
+              for="research-file-input"
+              class="flex items-center justify-center gap-2 border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl px-4 py-3 text-xs text-zinc-400 cursor-pointer transition hover:border-turmeric hover:text-turmeric"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
+              </svg>
+              <span id="research-file-label-text">Choose a .pdf or .docx file…</span>
+            </label>
+            <input id="research-file-input" type="file" accept=".pdf,.docx" class="hidden" />
+            <p id="research-file-status" class="mt-2 text-xs text-zinc-500 hidden"></p>
           </div>
-          <div class="px-4 py-3">
-            <p class="av-col-header text-zinc-400 uppercase">🎙 Audio Track &amp; Dialogue <span class="text-zinc-600 font-normal normal-case">(What We Hear)</span></p>
+        </section>
+
+        <!-- Card B: Script Blueprint Studio -->
+        <section class="bento-card">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="bento-head mb-0">Script Blueprint Studio</h2>
+            <button
+              id="draft-script-btn"
+              class="bg-zinc-800/80 hover:bg-turmeric hover:text-black text-zinc-200 font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors border border-zinc-700"
+            >
+              Draft Script ✦
+            </button>
           </div>
-        </div>
-        <!-- Scene rows injected here -->
-        <div id="av-scene-rows"></div>
-      </div>
-
-      <!-- Revision chat input -->
-      <div class="mb-5">
-        <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">What does this script lack?</label>
-        <div class="flex gap-3">
-          <input
-            id="revision-input"
-            type="text"
-            placeholder="e.g. 'Add a stronger hook in scene 1' or 'Make audio more punchy'…"
-            class="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
-          />
-          <button
-            id="revision-send-btn"
-            class="bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-semibold px-5 py-3 rounded-xl text-sm transition-colors"
-          >Send ↗</button>
-        </div>
-        <div id="revision-log" class="mt-3 space-y-2 text-xs text-zinc-500"></div>
-      </div>
-
-      <!-- Approve & Generate Voiceover -->
-      <div id="voiceover-zone">
-        <button
-          id="approve-btn"
-          class="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-bold py-4 rounded-xl text-sm tracking-wide transition-colors"
-        >
-          Approve Script Structure &amp; Generate Voiceover ▶
-        </button>
-        <p id="approve-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Visual Staging (revealed after audio checkpoint passes) -->
-  <section id="visual-staging-zone" class="hidden mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-
-    <!-- Header -->
-    <div class="flex items-center gap-3 mb-6">
-      <div class="w-6 h-6 rounded-md bg-yellow-400 flex items-center justify-center shrink-0">
-        <svg class="w-3.5 h-3.5 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z"/></svg>
-      </div>
-      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Visual Style &amp; Avatar Selection</h2>
-      <span class="ml-auto text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2.5 py-0.5 rounded-full">Audio Locked ✓</span>
-    </div>
-
-    <!-- Style Cards -->
-    <div class="mb-7">
-      <p class="text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-3">Production Pipeline</p>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-
-        <div class="style-card border-2 border-zinc-700 rounded-xl p-5" data-style="whiteboard">
-          <div class="flex items-center gap-2 mb-3">
-            <span class="text-2xl">✏️</span>
-            <p class="text-sm font-bold text-zinc-200">Whiteboard Drawing Simulation</p>
+          <div id="draft-input-row" class="hidden mb-4">
+            <textarea
+              id="research-text-input"
+              rows="4"
+              placeholder="Paste your research document here…"
+              class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent resize-y"
+            ></textarea>
+            <div class="flex gap-3 mt-3">
+              <button
+                id="draft-submit-btn"
+                class="bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors"
+              >Generate Variants ↗</button>
+              <p id="draft-status" class="self-center text-xs text-zinc-500 hidden"></p>
+            </div>
           </div>
-          <ul class="space-y-1.5">
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Hand-drawn SVG path tracing on live canvas</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Continuous camera pan &amp; navigation sweeps</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Multi-element scene locking per beat</li>
-          </ul>
-        </div>
 
-        <div class="style-card border-2 border-zinc-700 rounded-xl p-5" data-style="explainer">
-          <div class="flex items-center gap-2 mb-3">
-            <span class="text-2xl">📐</span>
-            <p class="text-sm font-bold text-zinc-200">2D Vector Explainer</p>
+          <!-- AV Script Workspace (hidden until draft returns) -->
+          <div id="av-workspace" class="hidden fade-in">
+
+            <!-- Variant tab bar (underline style) -->
+            <div class="flex gap-6 mb-5 border-b border-zinc-800">
+              <button class="tab-btn active text-sm" data-variant="variant_1_suspense">Suspense (140 WPM)</button>
+              <button class="tab-btn text-sm" data-variant="variant_2_action">Action (160 WPM)</button>
+              <button class="tab-btn text-sm" data-variant="variant_3_interactive">Interactive (130 WPM)</button>
+            </div>
+
+            <!-- Metadata card -->
+            <div id="meta-card" class="mb-5 grid grid-cols-3 gap-3">
+              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
+                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Total Words</p>
+                <p id="meta-words" class="text-2xl font-bold text-turmeric">—</p>
+              </div>
+              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
+                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Target Pace</p>
+                <p id="meta-wpm" class="text-2xl font-bold text-turmeric">—</p>
+              </div>
+              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
+                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Est. Duration</p>
+                <p id="meta-duration" class="text-2xl font-bold text-turmeric">—</p>
+              </div>
+            </div>
+
+            <!-- Dual-column AV grid -->
+            <div class="rounded-xl overflow-hidden border border-zinc-700/70 mb-5">
+              <div class="grid grid-cols-2 bg-zinc-900/70 border-b border-zinc-700/70">
+                <div class="px-4 py-3 border-r border-zinc-700/70">
+                  <p class="av-col-header text-zinc-400 uppercase">🎬 Visual Instructions <span class="text-zinc-600 font-normal normal-case">(What We See)</span></p>
+                </div>
+                <div class="px-4 py-3">
+                  <p class="av-col-header text-zinc-400 uppercase">🎙 Audio Track &amp; Dialogue <span class="text-zinc-600 font-normal normal-case">(What We Hear)</span></p>
+                </div>
+              </div>
+              <div id="av-scene-rows"></div>
+            </div>
+
+            <!-- Revision chat input -->
+            <div>
+              <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">What does this script lack?</label>
+              <div class="flex gap-3">
+                <input
+                  id="revision-input"
+                  type="text"
+                  placeholder="e.g. 'Add a stronger hook in scene 1' or 'Make audio more punchy'…"
+                  class="flex-1 bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent"
+                />
+                <button
+                  id="revision-send-btn"
+                  class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 font-semibold px-5 py-3 rounded-xl text-sm transition-colors"
+                >Send ↗</button>
+              </div>
+              <div id="revision-log" class="mt-3 space-y-2 text-xs text-zinc-500"></div>
+            </div>
           </div>
-          <ul class="space-y-1.5">
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Template-based slide layout system</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Slide-to-slide move transitions</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Automated asset entrance timing sequences</li>
-          </ul>
-        </div>
+        </section>
 
-        <div class="style-card selected border-2 border-zinc-700 rounded-xl p-5" data-style="cinematic">
-          <div class="flex items-center gap-2 mb-3">
-            <span class="text-2xl">🎬</span>
-            <p class="text-sm font-bold text-zinc-200">Cinematic Puppet Stage</p>
+        <!-- Card C: B-Roll Asset Drawer -->
+        <section class="bento-card">
+          <h2 class="bento-head">B-Roll Asset Drawer</h2>
+          <div
+            id="drop-zone"
+            class="border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-6 text-center cursor-pointer transition hover:border-turmeric"
+          >
+            <div class="mx-auto mb-3 w-10 h-10 rounded-full bg-turmeric/10 border border-turmeric/30 flex items-center justify-center">
+              <svg class="w-5 h-5 text-turmeric" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
+              </svg>
+            </div>
+            <p class="text-sm text-zinc-300 font-medium">Drop image files here to add B-Roll assets</p>
+            <p class="text-[10px] text-zinc-600 mt-1">PNG, JPG, WEBP — saved to assets/images/broll/</p>
+            <p id="upload-status" class="mt-2 text-xs font-medium hidden"></p>
           </div>
-          <ul class="space-y-1.5">
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Audio-reactive dual-avatar canvas grids</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Syllable-mapped mouth mesh animation</li>
-            <li class="flex items-start gap-1.5 text-[11px] text-zinc-500"><span class="text-yellow-600 mt-0.5 shrink-0">▸</span>Rhythmic idle breathing loops</li>
-          </ul>
+        </section>
+
+      </div>
+
+      <!-- RIGHT COLUMN (span 1, sticky) -->
+      <div class="col-span-1">
+        <div class="sticky top-24 flex flex-col gap-6">
+
+          <!-- Card D: Live Broadcast Monitor -->
+          <section class="bento-card">
+            <h2 class="bento-head">Live Broadcast Monitor</h2>
+
+            <!-- 9:16 smartphone-mock review card -->
+            <div id="studio-review-section" class="hidden mb-6">
+              <div class="flex items-center gap-2 mb-3">
+                <span class="text-[10px] font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2 py-0.5 rounded-full">Render Complete ✓</span>
+              </div>
+              <div class="relative mx-auto w-full max-w-[260px]">
+                <div class="phone-frame relative rounded-[2rem] border-4 border-zinc-800 bg-black overflow-hidden">
+                  <div class="absolute top-0 inset-x-0 h-5 flex justify-center z-10">
+                    <div class="w-16 h-3 bg-zinc-800 rounded-b-xl"></div>
+                  </div>
+                  <video
+                    id="studio-player"
+                    controls
+                    playsinline
+                    class="w-full aspect-[9/16] object-contain bg-black"
+                  ></video>
+                </div>
+              </div>
+            </div>
+
+            <!-- Voiceover generation status -->
+            <div id="voiceover-zone" class="mb-6">
+              <button
+                id="approve-btn"
+                class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors"
+              >
+                Approve Script &amp; Generate Voiceover ▶
+              </button>
+              <p id="approve-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
+            </div>
+
+            <!-- Split-colored Theme Preset Bar (always visible) -->
+            <div class="mb-6">
+              <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Channel Color Palette</p>
+              <div id="theme-presets-container" class="flex gap-2 flex-wrap"></div>
+            </div>
+
+            <!-- Visual style & avatar config (unlocked after audio lock) -->
+            <div id="visual-staging-zone" class="hidden">
+              <div class="flex items-center gap-2 mb-4">
+                <h3 class="text-[11px] font-semibold text-zinc-400 uppercase tracking-widest">Visual Style &amp; Avatar</h3>
+                <span class="ml-auto text-[10px] font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2 py-0.5 rounded-full">Audio Locked ✓</span>
+              </div>
+
+              <div class="mb-5">
+                <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Production Pipeline</p>
+                <div class="grid grid-cols-1 gap-2">
+                  <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="whiteboard">
+                    <div class="flex items-center gap-2">
+                      <span class="text-lg">✏️</span>
+                      <p class="text-xs font-bold text-zinc-200">Whiteboard Drawing Simulation</p>
+                    </div>
+                  </div>
+                  <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="explainer">
+                    <div class="flex items-center gap-2">
+                      <span class="text-lg">📐</span>
+                      <p class="text-xs font-bold text-zinc-200">2D Vector Explainer</p>
+                    </div>
+                  </div>
+                  <div class="style-card selected border-2 border-zinc-700 rounded-xl p-3" data-style="cinematic">
+                    <div class="flex items-center gap-2">
+                      <span class="text-lg">🎬</span>
+                      <p class="text-xs font-bold text-zinc-200">Cinematic Puppet Stage</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mb-5">
+                <label for="avatar-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Select Host Avatar</label>
+                <select id="avatar-select"
+                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed">
+                  <option value="avatarA">Avatar A — Neutral presenter</option>
+                  <option value="avatarB">Avatar B — Dynamic speaker</option>
+                </select>
+                <p id="avatar-disabled-note" class="mt-1.5 text-[10px] text-zinc-600 hidden">Avatar disabled — voiceover-only mode active</p>
+              </div>
+
+              <div id="vs-cta-zone">
+                <button id="lock-visuals-btn"
+                  class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors">
+                  Compile &amp; Launch Master Render ▶
+                </button>
+                <p id="vs-status" class="mt-3 text-xs hidden"></p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Card E: Surgical Timeline Patching -->
+          <section class="bento-card">
+            <h2 class="bento-head">Surgical Timeline Patching</h2>
+            <label class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">
+              What does this video lack?
+            </label>
+            <div class="flex gap-2">
+              <input
+                id="patch-input"
+                type="text"
+                placeholder="e.g. 'Cut scene 3 to 4 seconds'…"
+                class="flex-1 bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent"
+              />
+              <button
+                id="patch-send-btn"
+                class="bg-zinc-800/80 hover:bg-zinc-700 text-zinc-200 font-semibold px-4 py-2.5 rounded-xl text-xs transition-colors"
+              >Patch ↗</button>
+            </div>
+            <div id="patch-log" class="mt-3 space-y-1.5 text-xs text-zinc-500 max-h-48 overflow-y-auto"></div>
+          </section>
+
         </div>
-
-      </div>
-    </div>
-
-    <!-- Configuration row -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 mb-7">
-
-      <!-- Avatar dropdown -->
-      <div>
-        <label for="avatar-select" class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">Select Host Avatar</label>
-        <select id="avatar-select"
-          class="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm text-zinc-200 focus:outline-none focus:ring-2 focus:ring-yellow-400 appearance-none cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed">
-          <option value="avatarA">Avatar A — Neutral presenter, face-cam style</option>
-          <option value="avatarB">Avatar B — Dynamic speaker, high-energy motion</option>
-        </select>
-        <p id="avatar-disabled-note" class="mt-1.5 text-[10px] text-zinc-600 hidden">Avatar disabled for this pipeline — voiceover-only mode active</p>
-      </div>
-
-      <!-- Color palette -->
-      <div>
-        <p class="text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">Channel Color Palette</p>
-        <div id="theme-presets-container" class="flex gap-2 flex-wrap"></div>
       </div>
 
     </div>
 
-    <!-- Submit CTA -->
-    <div id="vs-cta-zone">
-      <button id="lock-visuals-btn"
-        class="w-full bg-yellow-400 hover:bg-yellow-300 text-black font-bold py-4 rounded-xl text-sm tracking-wide transition-colors">
-        Compile Project &amp; Launch Master Render ▶
-      </button>
-      <p id="vs-status" class="mt-3 text-xs hidden"></p>
-    </div>
-
-  </section>
-
-  <!-- Studio Review Player (revealed when render is done) -->
-  <section id="studio-review-section" class="hidden mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-    <div class="flex items-center gap-3 mb-6">
-      <div class="w-6 h-6 rounded-md bg-emerald-500 flex items-center justify-center shrink-0">
-        <svg class="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+    <!-- Job grid -->
+    <section class="bento-card mt-6">
+      <div class="flex items-center gap-2 mb-4">
+        <h2 class="bento-head mb-0">Jobs</h2>
+        <span id="poll-dot" class="w-2 h-2 rounded-full bg-turmeric pulse-dot"></span>
       </div>
-      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Studio Review</h2>
-      <span class="ml-auto text-xs font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2.5 py-0.5 rounded-full">Render Complete ✓</span>
-    </div>
-
-    <!-- 9:16 player -->
-    <div class="flex flex-col items-center gap-6">
-      <div class="relative w-full max-w-[360px]">
-        <video
-          id="studio-player"
-          controls
-          playsinline
-          class="w-full max-w-[360px] aspect-[9/16] rounded-2xl border-4 border-zinc-800 bg-black shadow-2xl object-contain"
-        ></video>
+      <div id="job-grid" class="grid gap-4 grid-cols-1 lg:grid-cols-2">
+        <p id="empty-state" class="text-zinc-600 text-sm col-span-full">No jobs yet. Submit a topic above.</p>
       </div>
+    </section>
 
-      <!-- Patch input -->
-      <div class="w-full max-w-[640px]">
-        <label class="block text-xs font-semibold text-zinc-400 uppercase tracking-widest mb-2">
-          What does this video lack? Type adjustments here to patch your timeline...
-        </label>
-        <div class="flex gap-3">
-          <input
-            id="patch-input"
-            type="text"
-            placeholder="e.g. 'Cut scene 3 to 4 seconds' or 'Boost the accent color contrast'…"
-            class="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:border-transparent"
-          />
-          <button
-            id="patch-send-btn"
-            class="bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-semibold px-5 py-3 rounded-xl text-sm transition-colors"
-          >Patch ↗</button>
-        </div>
-        <div id="patch-log" class="mt-3 space-y-1.5 text-xs text-zinc-500"></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- B-Roll Uploader -->
-  <section class="mb-10 bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-    <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest mb-4">B-Roll Assets</h2>
-    <div
-      id="drop-zone"
-      class="border-2 border-dashed border-zinc-700 bg-zinc-900/50 rounded-xl p-8 text-center cursor-pointer transition hover:border-amber-500"
-    >
-      <svg class="mx-auto mb-3 w-8 h-8 text-zinc-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
-      </svg>
-      <p class="text-sm text-zinc-400 font-medium">Drop image files here to add B-Roll assets</p>
-      <p class="text-xs text-zinc-600 mt-1">PNG, JPG, WEBP — saved to assets/images/broll/</p>
-      <p id="upload-status" class="mt-3 text-xs font-medium hidden"></p>
-    </div>
-  </section>
-
-  <!-- Job grid -->
-  <section>
-    <div class="flex items-center gap-2 mb-4">
-      <h2 class="text-sm font-semibold text-zinc-400 uppercase tracking-widest">Jobs</h2>
-      <span id="poll-dot" class="w-2 h-2 rounded-full bg-yellow-400 pulse-dot"></span>
-    </div>
-    <div id="job-grid" class="grid gap-4 grid-cols-1 lg:grid-cols-2">
-      <p id="empty-state" class="text-zinc-600 text-sm col-span-full">No jobs yet. Submit a topic above.</p>
-    </div>
-  </section>
+  </div>
 
 <script>
 (function () {
@@ -350,9 +389,39 @@
     processing: 'bg-blue-900 text-blue-300',
     completed:  'bg-green-900 text-green-300',
     failed:     'bg-red-900 text-red-300',
+    publishing: 'bg-violet-900 text-violet-300',
+    published:  'bg-emerald-900 text-emerald-300',
   };
 
-  const PROGRESS_STEPS = ['queued','starting','audio','render','cleanup','done'];
+  // Ordered pipeline phases shown as the segmented tracker
+  const PIPELINE_PHASES = [
+    { key: 'research', label: 'Research' },
+    { key: 'script',   label: 'Script'   },
+    { key: 'audio',    label: 'Audio'    },
+    { key: 'render',   label: 'Render'   },
+    { key: 'done',     label: 'Done'     },
+  ];
+
+  function resolvePhase(progress, status) {
+    if (status === 'completed' || status === 'published') return 'done';
+    if (status === 'failed')    return 'failed';
+    if (status === 'publishing') return 'done';
+    const p = (progress || '').toLowerCase();
+    if (p.includes('render') || p.includes('cleanup')) return 'render';
+    if (p.includes('audio') || p.includes('narrat') || p.includes('voice')) return 'audio';
+    if (p.includes('script') || p.includes('analyz')) return 'script';
+    if (p.includes('research')) return 'research';
+    return 'research';
+  }
+
+  const PHASE_META = {
+    research: { label: 'Research',  pill: 'bg-sky-900 text-sky-300',     dot: 'bg-sky-400'     },
+    script:   { label: 'Scripting', pill: 'bg-violet-900 text-violet-300', dot: 'bg-violet-400' },
+    audio:    { label: 'Audio',     pill: 'bg-amber-900 text-amber-300',  dot: 'bg-amber-400'   },
+    render:   { label: 'Rendering', pill: 'bg-orange-900 text-orange-300',dot: 'bg-orange-400'  },
+    done:     { label: 'Done',      pill: 'bg-emerald-900 text-emerald-300', dot: 'bg-emerald-400' },
+    failed:   { label: 'Failed',    pill: 'bg-red-900 text-red-300',      dot: 'bg-red-400'     },
+  };
 
   function stepFraction(progress) {
     const p = (progress || '').toLowerCase();
@@ -371,7 +440,37 @@
   function barColor(status) {
     if (status === 'completed') return 'bg-green-400';
     if (status === 'failed')    return 'bg-red-400';
-    return 'bg-yellow-400';
+    return 'bg-turmeric';
+  }
+
+  function renderPhaseBadge(phase, status) {
+    const m = PHASE_META[phase] || PHASE_META.research;
+    const isActive  = status === 'processing' && phase !== 'done' && phase !== 'failed';
+    const pulseHtml = isActive
+      ? `<span class="w-1.5 h-1.5 rounded-full ${m.dot} pulse-dot inline-block mr-1"></span>`
+      : '';
+    return `<span class="inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full ${m.pill}">${pulseHtml}${m.label}</span>`;
+  }
+
+  function renderPhaseTracker(currentPhase, status) {
+    if (status === 'pending') return '';
+    const phaseOrder = ['research','script','audio','render','done'];
+    const currentIdx = phaseOrder.indexOf(currentPhase);
+    const segments = phaseOrder.map((ph, i) => {
+      const isPast    = i < currentIdx;
+      const isCurrent = i === currentIdx && status !== 'failed';
+      const isFailed  = status === 'failed' && i === currentIdx;
+      const bg = isFailed  ? 'bg-red-500'
+               : isPast    ? 'bg-turmeric'
+               : isCurrent ? 'bg-turmeric opacity-60'
+               :              'bg-zinc-700';
+      const label = PIPELINE_PHASES[i]?.label ?? ph;
+      return `<div class="flex-1 flex flex-col items-center gap-0.5">
+        <div class="h-1 w-full rounded-full ${bg}"></div>
+        <p class="text-[8px] ${isPast || isCurrent ? 'text-zinc-400' : 'text-zinc-700'} truncate w-full text-center">${label}</p>
+      </div>`;
+    });
+    return `<div class="flex gap-1 items-start mt-1">${segments.join('')}</div>`;
   }
 
   function videoSrc(outputPath) {
@@ -381,24 +480,30 @@
   }
 
   function renderCard(job) {
-    const frac    = stepFraction(job.progress);
-    const pct     = Math.round(frac * 100);
-    const badge   = STATUS_COLOR[job.status] || STATUS_COLOR.pending;
-    const bar     = barColor(job.status);
-    const shortId = job.id.slice(0, 8);
+    const frac     = stepFraction(job.progress);
+    const pct      = Math.round(frac * 100);
+    const badge    = STATUS_COLOR[job.status] || STATUS_COLOR.pending;
+    const bar      = barColor(job.status);
+    const shortId  = job.id.slice(0, 8);
     const hasVideo = job.status === 'completed' && job.outputPath;
+    const phase    = resolvePhase(job.progress, job.status);
+    const phaseBadge   = renderPhaseBadge(phase, job.status);
+    const phaseTracker = renderPhaseTracker(phase, job.status);
 
     return `
-      <div class="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-4" data-job-id="${job.id}">
+      <div class="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-4" data-job-id="${job.id}">
         <div class="flex items-start justify-between gap-2">
-          <div>
-            <p class="font-semibold text-sm leading-tight">${escHtml(job.topic)}</p>
+          <div class="min-w-0">
+            <p class="font-semibold text-sm leading-tight truncate">${escHtml(job.topic)}</p>
             <p class="text-xs text-zinc-500 mt-0.5 font-mono">${shortId}</p>
           </div>
-          <span class="text-xs font-medium px-2.5 py-1 rounded-full shrink-0 ${badge}">${job.status}</span>
+          <div class="flex flex-col items-end gap-1.5 shrink-0">
+            <span class="text-xs font-medium px-2.5 py-1 rounded-full ${badge}">${job.status}</span>
+            ${phaseBadge}
+          </div>
         </div>
 
-        <!-- Progress bar -->
+        <!-- Progress bar + phase tracker -->
         <div class="space-y-1">
           <div class="flex justify-between text-xs text-zinc-500">
             <span class="truncate max-w-[75%]">${escHtml(job.progress || '—')}</span>
@@ -407,6 +512,7 @@
           <div class="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
             <div class="progress-bar h-full ${bar} rounded-full" style="width:${pct}%"></div>
           </div>
+          ${phaseTracker}
         </div>
 
         ${job.error ? `<p class="text-xs text-red-400 font-mono break-all">${escHtml(job.error)}</p>` : ''}
@@ -485,25 +591,25 @@
 
   function setUploadStatus(msg, colorClass) {
     uploadStatus.textContent = msg;
-    uploadStatus.className = 'mt-3 text-xs font-medium ' + colorClass;
+    uploadStatus.className = 'mt-2 text-xs font-medium ' + colorClass;
     uploadStatus.classList.remove('hidden');
   }
 
   dropZone.addEventListener('dragover', (e) => {
     e.preventDefault();
-    dropZone.classList.add('border-amber-500');
-    dropZone.classList.remove('border-zinc-700');
+    dropZone.classList.add('border-turmeric');
+    dropZone.classList.remove('border-zinc-700/80');
   });
 
   dropZone.addEventListener('dragleave', () => {
-    dropZone.classList.remove('border-amber-500');
-    dropZone.classList.add('border-zinc-700');
+    dropZone.classList.remove('border-turmeric');
+    dropZone.classList.add('border-zinc-700/80');
   });
 
   dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
-    dropZone.classList.remove('border-amber-500');
-    dropZone.classList.add('border-zinc-700');
+    dropZone.classList.remove('border-turmeric');
+    dropZone.classList.add('border-zinc-700/80');
 
     const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
     if (!files.length) {
@@ -531,12 +637,12 @@
         } finally {
           if (done + failed === files.length) {
             if (failed === 0) {
-              dropZone.classList.remove('border-zinc-700');
+              dropZone.classList.remove('border-zinc-700/80');
               dropZone.classList.add('border-emerald-500');
               setUploadStatus(`✓ ${done} asset(s) saved to broll/`, 'text-emerald-400');
               setTimeout(() => {
                 dropZone.classList.remove('border-emerald-500');
-                dropZone.classList.add('border-zinc-700');
+                dropZone.classList.add('border-zinc-700/80');
                 uploadStatus.classList.add('hidden');
               }, 3000);
             } else {
@@ -597,12 +703,12 @@
       row.className = 'scene-row grid grid-cols-2';
       row.dataset.sceneId = scene.sceneId;
       row.innerHTML = `
-        <div class="av-cell px-4 py-3 border-r border-zinc-700">
+        <div class="av-cell px-4 py-3 border-r border-zinc-700/70">
           <p class="text-[10px] text-zinc-600 font-mono mb-1">SCENE ${scene.sceneId} · ${escHtml(scene.visual.transition.toUpperCase())} · t=${scene.visual.timestamp}s</p>
           <textarea
             data-field="visual"
             data-scene="${scene.sceneId}"
-            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded px-1 py-0.5"
+            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-turmeric rounded px-1 py-0.5"
           >${escHtml(scene.visual.action)}</textarea>
           <p class="text-[10px] text-zinc-600 mt-1">Asset: ${escHtml(scene.visual.asset || '—')}</p>
         </div>
@@ -611,7 +717,7 @@
           <textarea
             data-field="audio"
             data-scene="${scene.sceneId}"
-            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded px-1 py-0.5"
+            class="w-full bg-transparent text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-turmeric rounded px-1 py-0.5"
           >${escHtml(scene.audio.text)}</textarea>
           ${scene.audio.emphasis && scene.audio.emphasis.length
             ? `<p class="text-[10px] text-zinc-600 mt-1">Emphasis: ${escHtml(scene.audio.emphasis.join(', '))}</p>`
@@ -665,6 +771,52 @@
       draftStatus.textContent = `Error: ${err.message}`;
     } finally {
       draftSubmitBtn.disabled = false;
+    }
+  });
+
+  /* ── Research File Upload (PDF/DOCX auto-topic extraction) ── */
+  const researchFileInput     = document.getElementById('research-file-input');
+  const researchFileLabel     = document.getElementById('research-file-label');
+  const researchFileLabelText = document.getElementById('research-file-label-text');
+  const researchFileStatus    = document.getElementById('research-file-status');
+
+  researchFileInput.addEventListener('change', async () => {
+    const file = researchFileInput.files && researchFileInput.files[0];
+    if (!file) return;
+
+    researchFileLabel.classList.add('btn-generating');
+    researchFileLabel.classList.remove('border-2', 'border-dashed', 'border-zinc-700/80', 'bg-zinc-900/30', 'hover:border-turmeric', 'hover:text-turmeric');
+    researchFileLabelText.textContent = 'Agent reading document framework...';
+    researchFileStatus.classList.add('hidden');
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const res  = await fetch('/api/jobs/upload-research', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      draftData = data;
+      draftId   = data.id;
+
+      avWorkspace.classList.remove('hidden');
+      avWorkspace.classList.add('fade-in');
+      switchTab('variant_1_suspense');
+      draftInputRow.classList.add('hidden');
+
+      researchFileStatus.textContent = `✓ Parsed "${data.topic || 'Untitled'}" (${data.id.slice(0, 8)})`;
+      researchFileStatus.className = 'mt-2 text-xs text-emerald-400';
+      researchFileStatus.classList.remove('hidden');
+    } catch (err) {
+      researchFileStatus.textContent = `Error: ${err.message}`;
+      researchFileStatus.className = 'mt-2 text-xs text-red-400';
+      researchFileStatus.classList.remove('hidden');
+    } finally {
+      researchFileLabel.classList.remove('btn-generating');
+      researchFileLabel.classList.add('border-2', 'border-dashed', 'border-zinc-700/80', 'bg-zinc-900/30', 'hover:border-turmeric', 'hover:text-turmeric');
+      researchFileLabelText.textContent = 'Choose a .pdf or .docx file…';
+      researchFileInput.value = '';
     }
   });
 
@@ -744,17 +896,17 @@
     voiceoverZone.innerHTML = `
       <div class="fade-in space-y-3">
         <p class="text-xs font-semibold text-emerald-400 uppercase tracking-widest">✓ Voiceover Ready</p>
-        <audio id="vo-player" controls class="w-full h-12 rounded-lg bg-zinc-800" src="${audioSrc}"></audio>
-        <div class="flex gap-3 items-center">
+        <audio id="vo-player" controls class="w-full h-10 rounded-lg bg-zinc-800" src="${audioSrc}"></audio>
+        <div class="flex gap-2 items-center">
           <button
             id="lock-audio-btn"
             disabled
-            class="flex-1 bg-zinc-700 text-zinc-400 font-bold py-3 rounded-xl text-sm tracking-wide cursor-not-allowed transition-colors"
+            class="flex-1 bg-zinc-700 text-zinc-400 font-bold py-2.5 rounded-xl text-xs tracking-wide cursor-not-allowed transition-colors"
           >
-            Lock Audio &amp; Advance to Visual Staging ▶
+            Lock Audio &amp; Advance ▶
           </button>
-          <p class="text-xs text-zinc-600">Play to unlock</p>
         </div>
+        <p class="text-[10px] text-zinc-600">Play to unlock</p>
       </div>
     `;
     const player     = document.getElementById('vo-player');
@@ -762,14 +914,14 @@
 
     player.addEventListener('play', () => {
       lockBtn.disabled = false;
-      lockBtn.className = 'flex-1 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-3 rounded-xl text-sm tracking-wide transition-colors';
+      lockBtn.className = 'flex-1 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 rounded-xl text-xs tracking-wide transition-colors';
     });
 
     lockBtn.addEventListener('click', () => {
       if (lockBtn.disabled) return;
       lockBtn.disabled = true;
       lockBtn.textContent = '✓ Audio Locked';
-      lockBtn.className = 'flex-1 bg-zinc-800 text-zinc-400 font-bold py-3 rounded-xl text-sm tracking-wide cursor-not-allowed';
+      lockBtn.className = 'flex-1 bg-zinc-800 text-zinc-400 font-bold py-2.5 rounded-xl text-xs tracking-wide cursor-not-allowed';
       revealVisualStaging();
     });
   }
@@ -785,7 +937,7 @@
         if (data.audioStatus === 'generating') {
           const dots = '.'.repeat((Math.floor(Date.now() / 600) % 3) + 1);
           const lbl  = voiceoverZone.querySelector('#vo-generating-label');
-          if (lbl) lbl.textContent = `Synthesizing Your Cloned Voice Tracker${dots}`;
+          if (lbl) lbl.textContent = `Synthesizing Cloned Voice${dots}`;
         } else if (data.audioStatus === 'ready') {
           stopVoicePoll();
           mountAudioPlayer(data.audioPath);
@@ -796,10 +948,10 @@
 
   function setGeneratingState() {
     voiceoverZone.innerHTML = `
-      <div class="w-full btn-generating font-bold py-4 rounded-xl text-sm tracking-wide text-center select-none">
-        <span id="vo-generating-label">Synthesizing Your Cloned Voice Tracker...</span>
+      <div class="w-full btn-generating font-bold py-3 rounded-xl text-xs tracking-wide text-center select-none">
+        <span id="vo-generating-label">Synthesizing Cloned Voice...</span>
       </div>
-      <p class="mt-2 text-xs text-zinc-600 text-center">This takes ~15 seconds — stay on the page</p>
+      <p class="mt-2 text-[10px] text-zinc-600 text-center">~15 seconds — stay on the page</p>
     `;
   }
 
@@ -852,19 +1004,19 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.presetId = preset.id;
+      btn.title = preset.sub;
       btn.className = [
         'group flex flex-col items-center gap-1.5 p-2 rounded-xl border-2 transition-all',
         isActive
-          ? 'border-yellow-400 bg-yellow-950/30 active-preset'
+          ? 'border-turmeric bg-turmeric/10 active-preset'
           : 'border-zinc-700 hover:border-zinc-500 bg-zinc-800/50',
       ].join(' ');
       btn.innerHTML = `
-        <div style="display:flex;width:48px;height:28px;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.08)">
+        <div style="display:flex;width:40px;height:24px;border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.08)">
           <div style="flex:1;background:${preset.bg}"></div>
           <div style="flex:1;background:${preset.accent}"></div>
         </div>
-        <p style="font-size:9px;font-weight:600;color:${isActive ? '#facc15' : '#a1a1aa'};letter-spacing:.04em;white-space:nowrap">${preset.label}</p>
-        <p style="font-size:8px;color:#52525b;white-space:nowrap;max-width:64px;overflow:hidden;text-overflow:ellipsis">${preset.sub}</p>
+        <p style="font-size:8px;font-weight:600;color:${isActive ? '#FFBE0B' : '#a1a1aa'};letter-spacing:.04em;white-space:nowrap">${preset.label}</p>
       `;
       btn.addEventListener('click', () => {
         activeThemeColors = [preset.bg, preset.accent];
@@ -875,11 +1027,13 @@
     });
   }
 
+  // Render the theme bar immediately — it's a persistent Card D module, not gated behind audio lock
+  renderThemePresets();
+
   function revealVisualStaging() {
     vsZone.classList.remove('hidden');
     vsZone.classList.add('fade-in');
     vsZone.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    renderThemePresets();
   }
 
   // Style card selection
@@ -916,10 +1070,10 @@
     vsCta.innerHTML = `
       <div class="space-y-3">
         <div class="overflow-hidden rounded-full h-2 bg-zinc-800 relative">
-          <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-yellow-400 to-transparent rounded-full"></div>
+          <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-turmeric to-transparent rounded-full"></div>
         </div>
-        <p id="render-status-label" class="text-xs text-zinc-400 text-center tracking-wide">
-          Assembling High-Retention Visual Layers &amp; Audio Sidechains...
+        <p id="render-status-label" class="text-[11px] text-zinc-400 text-center tracking-wide">
+          Assembling Visual Layers &amp; Audio Sidechains...
         </p>
       </div>
     `;
@@ -945,10 +1099,10 @@
         if (data.renderStatus === 'rendering') {
           dots = (dots + 1) % 4;
           const lbl = document.getElementById('render-status-label');
-          if (lbl) lbl.textContent = 'Assembling High-Retention Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
+          if (lbl) lbl.textContent = 'Assembling Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
         } else if (data.renderStatus === 'done') {
           stopRenderPoll();
-          vsCta.innerHTML = `<p class="text-xs text-emerald-400 font-semibold text-center">✓ Render complete — see Studio Review below</p>`;
+          vsCta.innerHTML = `<p class="text-xs text-emerald-400 font-semibold text-center">✓ Render complete — see monitor above</p>`;
           if (data.renderPath) mountStudioPlayer(data.renderPath);
         }
       } catch { /* transient */ }
@@ -1027,7 +1181,7 @@
     progressWrap.className = 'space-y-1 my-1';
     progressWrap.innerHTML = `
       <div class="overflow-hidden rounded-full h-1.5 bg-zinc-800 relative">
-        <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-yellow-400 to-transparent rounded-full"></div>
+        <div class="render-sweep absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-turmeric to-transparent rounded-full"></div>
       </div>
       <p class="text-[10px] text-zinc-500 italic">Surgically Patching Timeline Assets...</p>
     `;

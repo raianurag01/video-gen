@@ -1,7 +1,13 @@
 import path from "path";
 import fs from "fs";
+import { Readable } from "node:stream";
+import { pipeline as streamPipeline } from "node:stream/promises";
 import { randomUUID } from "crypto";
 import express, { Request, Response } from "express";
+import multer from "multer";
+import { PDFParse } from "pdf-parse";
+import mammoth from "mammoth";
+import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js";
 import { JobQueueManager } from "../pipeline/queue";
 import { PublisherAgent } from "../agents/publisher";
 import { ScriptwriterAgent } from "../agents/scriptWriter";
@@ -9,10 +15,30 @@ import { DraftsDB } from "../pipeline/db";
 import { MasterCompiler } from "../pipeline/compiler";
 
 const WEB_DIR = path.resolve(__dirname, "../web");
+const RESEARCH_UPLOAD_DIR = path.resolve(__dirname, "../../uploads/research");
+if (!fs.existsSync(RESEARCH_UPLOAD_DIR)) fs.mkdirSync(RESEARCH_UPLOAD_DIR, { recursive: true });
+
+const researchUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, RESEARCH_UPLOAD_DIR),
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname)}`),
+  }),
+});
 
 let queue: JobQueueManager | null = null;
 const draftsDb = new DraftsDB();
 const scriptwriter = new ScriptwriterAgent();
+const DEFAULT_VOICE_ID = "JBFqNCbsd6RMKjVDRZzb";
+
+// Constructed lazily (not at module load) so ELEVENLABS_API_KEY has already
+// been loaded from .env by the time the client is first needed.
+let elevenlabsClient: ElevenLabsClient | null = null;
+function getElevenLabsClient(): ElevenLabsClient {
+  if (!elevenlabsClient) {
+    elevenlabsClient = new ElevenLabsClient({ apiKey: process.env.ELEVENLABS_API_KEY });
+  }
+  return elevenlabsClient;
+}
 
 export function startServer(opts: {
   voicePath: string;
@@ -140,18 +166,41 @@ export function startServer(opts: {
         audioStatus: "generating",
       });
 
-      // 3. Localised voice synthesis simulation (3 s — mirrors chunk re-render latency)
-      await new Promise<void>(resolve => setTimeout(resolve, 3_000));
+      // 3. Live ElevenLabs voice synthesis for the patched scene chunk
+      const patchedScene = updatedScript.scenes.find(
+        (s) => String(s.sceneId) === String(targetSceneId)
+      );
+      const sceneText = patchedScene?.audio.text?.trim();
 
-      const audioDir  = path.resolve(opts.outputBase, draftId);
+      const audioDir  = path.resolve(process.cwd(), "output", draftId);
       if (!fs.existsSync(audioDir)) fs.mkdirSync(audioDir, { recursive: true });
       const audioPath = path.join(audioDir, `chunk_${targetSceneId}.mp3`);
-      // Minimal silent MP3 placeholder for the patched scene's voice chunk
-      fs.writeFileSync(
-        audioPath,
-        Buffer.from("494433030000000000fffb9000" + "00".repeat(104), "hex")
-      );
-      draftsDb.updateDraft(draftId, { audioStatus: "ready" });
+
+      if (!sceneText) {
+        draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        res.status(400).json({ error: `scene '${targetSceneId}' has no audio text to synthesize` });
+        return;
+      }
+
+      try {
+        const voiceId = process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID;
+        const audioStream = await getElevenLabsClient().textToSpeech.convert(voiceId, {
+          text: sceneText,
+          modelId: "eleven_multilingual_v2",
+          outputFormat: "mp3_44100_128",
+        });
+
+        await streamPipeline(
+          Readable.fromWeb(audioStream as import("node:stream/web").ReadableStream<Uint8Array>),
+          fs.createWriteStream(audioPath)
+        );
+        draftsDb.updateDraft(draftId, { audioStatus: "ready" });
+      } catch (ttsErr) {
+        // Upstream failure (e.g. credit exhaustion, rate limit, network) — roll back cleanly
+        draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        res.status(502).json({ error: `ElevenLabs synthesis failed: ${(ttsErr as Error).message}` });
+        return;
+      }
 
       // 4. Re-render the targeted visual chunk and re-concatenate
       const finalPath = await MasterCompiler.compileJob(draftId, targetSceneId);
@@ -364,10 +413,11 @@ export function startServer(opts: {
         res.status(400).json({ error: "researchText is required" });
         return;
       }
-      const variants = await scriptwriter.generateVariants(researchText);
+      const { topic, variants } = await scriptwriter.generateVariants(researchText);
       const draft = {
         id: randomUUID(),
         createdAt: new Date().toISOString(),
+        topic,
         variants,
       };
       draftsDb.saveDraft(draft);
@@ -376,6 +426,56 @@ export function startServer(opts: {
       res.status(500).json({ error: (err as Error).message });
     }
   });
+
+  /* POST /api/jobs/upload-research */
+  app.post(
+    "/api/jobs/upload-research",
+    researchUpload.single("file"),
+    async (req: Request, res: Response) => {
+      const file = req.file;
+      try {
+        if (!file) {
+          res.status(400).json({ error: "file is required" });
+          return;
+        }
+
+        const ext = path.extname(file.originalname).toLowerCase();
+        let researchText = "";
+
+        if (ext === ".pdf") {
+          const parser = new PDFParse({ data: fs.readFileSync(file.path) });
+          const result = await parser.getText();
+          await parser.destroy();
+          researchText = result.text;
+        } else if (ext === ".docx") {
+          const result = await mammoth.extractRawText({ path: file.path });
+          researchText = result.value;
+        } else {
+          res.status(400).json({ error: "unsupported file type — use .pdf or .docx" });
+          return;
+        }
+
+        if (!researchText.trim()) {
+          res.status(400).json({ error: "no extractable text found in document" });
+          return;
+        }
+
+        const { topic, variants } = await scriptwriter.generateVariants(researchText);
+        const draft = {
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          topic,
+          variants,
+        };
+        draftsDb.saveDraft(draft);
+        res.json(draft);
+      } catch (err) {
+        res.status(500).json({ error: (err as Error).message });
+      } finally {
+        if (file) fs.unlink(file.path, () => {});
+      }
+    }
+  );
 
   /* POST /api/jobs */
   app.post("/api/jobs", (req: Request, res: Response) => {

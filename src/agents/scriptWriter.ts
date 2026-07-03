@@ -104,6 +104,56 @@ Rules:
   },
 };
 
+function buildSystemPrompt(
+  variantId: string,
+  cfg: { framework: string; wpm: number; instructions: string }
+): string {
+  return `You are a professional video script architect. Enforce the following framework rules without exception.
+
+${cfg.instructions}
+
+Output requirements:
+- Respond with ONLY a single raw JSON object. No markdown code fences, no prose, no explanation before or after the JSON.
+- The JSON MUST validate against exactly this structure:
+{
+  "topic": string,
+  "variantId": "${variantId}",
+  "framework": "${cfg.framework}",
+  "scenes": [
+    {
+      "sceneId": number,
+      "visual": {
+        "timestamp": number,
+        "action": string,
+        "asset": string,
+        "transition": "cut"|"smash_cut"|"wipe"|"dissolve"|"ping"
+      },
+      "audio": {
+        "timestamp": number,
+        "text": string,
+        "emphasis": string[],
+        "pauseAfter": number
+      }
+    }
+  ],
+  "meta": {
+    "wordCount": number,
+    "targetWpm": ${cfg.wpm},
+    "speechSeconds": number,
+    "pauseSeconds": number,
+    "totalSeconds": number
+  }
+}
+- All visual.action values: active present tense, concrete nouns only — no passive voice, no abstract words.
+- Minimum 8 scenes, maximum 20 scenes.
+- timestamps in seconds, incrementing.
+- meta values must be numerically plausible given the actual scene content and a ${cfg.wpm} WPM narration pace.
+
+Topic deduction:
+- Read the entire research document and deduce the single, punchy, high-retention short-form video topic/title it implies.
+- Populate the top-level "topic" field with that title. It must be a sibling of "variantId", not nested inside scenes or meta.`;
+}
+
 export class ScriptwriterAgent {
   private client: Anthropic;
 
@@ -113,14 +163,33 @@ export class ScriptwriterAgent {
 
   async generateVariants(
     researchDoc: string
-  ): Promise<Record<string, Script>> {
-    const results = await Promise.all(
-      Object.entries(VARIANT_PROMPTS).map(([variantId, cfg]) =>
-        this.generateOne(variantId, cfg, researchDoc)
-      )
-    );
+  ): Promise<{ topic: string; variants: Record<string, Script> }> {
+    const [suspense, action, interactive] = await Promise.all([
+      this.generateVariant(
+        "variant_1_suspense",
+        VARIANT_PROMPTS.variant_1_suspense,
+        researchDoc
+      ),
+      this.generateVariant(
+        "variant_2_action",
+        VARIANT_PROMPTS.variant_2_action,
+        researchDoc
+      ),
+      this.generateVariant(
+        "variant_3_interactive",
+        VARIANT_PROMPTS.variant_3_interactive,
+        researchDoc
+      ),
+    ]);
 
-    return Object.fromEntries(results.map((s) => [s.variantId, s]));
+    return {
+      topic: suspense.topic || action.topic || interactive.topic || "",
+      variants: {
+        [suspense.script.variantId]: suspense.script,
+        [action.script.variantId]: action.script,
+        [interactive.script.variantId]: interactive.script,
+      },
+    };
   }
 
   async reviseScript(
@@ -182,71 +251,32 @@ Rules:
     return { ...revised, meta: recomputed };
   }
 
-  private async generateOne(
+  private async generateVariant(
     variantId: string,
     cfg: { framework: string; wpm: number; instructions: string },
     researchDoc: string
-  ): Promise<Script> {
+  ): Promise<{ script: Script; topic: string }> {
     const response = await this.client.messages.create({
       model: "claude-sonnet-4-6",
       max_tokens: 4096,
+      system: buildSystemPrompt(variantId, cfg),
       messages: [
         {
           role: "user",
-          content: `You are a professional video script architect. Produce a strict dual-column AV JSON matrix from the research document below.
-
-${cfg.instructions}
-
-Output a JSON object (no explanation, no markdown fences) matching exactly:
-{
-  "variantId": "${variantId}",
-  "framework": "${cfg.framework}",
-  "scenes": [
-    {
-      "sceneId": number,
-      "visual": {
-        "timestamp": number,
-        "action": string,
-        "asset": string,
-        "transition": "cut"|"smash_cut"|"wipe"|"dissolve"|"ping"
-      },
-      "audio": {
-        "timestamp": number,
-        "text": string,
-        "emphasis": string[],
-        "pauseAfter": number
-      }
-    }
-  ],
-  "meta": {
-    "wordCount": number,
-    "targetWpm": ${cfg.wpm},
-    "speechSeconds": number,
-    "pauseSeconds": number,
-    "totalSeconds": number
-  }
-}
-
-Constraints:
-- All visual.action values: active present tense, concrete nouns only.
-- meta values must be mathematically accurate based on actual word count and ${cfg.wpm} WPM.
-- Minimum 8 scenes, maximum 20 scenes.
-- timestamps in seconds, incrementing.
-
-Research document:
-${researchDoc}`,
+          content: `Research document:\n${researchDoc}`,
         },
       ],
     });
 
     const raw =
       response.content[0].type === "text" ? response.content[0].text : "";
-    const parsed = extractJson<unknown>(raw);
+    const parsed = extractJson<Record<string, unknown>>(raw);
+    const topic = typeof parsed.topic === "string" ? parsed.topic : "";
     const script = ScriptSchema.parse(parsed);
 
     // Recompute meta from actual scene content to guarantee accuracy
     const recomputed = computeMeta(script.scenes, cfg.wpm);
-    return { ...script, meta: recomputed };
+    return { script: { ...script, meta: recomputed }, topic };
   }
 
   async interpretTimelinePatch(

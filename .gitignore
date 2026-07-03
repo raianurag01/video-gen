@@ -9,3 +9,4 @@ node_modules
 # Generated B-roll assets and runtime job state
 assets/
 src/test/db.json
+src/test/drafts.json

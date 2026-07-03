@@ -1,15 +1,18 @@
 import path from "path";
-import fs from "fs";
 import { config } from "dotenv";
+
+// Load .env from project root BEFORE importing modules that construct API
+// clients (Anthropic, ElevenLabs) at module scope — those clients capture
+// process.env.* at import time, so config() must run first.
+config({ path: path.resolve(__dirname, "../.env") });
+
+import fs from "fs";
 import { runPipeline, PipelineInput, PipelineProgress } from "./pipeline";
 import { runMockPipeline } from "./pipeline/mock";
 import { scaffoldLocalAssets } from "./test/setupAssets";
 import { JobQueueManager } from "./pipeline/queue";
 import { startServer } from "./server/index";
 import { startMcpServer } from "./mcp/index";
-
-// Load .env from project root
-config({ path: path.resolve(__dirname, "../.env") });
 
 function usage(): never {
   console.error(`

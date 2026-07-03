@@ -21,6 +21,7 @@ const DEFAULT_VISUAL_CONFIG: VisualConfig = {
 export interface ScriptDraft {
   id: string;
   createdAt: string;
+  topic: string;
   variants: Record<string, Script>;
   audioStatus: "idle" | "generating" | "ready";
   audioPath: string | null;
