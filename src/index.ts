@@ -2,7 +2,7 @@ import path from "path";
 import { config } from "dotenv";
 
 // Load .env from project root BEFORE importing modules that construct API
-// clients (Anthropic, ElevenLabs) at module scope — those clients capture
+// clients (GoogleGenAI, ElevenLabs) at module scope — those clients capture
 // process.env.* at import time, so config() must run first.
 config({ path: path.resolve(__dirname, "../.env") });
 
@@ -116,7 +116,7 @@ async function main(): Promise<void> {
   const { input, mock } = parseArgs(process.argv);
 
   if (!mock) {
-    assertEnv("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY");
+    assertEnv("GEMINI_API_KEY", "ELEVENLABS_API_KEY");
   }
 
   if (mock) await scaffoldLocalAssets();

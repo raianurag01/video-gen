@@ -36,9 +36,16 @@ export async function validateVideoLayout(page: any): Promise<LayoutValidationRe
     }
 
     // ── Truncation check: .word spans ───────────────────────────────
+    // Sub-pixel line-height rounding routinely makes scrollHeight 1px taller
+    // than clientHeight even when nothing is actually clipped — tolerate a
+    // couple px of slop so only genuine overflow is flagged.
+    const CLIP_TOLERANCE_PX = 2;
     const words = Array.from(document.querySelectorAll<HTMLElement>(".word"));
     for (const el of words) {
-      if (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) {
+      if (
+        el.scrollWidth > el.clientWidth + CLIP_TOLERANCE_PX ||
+        el.scrollHeight > el.clientHeight + CLIP_TOLERANCE_PX
+      ) {
         issues.push(
           `Truncation: word "${el.textContent?.trim()}" is clipped (scroll ${el.scrollWidth}×${el.scrollHeight} > client ${el.clientWidth}×${el.clientHeight})`
         );
@@ -48,7 +55,7 @@ export async function validateVideoLayout(page: any): Promise<LayoutValidationRe
     // ── Truncation check: subtitle container itself ──────────────────
     const subtitleText = document.getElementById("subtitle-text");
     if (subtitleText) {
-      if (subtitleText.scrollHeight > subtitleText.clientHeight + 2) {
+      if (subtitleText.scrollHeight > subtitleText.clientHeight + CLIP_TOLERANCE_PX) {
         issues.push(
           `Truncation: #subtitle-text overflows vertically (scrollHeight ${subtitleText.scrollHeight}px > clientHeight ${subtitleText.clientHeight}px)`
         );

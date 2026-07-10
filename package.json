@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "dev": "ts-node src/index.ts",
+    "dev": "ts-node src/server/index.ts",
     "test": "node -r ts-node/register --test src/tests/timingMath.test.ts"
   },
   "keywords": [],
@@ -14,8 +14,8 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.106.0",
     "@elevenlabs/elevenlabs-js": "^2.54.0",
+    "@google/genai": "^2.10.0",
     "@types/express": "^5.0.6",
     "@types/fluent-ffmpeg": "^2.1.28",
     "dotenv": "^17.4.2",

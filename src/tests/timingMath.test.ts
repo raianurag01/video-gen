@@ -24,6 +24,8 @@ function makeScene(overrides: Partial<SceneRow> & { text: string; pauseAfter?: n
       emphasis:   [],
       pauseAfter: overrides.pauseAfter ?? 0,
     },
+    speakerId:   "host_A",
+    voicePreset: "guide_energetic",
   };
 }
 

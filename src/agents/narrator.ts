@@ -1,5 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { z } from "zod";
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const FLASH_MODEL = "gemini-2.5-flash";
 
 const SceneSchema = z.object({
   sceneId: z.number(),
@@ -34,23 +37,35 @@ const STYLE_VOICE_HINTS: Record<string, string> = {
   "Documentary Essay": "reflective, warm, unhurried — let statements breathe",
 };
 
+const NARRATED_LINE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    sceneId: { type: Type.NUMBER },
+    ssml: { type: Type.STRING },
+    plainText: { type: Type.STRING },
+    pace: { type: Type.STRING, enum: ["slow", "medium", "fast"] },
+    emphasis: { type: Type.ARRAY, items: { type: Type.STRING } },
+  },
+  required: ["sceneId", "ssml", "plainText", "pace", "emphasis"],
+};
+
+const NARRATION_OUTPUT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    style: { type: Type.STRING },
+    lines: { type: Type.ARRAY, items: NARRATED_LINE_SCHEMA },
+    totalEstimatedSeconds: { type: Type.NUMBER },
+  },
+  required: ["style", "lines", "totalEstimatedSeconds"],
+};
+
 export class Narrator {
-  private client: Anthropic;
-
-  constructor() {
-    this.client = new Anthropic();
-  }
-
   async narrate(scenes: Scene[], style: string): Promise<NarrationOutput> {
     const voiceHint = STYLE_VOICE_HINTS[style] ?? "neutral and clear";
 
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: `You are a professional voiceover director. Convert each scene's text into narration optimized for text-to-speech.
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `You are a professional voiceover director. Convert each scene's text into narration optimized for text-to-speech.
 
 Voice style: ${voiceHint}
 
@@ -60,21 +75,15 @@ For each scene produce:
 - pace: "slow" | "medium" | "fast" based on durationEstimate vs text length
 - emphasis: array of key words to stress
 
-Reply with valid JSON only:
-{
-  "style": string,
-  "lines": [{"sceneId": number, "ssml": string, "plainText": string, "pace": "slow"|"medium"|"fast", "emphasis": string[]}],
-  "totalEstimatedSeconds": number
-}
-
 Scenes:
 ${JSON.stringify(scenes, null, 2)}`,
-        },
-      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: NARRATION_OUTPUT_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON in narrate response");
 
@@ -85,24 +94,21 @@ ${JSON.stringify(scenes, null, 2)}`,
     line: NarratedLine,
     instruction: string
   ): Promise<NarratedLine> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 512,
-      messages: [
-        {
-          role: "user",
-          content: `Refine this narration line per the instruction. Reply with valid JSON only matching the same shape.
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `Refine this narration line per the instruction. Return the same shape.
 
 Instruction: ${instruction}
 
 Line:
 ${JSON.stringify(line, null, 2)}`,
-        },
-      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: NARRATED_LINE_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON in refineLine response");
 

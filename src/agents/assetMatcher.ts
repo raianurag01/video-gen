@@ -41,12 +41,13 @@ function findLocalAsset(keyword: string): string | null {
   return null;
 }
 
-function generatePlaceholder(keyword: string): string {
+function generatePlaceholder(keyword: string, durationSeconds: number): string {
   if (!fs.existsSync(BROLL_DIR)) fs.mkdirSync(BROLL_DIR, { recursive: true });
-  const outPath = path.join(BROLL_DIR, `placeholder_${keyword}.png`);
+  const duration = Math.max(1, Math.round(durationSeconds * 10) / 10);
+  const outPath = path.join(BROLL_DIR, `placeholder_${keyword}_${duration}s.mp4`);
   if (fs.existsSync(outPath)) return outPath;
   execSync(
-    `"${FFMPEG}" -y -f lavfi -i "color=c=0x1a1a2e:s=640x360:r=1" -frames:v 1 "${outPath}"`,
+    `"${FFMPEG}" -y -f lavfi -i "color=c=0x1a1a1a:s=1080x1920:r=30" -t ${duration} -pix_fmt yuv420p -c:v libx264 "${outPath}"`,
     { stdio: "pipe" }
   );
   return outPath;
@@ -58,7 +59,7 @@ export class AssetMatcherAgent {
       if (scene.brollAssetPath && fs.existsSync(scene.brollAssetPath)) return scene;
       const keyword = extractKeyword(scene.text, scene.visualCue);
       const local   = findLocalAsset(keyword);
-      const asset   = local ?? generatePlaceholder(keyword);
+      const asset   = local ?? generatePlaceholder(keyword, scene.durationEstimate);
       return { ...scene, brollAssetPath: asset };
     });
   }

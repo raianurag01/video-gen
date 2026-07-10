@@ -1,5 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { z } from "zod";
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const FLASH_MODEL = "gemini-2.5-flash";
 
 const ResearchFactSchema = z.object({
   factId: z.number(),
@@ -18,37 +21,46 @@ const ResearchOutputSchema = z.object({
 type ResearchFact = z.infer<typeof ResearchFactSchema>;
 type ResearchOutput = z.infer<typeof ResearchOutputSchema>;
 
+const RESEARCH_OUTPUT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    topic: { type: Type.STRING },
+    summary: { type: Type.STRING },
+    facts: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          factId: { type: Type.NUMBER },
+          claim: { type: Type.STRING },
+          relevanceScore: { type: Type.NUMBER },
+          category: {
+            type: Type.STRING,
+            enum: ["statistic", "quote", "context", "technical", "example"],
+          },
+        },
+        required: ["factId", "claim", "relevanceScore", "category"],
+      },
+    },
+    suggestedAngle: { type: Type.STRING },
+  },
+  required: ["topic", "summary", "facts", "suggestedAngle"],
+};
+
 export class Researcher {
-  private client: Anthropic;
-
-  constructor() {
-    this.client = new Anthropic();
-  }
-
   async research(topic: string): Promise<ResearchOutput> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 2048,
-      messages: [
-        {
-          role: "user",
-          content: `Research the following topic for a video script. Extract concrete facts, statistics, quotes, and context.
-
-Reply with valid JSON only, matching:
-{
-  "topic": string,
-  "summary": string,
-  "facts": [{"factId": number, "claim": string, "relevanceScore": number (0-1), "category": "statistic"|"quote"|"context"|"technical"|"example"}],
-  "suggestedAngle": string
-}
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `Research the following topic for a video script. Extract concrete facts, statistics, quotes, and context.
 
 Topic: ${topic}`,
-        },
-      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: RESEARCH_OUTPUT_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON in research response");
 
@@ -56,21 +68,15 @@ Topic: ${topic}`,
   }
 
   async deepenFact(fact: ResearchFact, context: string): Promise<string> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 512,
-      messages: [
-        {
-          role: "user",
-          content: `Expand on this fact for a video script, given the context. Return plain text only, 2-4 sentences max.
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `Expand on this fact for a video script, given the context. Return plain text only, 2-4 sentences max.
 
 Fact: ${fact.claim}
 Context: ${context}`,
-        },
-      ],
     });
 
-    return response.content[0].type === "text" ? response.content[0].text.trim() : "";
+    return (response.text ?? "").trim();
   }
 
   async toFileContent(output: ResearchOutput): Promise<string> {

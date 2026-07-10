@@ -26,7 +26,10 @@ export interface ScriptDraft {
   audioStatus: "idle" | "generating" | "ready";
   audioPath: string | null;
   visualConfig: VisualConfig;
-  renderStatus: "draft" | "ready_to_render" | "rendering" | "done";
+  renderStatus: "draft" | "ready_to_render" | "rendering" | "done" | "failed";
+  renderError: string | null;
+  voiceId: string | null;
+  customVoiceId: string | null;
 }
 
 export class LocalDB {
@@ -71,8 +74,8 @@ export class DraftsDB {
   }
 
   saveDraft(
-    draft: Omit<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus"> &
-      Partial<Pick<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus">>
+    draft: Omit<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId"> &
+      Partial<Pick<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId">>
   ): void {
     const drafts = this.read();
     drafts.push({
@@ -80,6 +83,9 @@ export class DraftsDB {
       audioPath: null,
       visualConfig: { ...DEFAULT_VISUAL_CONFIG },
       renderStatus: "draft",
+      renderError: null,
+      voiceId: null,
+      customVoiceId: null,
       ...draft,
     });
     fs.writeFileSync(this.filePath, JSON.stringify(drafts, null, 2), "utf8");

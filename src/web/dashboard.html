@@ -70,6 +70,32 @@
     @keyframes render-sweep { 0%{transform:translateX(-100%)} 100%{transform:translateX(400%)} }
     .render-sweep { animation: render-sweep 1.8s ease-in-out infinite; }
     .phone-frame { box-shadow: 0 25px 50px -12px rgba(0,0,0,.8), 0 0 30px -8px rgba(255,190,11,.2); }
+    .preview-avatar-mask {
+      position: relative;
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #1a1a24;
+      border: 2px solid rgba(255,255,255,.12);
+    }
+    .preview-avatar-mask img {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+    }
+    .preview-mouth {
+      --mouth-open: 0;
+      position: absolute;
+      left: 50%; bottom: 24%;
+      width: 26px; height: 14px;
+      margin-left: -13px;
+      border-radius: 50%;
+      background: rgba(10,10,15,.88);
+      transform: scaleY(calc(0.12 + var(--mouth-open) * 0.88));
+      transform-origin: center center;
+      transition: transform 40ms linear;
+    }
   </style>
 </head>
 <body class="min-h-screen">
@@ -98,7 +124,14 @@
 
         <!-- Card A: Project Ingestion Control -->
         <section class="bento-card">
-          <h2 class="bento-head">Project Ingestion Control</h2>
+          <div class="flex items-center justify-between">
+            <h2 class="bento-head mb-0">Project Ingestion Control</h2>
+            <button
+              id="new-project-btn"
+              type="button"
+              class="text-[11px] text-zinc-500 hover:text-turmeric transition-colors underline underline-offset-2"
+            >New Project</button>
+          </div>
           <form id="job-form" class="flex gap-3">
             <input
               id="topic-input"
@@ -248,20 +281,33 @@
             <h2 class="bento-head">Live Broadcast Monitor</h2>
 
             <!-- 9:16 smartphone-mock review card -->
-            <div id="studio-review-section" class="hidden mb-6">
+            <div id="studio-review-section" class="mb-6">
               <div class="flex items-center gap-2 mb-3">
-                <span class="text-[10px] font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2 py-0.5 rounded-full">Render Complete ✓</span>
+                <span id="render-complete-badge" class="hidden text-[10px] font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2 py-0.5 rounded-full">Render Complete ✓</span>
+                <span id="live-preview-badge" class="text-[10px] font-mono text-zinc-500 bg-zinc-900 border border-zinc-700 px-2 py-0.5 rounded-full">Live Preview</span>
+                <button id="btn-animate-lipsync" class="ml-auto text-[10px] font-mono text-zinc-400 hover:text-turmeric border border-zinc-700 px-2 py-0.5 rounded-full transition-colors">🎭 Animate (Lip Sync)</button>
               </div>
+              <p id="lipsync-status" class="mb-2 text-[10px] text-zinc-500 hidden"></p>
               <div class="relative mx-auto w-full max-w-[260px]">
                 <div class="phone-frame relative rounded-[2rem] border-4 border-zinc-800 bg-black overflow-hidden">
                   <div class="absolute top-0 inset-x-0 h-5 flex justify-center z-10">
                     <div class="w-16 h-3 bg-zinc-800 rounded-b-xl"></div>
                   </div>
+                  <div id="preview-avatars" class="w-full aspect-[9/16] bg-zinc-900 flex items-center justify-center gap-6">
+                    <div class="preview-avatar-mask">
+                      <img id="preview-avatar-a" src="/public/assets/avatars/host_A.png" alt="" />
+                      <div class="preview-mouth" id="preview-mouth-a"></div>
+                    </div>
+                    <div class="preview-avatar-mask">
+                      <img id="preview-avatar-b" src="/public/assets/avatars/host_B.png" alt="" />
+                      <div class="preview-mouth" id="preview-mouth-b"></div>
+                    </div>
+                  </div>
                   <video
                     id="studio-player"
                     controls
                     playsinline
-                    class="w-full aspect-[9/16] object-contain bg-black"
+                    class="hidden w-full aspect-[9/16] object-contain bg-black"
                   ></video>
                 </div>
               </div>
@@ -275,6 +321,7 @@
               >
                 Approve Script &amp; Generate Voiceover ▶
               </button>
+              <button id="btn-regenerate-audio" class="w-full mt-2 py-3 px-4 bg-amber-500 hover:bg-amber-600 text-neutral-950 font-bold rounded-md transition duration-200 flex items-center justify-center gap-2">🔄 Generate Audio Track</button>
               <p id="approve-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
             </div>
 
@@ -315,14 +362,26 @@
                 </div>
               </div>
 
+              <p id="avatar-disabled-note" class="mb-5 -mt-3 text-[10px] text-zinc-600 hidden">Avatars disabled — voiceover-only mode active</p>
+
               <div class="mb-5">
-                <label for="avatar-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Select Host Avatar</label>
-                <select id="avatar-select"
-                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed">
-                  <option value="avatarA">Avatar A — Neutral presenter</option>
-                  <option value="avatarB">Avatar B — Dynamic speaker</option>
+                <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Canvas Size</p>
+                <select id="video-layout-size"
+                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition mb-3">
+                  <option value="9:16">Shorts / Reels Mobile (9:16)</option>
+                  <option value="16:9">Widescreen / Landscape (16:9)</option>
                 </select>
-                <p id="avatar-disabled-note" class="mt-1.5 text-[10px] text-zinc-600 hidden">Avatar disabled — voiceover-only mode active</p>
+                <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Quality Preset</p>
+                <select id="video-render-preset"
+                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition">
+                  <option value="fast">Fast Preview (720p / 24fps)</option>
+                  <option value="hq">High Quality Production (1080p / 30fps)</option>
+                </select>
+              </div>
+
+              <div class="mb-5">
+                <label class="text-xs text-neutral-400 font-bold block mb-1 uppercase tracking-wider">Regeneration Remarks / Tweaks</label>
+                <textarea id="video-render-remarks" class="w-full h-20 bg-neutral-900 text-white border border-neutral-700 p-2 rounded text-sm focus:outline-none focus:border-emerald-500 resize-none" placeholder="e.g., Make text overlays bolder, adjust scene transition speeds, or tweak asset positions..."></textarea>
               </div>
 
               <div id="vs-cta-zone">
@@ -333,6 +392,80 @@
                 <p id="vs-status" class="mt-3 text-xs hidden"></p>
               </div>
             </div>
+          </section>
+
+          <!-- Card C2: Voice Clone Vault -->
+          <section class="bento-card">
+            <h2 class="bento-head">Voice Clone Vault</h2>
+            <div class="bg-neutral-900/50 border border-neutral-800 p-3 rounded mb-3 text-xs text-neutral-300">
+              <span class="font-bold block text-neutral-400 uppercase tracking-wider mb-1">📖 Voice Training Script Prompt</span>
+              Beneath the somber hush of deep introspection, my voice balances precision with clear, expressive energy. I marvel, I pause, I hesitate, and then I exult—allowing crisp consonants and vibrant diphthongs to ripple through every syllable as joy transforms into a triumphant, electronic cadence. Every quiet murmur blooms into confident, studio-ready articulation.
+            </div>
+            <div
+              id="voice-drop-zone"
+              class="border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-6 text-center cursor-pointer transition hover:border-turmeric"
+            >
+              <div class="mx-auto mb-3 w-10 h-10 rounded-full bg-turmeric/10 border border-turmeric/30 flex items-center justify-center">
+                <svg class="w-5 h-5 text-turmeric" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"/>
+                </svg>
+              </div>
+              <p id="voice-drop-label" class="text-sm text-zinc-300 font-medium">Drop a voice sample to clone it</p>
+              <p class="text-[10px] text-zinc-600 mt-1">MP3, WAV, M4A — used to synthesize this project's narration</p>
+              <div id="voice-upload-spinner" class="hidden mt-3 flex items-center justify-center gap-2">
+                <svg class="animate-spin w-4 h-4 text-turmeric" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                </svg>
+                <span class="text-xs text-turmeric font-medium">Analyzing voice frequencies...</span>
+              </div>
+              <p id="voice-upload-status" class="mt-2 text-xs font-medium hidden"></p>
+              <input type="file" id="voice-file-input" accept=".mp3,.wav,.m4a" class="hidden" />
+            </div>
+            <select id="voice-selector" class="w-full mt-3 bg-neutral-800 text-white border border-neutral-700 p-2 rounded">
+              <option value="" disabled selected>Select an option...</option>
+              <option value="EXAVITQu4vr4xnSDxMaL">Sarah (Feminine / Narration)</option>
+              <option value="onwK4e9ZLuTAKqWW03F9">Daniel (Masculine / News)</option>
+              <option value="IKne3meq5aSn9XLyUdCD">Charlie (Masculine / Energetic)</option>
+              <option value="pNInz6obpgDQGcFmaJgB">Adam (Masculine / Deep Narration)</option>
+            </select>
+
+            <div class="mt-3">
+              <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Host Avatars</p>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label for="upload-host-a" id="upload-host-a-box"
+                    class="flex flex-col items-center justify-center gap-1 h-20 overflow-hidden border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-3 text-center cursor-pointer transition hover:border-turmeric disabled:opacity-40">
+                    <span class="text-[10px] text-zinc-400 font-semibold uppercase">Host A</span>
+                    <span class="text-[10px] text-zinc-600">.jpg / .png, max 10MB</span>
+                  </label>
+                  <input type="file" id="upload-host-a" accept=".jpg,.jpeg,.png" class="hidden" />
+                  <p id="host-a-status" class="mt-1 text-[10px] font-medium hidden"></p>
+                  <select id="cartoon-select-a" class="w-full mt-1.5 bg-neutral-800 text-white border border-neutral-700 p-1 rounded text-[10px]">
+                    <option value="" selected>Local cartoon...</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="upload-host-b" id="upload-host-b-box"
+                    class="flex flex-col items-center justify-center gap-1 h-20 overflow-hidden border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-3 text-center cursor-pointer transition hover:border-turmeric disabled:opacity-40">
+                    <span class="text-[10px] text-zinc-400 font-semibold uppercase">Host B</span>
+                    <span class="text-[10px] text-zinc-600">.jpg / .png, max 10MB</span>
+                  </label>
+                  <input type="file" id="upload-host-b" accept=".jpg,.jpeg,.png" class="hidden" />
+                  <p id="host-b-status" class="mt-1 text-[10px] font-medium hidden"></p>
+                  <select id="cartoon-select-b" class="w-full mt-1.5 bg-neutral-800 text-white border border-neutral-700 p-1 rounded text-[10px]">
+                    <option value="" selected>Local cartoon...</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <select id="vocal-fx-selector" class="w-full mt-3 bg-neutral-800 text-white border border-neutral-700 p-2 rounded">
+              <option value="none" selected>Clean Studio Tone (No Effect)</option>
+              <option value="robot">🤖 Electronic Robot / T-Pain Tint</option>
+              <option value="deep">🎙️ Deep Sub-Bass / Radio Host</option>
+              <option value="helium">🎈 Helium Pitch / Chipmunk</option>
+            </select>
           </section>
 
           <!-- Card E: Surgical Timeline Patching -->
@@ -655,6 +788,101 @@
     });
   });
 
+  /* ── Voice Clone Vault ── */
+  const voiceDropZone      = document.getElementById('voice-drop-zone');
+  const voiceDropLabel     = document.getElementById('voice-drop-label');
+  const voiceUploadSpinner = document.getElementById('voice-upload-spinner');
+  const voiceUploadStatus  = document.getElementById('voice-upload-status');
+  const voiceFileInput     = document.getElementById('voice-file-input');
+  const voiceSelector      = document.getElementById('voice-selector');
+  let clonedVoiceId        = null;
+
+  function lockVoiceCloneVault() {
+    voiceDropLabel.textContent = '🔒 Custom Cloned Voice Locked to Project';
+    voiceDropZone.classList.add('border-emerald-500', 'pointer-events-none', 'opacity-80');
+    voiceSelector.disabled = true;
+  }
+
+  function setVoiceUploadStatus(msg, colorClass) {
+    voiceUploadStatus.textContent = msg;
+    voiceUploadStatus.className = 'mt-2 text-xs font-medium ' + colorClass;
+    voiceUploadStatus.classList.remove('hidden');
+  }
+
+  async function uploadVoiceFile(file) {
+    if (!/\.(mp3|wav|m4a)$/i.test(file.name)) {
+      setVoiceUploadStatus('No voice file (.mp3, .wav, .m4a) detected.', 'text-red-400');
+      return;
+    }
+
+    voiceUploadStatus.classList.add('hidden');
+    voiceDropLabel.classList.add('hidden');
+    voiceUploadSpinner.classList.remove('hidden');
+
+    const formData = new FormData();
+    formData.append('file', file);
+    if (draftId) formData.append('draftId', draftId);
+
+    const timeoutController = new AbortController();
+    const timeoutTimer = setTimeout(() => timeoutController.abort(), 60_000);
+
+    try {
+      const res  = await fetch('/api/jobs/upload-voice', { method: 'POST', body: formData, signal: timeoutController.signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      clonedVoiceId = data.voiceId;
+      voiceDropZone.classList.remove('border-zinc-700/80');
+      voiceDropZone.classList.add('border-emerald-500');
+      setVoiceUploadStatus(`✓ Voice cloned (${data.voiceId.slice(0,8)})`, 'text-emerald-400');
+      lockVoiceCloneVault();
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        setVoiceUploadStatus('❌ Connection timeout during voice processing. Please check your server logs.', 'text-red-400');
+      } else {
+        setVoiceUploadStatus(`Error: ${err.message}`, 'text-red-400');
+      }
+    } finally {
+      clearTimeout(timeoutTimer);
+      voiceUploadSpinner.classList.add('hidden');
+      voiceDropLabel.classList.remove('hidden');
+    }
+  }
+
+  voiceDropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    voiceDropZone.classList.add('border-turmeric');
+    voiceDropZone.classList.remove('border-zinc-700/80');
+  });
+
+  voiceDropZone.addEventListener('dragleave', () => {
+    voiceDropZone.classList.remove('border-turmeric');
+    voiceDropZone.classList.add('border-zinc-700/80');
+  });
+
+  voiceDropZone.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    voiceDropZone.classList.remove('border-turmeric');
+    voiceDropZone.classList.add('border-zinc-700/80');
+
+    const file = Array.from(e.dataTransfer.files).find(f => /\.(mp3|wav|m4a)$/i.test(f.name));
+    if (!file) {
+      setVoiceUploadStatus('No voice file (.mp3, .wav, .m4a) detected.', 'text-red-400');
+      return;
+    }
+    await uploadVoiceFile(file);
+  });
+
+  voiceDropZone.addEventListener('click', () => {
+    voiceFileInput.click();
+  });
+
+  voiceFileInput.addEventListener('change', async () => {
+    const file = voiceFileInput.files[0];
+    if (file) await uploadVoiceFile(file);
+    voiceFileInput.value = '';
+  });
+
   /* ── Draft Script Workspace ── */
   const draftScriptBtn  = document.getElementById('draft-script-btn');
   const draftInputRow   = document.getElementById('draft-input-row');
@@ -669,12 +897,36 @@
   const revisionInput   = document.getElementById('revision-input');
   const revisionSendBtn = document.getElementById('revision-send-btn');
   const revisionLog     = document.getElementById('revision-log');
-  const approveBtn = document.getElementById('approve-btn');
+  let approveBtn = document.getElementById('approve-btn');
+  let audioIsCached = false;
   const tabBtns    = document.querySelectorAll('.tab-btn');
+
+  function applyApproveButtonState(cached) {
+    audioIsCached = cached;
+    if (cached) {
+      approveBtn.textContent = '🔄 Force Regenerate Audio Track';
+      approveBtn.className = 'w-full bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-bold py-3 rounded-xl text-xs tracking-wide transition-colors';
+    } else {
+      approveBtn.textContent = 'Approve Script & Generate Voiceover ▶';
+      approveBtn.className = 'w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors';
+    }
+  }
 
   let draftData   = null; // full variants object from API
   let activeVariant = 'variant_1_suspense';
   let draftId     = null;
+
+  const newProjectBtn = document.getElementById('new-project-btn');
+  newProjectBtn.addEventListener('click', () => {
+    localStorage.removeItem('activeVideoJobId');
+    draftData = null;
+    draftId   = null;
+    avWorkspace.classList.add('hidden');
+    draftInputRow.classList.add('hidden');
+    researchInput.value = '';
+    researchFileStatus.classList.add('hidden');
+    draftStatus.classList.add('hidden');
+  });
 
   draftScriptBtn.addEventListener('click', () => {
     draftInputRow.classList.toggle('hidden');
@@ -702,8 +954,14 @@
       const row = document.createElement('div');
       row.className = 'scene-row grid grid-cols-2';
       row.dataset.sceneId = scene.sceneId;
+      const speakerBadge = scene.speakerId === 'host_B'
+        ? '<span class="bg-indigo-500/20 text-indigo-400 text-xs px-2 py-0.5 rounded border border-indigo-500/30 font-bold uppercase">📜 Host B (Scholar)</span>'
+        : scene.speakerId === 'host_A'
+          ? '<span class="bg-amber-500/20 text-amber-400 text-xs px-2 py-0.5 rounded border border-amber-500/30 font-bold uppercase">🎤 Host A (Guide)</span>'
+          : '';
       row.innerHTML = `
         <div class="av-cell px-4 py-3 border-r border-zinc-700/70">
+          <div class="mb-1">${speakerBadge}</div>
           <p class="text-[10px] text-zinc-600 font-mono mb-1">SCENE ${scene.sceneId} · ${escHtml(scene.visual.transition.toUpperCase())} · t=${scene.visual.timestamp}s</p>
           <textarea
             data-field="visual"
@@ -761,6 +1019,7 @@
 
       draftData = data;
       draftId   = data.id;
+      localStorage.setItem('activeVideoJobId', draftId);
       draftStatus.textContent = `Draft saved (${data.id.slice(0,8)})`;
 
       avWorkspace.classList.remove('hidden');
@@ -799,6 +1058,7 @@
 
       draftData = data;
       draftId   = data.id;
+      localStorage.setItem('activeVideoJobId', draftId);
 
       avWorkspace.classList.remove('hidden');
       avWorkspace.classList.add('fade-in');
@@ -817,6 +1077,41 @@
       researchFileLabel.classList.add('border-2', 'border-dashed', 'border-zinc-700/80', 'bg-zinc-900/30', 'hover:border-turmeric', 'hover:text-turmeric');
       researchFileLabelText.textContent = 'Choose a .pdf or .docx file…';
       researchFileInput.value = '';
+    }
+  });
+
+  /* Restore active draft on page refresh */
+  window.addEventListener('load', async () => {
+    const savedId = localStorage.getItem('activeVideoJobId');
+    if (!savedId) return;
+
+    try {
+      const res  = await fetch(`/api/jobs/draft/${savedId}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      draftData = data;
+      draftId   = data.id;
+
+      avWorkspace.classList.remove('hidden');
+      avWorkspace.classList.add('fade-in');
+      switchTab('variant_1_suspense');
+      draftInputRow.classList.add('hidden');
+
+      researchFileStatus.textContent = `✓ Restored "${data.topic || 'Untitled'}" (${data.id.slice(0, 8)})`;
+      researchFileStatus.className = 'mt-2 text-xs text-emerald-400';
+      researchFileStatus.classList.remove('hidden');
+
+      if (data.customVoiceId) {
+        clonedVoiceId = data.customVoiceId;
+        lockVoiceCloneVault();
+      }
+      if (data.audioStatus === 'ready' && data.audioPath) {
+        applyApproveButtonState(true);
+        mountAudioPlayer(data.audioPath);
+      }
+    } catch {
+      localStorage.removeItem('activeVideoJobId');
     }
   });
 
@@ -884,15 +1179,28 @@
 
   /* Approve & voiceover pipeline with long-poll tracking */
   const voiceoverZone = document.getElementById('voiceover-zone');
-  const approveStatus = document.getElementById('approve-status');
+  let approveStatus   = document.getElementById('approve-status');
+  const voiceoverZoneDefaultHtml = voiceoverZone.innerHTML;
   let voicePollTimer  = null;
 
   function stopVoicePoll() {
     if (voicePollTimer !== null) { clearInterval(voicePollTimer); voicePollTimer = null; }
   }
 
+  function resetApproveUI(timeoutMessage) {
+    voiceoverZone.innerHTML = voiceoverZoneDefaultHtml;
+    approveBtn    = document.getElementById('approve-btn');
+    approveStatus = document.getElementById('approve-status');
+    bindApproveBtn();
+    if (timeoutMessage) {
+      approveStatus.textContent = timeoutMessage;
+      approveStatus.className = 'mt-3 text-xs font-medium text-red-400';
+      approveStatus.classList.remove('hidden');
+    }
+  }
+
   function mountAudioPlayer(audioPath) {
-    const audioSrc = '/files?path=' + encodeURIComponent(audioPath);
+    const audioSrc = audioPath; // backend now returns a web-relative /output/... URL
     voiceoverZone.innerHTML = `
       <div class="fade-in space-y-3">
         <p class="text-xs font-semibold text-emerald-400 uppercase tracking-widest">✓ Voiceover Ready</p>
@@ -907,10 +1215,13 @@
           </button>
         </div>
         <p class="text-[10px] text-zinc-600">Play to unlock</p>
+        <button id="btn-regenerate-audio" class="w-full py-3 px-4 bg-amber-500 hover:bg-amber-600 text-neutral-950 font-bold rounded-md transition duration-200 flex items-center justify-center gap-2">🔄 Generate Audio Track</button>
       </div>
     `;
     const player     = document.getElementById('vo-player');
     const lockBtn    = document.getElementById('lock-audio-btn');
+    const regenBtn   = document.getElementById('btn-regenerate-audio');
+    regenBtn.addEventListener('click', regenerateAudio);
 
     player.addEventListener('play', () => {
       lockBtn.disabled = false;
@@ -928,7 +1239,13 @@
 
   function startVoicePoll(id) {
     stopVoicePoll();
+    const pollStartedAt = Date.now();
     voicePollTimer = setInterval(async () => {
+      if (Date.now() - pollStartedAt > 60_000) {
+        stopVoicePoll();
+        resetApproveUI('❌ Connection timeout during voice processing. Please check your server logs.');
+        return;
+      }
       try {
         const res  = await fetch(`/api/jobs/audio-status/${id}`);
         const data = await res.json();
@@ -955,8 +1272,17 @@
     `;
   }
 
-  approveBtn.addEventListener('click', async () => {
+  async function handleApproveClick() {
     if (!draftId) return;
+
+    const selectedVoiceId = clonedVoiceId || voiceSelector.value || null;
+    if (!selectedVoiceId) {
+      approveStatus.textContent = '⚠️ Pre-requisite Missing: Please upload a voice sample to clone or choose an official ElevenLabs stock voice before continuing.';
+      approveStatus.className = 'mt-3 text-xs font-medium text-amber-400';
+      approveStatus.classList.remove('hidden');
+      return;
+    }
+
     approveBtn.disabled = true;
     approveStatus.classList.add('hidden');
 
@@ -964,7 +1290,72 @@
       const res  = await fetch('/api/jobs/generate-voice', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ draftId, variantId: activeVariant }),
+        body:    JSON.stringify({
+          draftId,
+          variantId: activeVariant,
+          voiceId: selectedVoiceId,
+          force: audioIsCached,
+          vocalFx: document.getElementById('vocal-fx-selector').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      if (data.cached) {
+        mountAudioPlayer(data.audioPath);
+      } else {
+        setGeneratingState();
+        startVoicePoll(draftId);
+      }
+    } catch (err) {
+      approveBtn.disabled = false;
+      approveStatus.textContent = `Error: ${err.message}`;
+      approveStatus.className = 'mt-3 text-xs text-zinc-500';
+      approveStatus.classList.remove('hidden');
+    }
+  }
+
+  function ensureFallbackAudioPlayer() {
+    let player = document.getElementById('audio-player');
+    if (!player) {
+      player = document.createElement('audio');
+      player.id = 'audio-player';
+      player.controls = true;
+      player.className = 'w-full mt-2 h-10 rounded-lg bg-zinc-800';
+      const regenBtn = document.getElementById('btn-regenerate-audio');
+      if (regenBtn) regenBtn.insertAdjacentElement('afterend', player);
+    }
+    player.classList.remove('hidden');
+    return player;
+  }
+
+  async function regenerateAudio() {
+    if (!draftId) return;
+
+    ensureFallbackAudioPlayer();
+
+    const selectedVoiceId = clonedVoiceId || voiceSelector.value || null;
+    const statusEl = document.getElementById('approve-status');
+    if (!selectedVoiceId) {
+      if (statusEl) {
+        statusEl.textContent = '⚠️ Pre-requisite Missing: Please upload a voice sample to clone or choose an official ElevenLabs stock voice before continuing.';
+        statusEl.className = 'mt-3 text-xs font-medium text-amber-400';
+        statusEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    try {
+      const res  = await fetch('/api/jobs/generate-voice', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          draftId,
+          variantId: activeVariant,
+          voiceId: selectedVoiceId,
+          force: true,
+          vocalFx: document.getElementById('vocal-fx-selector').value,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
@@ -972,18 +1363,130 @@
       setGeneratingState();
       startVoicePoll(draftId);
     } catch (err) {
-      approveBtn.disabled = false;
-      approveStatus.textContent = `Error: ${err.message}`;
-      approveStatus.classList.remove('hidden');
+      if (statusEl) {
+        statusEl.textContent = `Error: ${err.message}`;
+        statusEl.className = 'mt-3 text-xs text-zinc-500';
+        statusEl.classList.remove('hidden');
+      }
     }
-  });
+  }
+
+  function bindApproveBtn() {
+    approveBtn.addEventListener('click', handleApproveClick);
+    const regenBtn = document.getElementById('btn-regenerate-audio');
+    if (regenBtn) regenBtn.addEventListener('click', regenerateAudio);
+  }
+  bindApproveBtn();
 
   /* ── Visual Staging ── */
   const vsZone        = document.getElementById('visual-staging-zone');
   const lockVisualsBtn = document.getElementById('lock-visuals-btn');
   const vsStatus      = document.getElementById('vs-status');
-  const avatarSelect  = document.getElementById('avatar-select');
+  const uploadHostA   = document.getElementById('upload-host-a');
+  const uploadHostB   = document.getElementById('upload-host-b');
+  const hostAStatus   = document.getElementById('host-a-status');
+  const hostBStatus   = document.getElementById('host-b-status');
   const avatarNote    = document.getElementById('avatar-disabled-note');
+  const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
+
+  function setAvatarStatus(el, msg, ok) {
+    el.textContent = msg;
+    el.className = 'mt-1 text-[10px] font-medium ' + (ok ? 'text-emerald-400' : 'text-red-400');
+    el.classList.remove('hidden');
+  }
+
+  async function uploadAvatar(file, host, statusEl) {
+    if (!/\.(jpe?g|png)$/i.test(file.name)) {
+      setAvatarStatus(statusEl, 'Use a .jpg, .jpeg, or .png file.', false);
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setAvatarStatus(statusEl, 'File exceeds the 10MB limit.', false);
+      return;
+    }
+    const formData = new FormData();
+    formData.append('host', host);
+    formData.append('file', file);
+    try {
+      const res  = await fetch('/api/avatars/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      setAvatarStatus(statusEl, `✓ Saved`, true);
+
+      // Cache-bust so the phone-mockup preview picks up the new face immediately.
+      const previewImg = document.getElementById(host === 'A' ? 'preview-avatar-a' : 'preview-avatar-b');
+      if (previewImg && data.url) previewImg.src = data.url + '?t=' + Date.now();
+    } catch (err) {
+      setAvatarStatus(statusEl, `Error: ${err.message}`, false);
+    }
+  }
+
+  function showAvatarPreview(file, box) {
+    const previewUrl = URL.createObjectURL(file);
+    box.innerHTML = `<img src="${previewUrl}" class="w-full h-full object-cover rounded-md" />`;
+  }
+
+  /* ── Local cartoon avatar mapping ── */
+  const cartoonSelectA = document.getElementById('cartoon-select-a');
+  const cartoonSelectB = document.getElementById('cartoon-select-b');
+
+  async function loadLocalCartoons() {
+    try {
+      const res  = await fetch('/api/avatars/local-cartoons');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      for (const sel of [cartoonSelectA, cartoonSelectB]) {
+        for (const filename of data.files || []) {
+          const opt = document.createElement('option');
+          opt.value = filename;
+          opt.textContent = filename;
+          sel.appendChild(opt);
+        }
+      }
+    } catch (err) {
+      console.error('[local cartoons]', err);
+    }
+  }
+  loadLocalCartoons();
+
+  async function mapLocalCartoon(speakerId, filename, statusEl, host) {
+    if (!filename) return;
+    try {
+      const res  = await fetch('/api/avatars/map-local', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ speakerId, filename }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      setAvatarStatus(statusEl, `✓ Mapped ${filename}`, true);
+
+      const previewImg = document.getElementById(host === 'A' ? 'preview-avatar-a' : 'preview-avatar-b');
+      if (previewImg && data.url) previewImg.src = data.url + '?t=' + Date.now();
+    } catch (err) {
+      setAvatarStatus(statusEl, `Error: ${err.message}`, false);
+    }
+  }
+
+  cartoonSelectA.addEventListener('change', () => {
+    mapLocalCartoon('host_A', cartoonSelectA.value, hostAStatus, 'A');
+  });
+  cartoonSelectB.addEventListener('change', () => {
+    mapLocalCartoon('host_B', cartoonSelectB.value, hostBStatus, 'B');
+  });
+
+  uploadHostA.addEventListener('change', () => {
+    const file = uploadHostA.files && uploadHostA.files[0];
+    if (!file) return;
+    showAvatarPreview(file, document.getElementById('upload-host-a-box'));
+    uploadAvatar(file, 'A', hostAStatus);
+  });
+  uploadHostB.addEventListener('change', () => {
+    const file = uploadHostB.files && uploadHostB.files[0];
+    if (!file) return;
+    showAvatarPreview(file, document.getElementById('upload-host-b-box'));
+    uploadAvatar(file, 'B', hostBStatus);
+  });
   const themPresetsContainer = document.getElementById('theme-presets-container');
 
   const THEME_PRESETS = [
@@ -995,7 +1498,7 @@
   ];
 
   let activeThemeColors = ['#2A2312', '#FFBE0B']; // Combo 07 flagship default
-  let vsConfig = { styleType: 'cinematic', avatarId: 'avatarA', themeColors: activeThemeColors };
+  let vsConfig = { styleType: 'cinematic', avatarId: null, themeColors: activeThemeColors };
 
   function renderThemePresets() {
     themPresetsContainer.innerHTML = '';
@@ -1044,15 +1547,10 @@
       vsConfig.styleType = card.dataset.style;
 
       const noAvatar = vsConfig.styleType === 'whiteboard' || vsConfig.styleType === 'explainer';
-      avatarSelect.disabled = noAvatar;
+      uploadHostA.disabled = noAvatar;
+      uploadHostB.disabled = noAvatar;
       avatarNote.classList.toggle('hidden', !noAvatar);
-      if (noAvatar) vsConfig.avatarId = null;
-      else vsConfig.avatarId = avatarSelect.value;
     });
-  });
-
-  avatarSelect.addEventListener('change', () => {
-    vsConfig.avatarId = avatarSelect.value;
   });
 
   const studioReviewSection = document.getElementById('studio-review-section');
@@ -1079,13 +1577,98 @@
     `;
   }
 
+  /* ── Live phone-mockup mouth sync (Web Audio frequency analysis) ──── */
+  let previewAudioCtx = null;
+  const previewAnalysers = new WeakMap(); // audioEl -> { analyser, dataArray }
+  let mouthSyncRaf = null;
+
+  function setPreviewMouthOpen(v) {
+    document.getElementById('preview-mouth-a').style.setProperty('--mouth-open', v.toFixed(3));
+    document.getElementById('preview-mouth-b').style.setProperty('--mouth-open', v.toFixed(3));
+  }
+
+  function getPreviewAnalyser(audioEl) {
+    if (previewAnalysers.has(audioEl)) return previewAnalysers.get(audioEl);
+    if (!previewAudioCtx) previewAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = previewAudioCtx.createMediaElementSource(audioEl);
+    const analyser = previewAudioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    source.connect(analyser);
+    analyser.connect(previewAudioCtx.destination);
+    const entry = { analyser, dataArray: new Uint8Array(analyser.frequencyBinCount) };
+    previewAnalysers.set(audioEl, entry);
+    return entry;
+  }
+
+  function mouthSyncTick(audioEl) {
+    if (audioEl.paused || audioEl.ended) { mouthSyncRaf = null; setPreviewMouthOpen(0); return; }
+    const { analyser, dataArray } = getPreviewAnalyser(audioEl);
+    analyser.getByteFrequencyData(dataArray);
+    let sum = 0;
+    for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+    setPreviewMouthOpen(Math.min(1, (sum / dataArray.length / 255) * 2.2));
+    mouthSyncRaf = requestAnimationFrame(() => mouthSyncTick(audioEl));
+  }
+
+  // Voiceover preview players (#audio-player, #vo-player) are recreated via
+  // innerHTML swaps, so bind via capturing listeners on document instead of
+  // the (non-existent-yet) elements directly.
+  document.addEventListener('play', (e) => {
+    const el = e.target;
+    if (el && el.tagName === 'AUDIO' && (el.id === 'audio-player' || el.id === 'vo-player')) {
+      if (previewAudioCtx && previewAudioCtx.state === 'suspended') previewAudioCtx.resume();
+      if (!mouthSyncRaf) mouthSyncTick(el);
+    }
+  }, true);
+  document.addEventListener('pause', (e) => {
+    const el = e.target;
+    if (el && el.tagName === 'AUDIO' && (el.id === 'audio-player' || el.id === 'vo-player')) setPreviewMouthOpen(0);
+  }, true);
+
   function mountStudioPlayer(renderPath) {
-    const src = '/files?path=' + encodeURIComponent(renderPath);
-    studioPlayer.src = src;
-    studioReviewSection.classList.remove('hidden');
+    studioPlayer.src = renderPath; // backend now returns a web-relative /output/... URL
+    studioPlayer.classList.remove('hidden');
+    document.getElementById('preview-avatars').classList.add('hidden');
+    document.getElementById('render-complete-badge').classList.remove('hidden');
+    document.getElementById('live-preview-badge').classList.add('hidden');
     studioReviewSection.classList.add('fade-in');
     studioReviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+
+  document.getElementById('btn-animate-lipsync').addEventListener('click', async () => {
+    const lipsyncBtn = document.getElementById('btn-animate-lipsync');
+    const lipsyncStatus = document.getElementById('lipsync-status');
+    if (!draftId) {
+      lipsyncStatus.textContent = 'No active draft — generate a script and voiceover first.';
+      lipsyncStatus.className = 'mb-2 text-[10px] text-red-400';
+      lipsyncStatus.classList.remove('hidden');
+      return;
+    }
+
+    lipsyncBtn.disabled = true;
+    lipsyncStatus.textContent = 'Generating lip-synced video… this can take a minute.';
+    lipsyncStatus.className = 'mb-2 text-[10px] text-zinc-500';
+    lipsyncStatus.classList.remove('hidden');
+
+    try {
+      const res  = await fetch('/api/avatars/animate-real', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ draftId, host: 'A' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+
+      mountStudioPlayer(data.videoUrl);
+      lipsyncStatus.classList.add('hidden');
+    } catch (err) {
+      lipsyncStatus.textContent = `Error: ${err.message}`;
+      lipsyncStatus.className = 'mb-2 text-[10px] text-red-400';
+      lipsyncStatus.classList.remove('hidden');
+    } finally {
+      lipsyncBtn.disabled = false;
+    }
+  });
 
   function startRenderPoll(id, vsCta) {
     stopRenderPoll();
@@ -1102,14 +1685,27 @@
           if (lbl) lbl.textContent = 'Assembling Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
         } else if (data.renderStatus === 'done') {
           stopRenderPoll();
-          vsCta.innerHTML = `<p class="text-xs text-emerald-400 font-semibold text-center">✓ Render complete — see monitor above</p>`;
+          vsCta.innerHTML = `
+            <p class="text-xs text-emerald-400 font-semibold text-center mb-2">✓ Render complete — see monitor above</p>
+            <button id="btn-regenerate-video" class="w-full mt-4 bg-emerald-600 text-white font-bold p-3 rounded hover:bg-emerald-700 transition">🎬 Regenerate Video</button>
+          `;
+          document.getElementById('btn-regenerate-video').addEventListener('click', triggerRender);
           if (data.renderPath) mountStudioPlayer(data.renderPath);
+        } else if (data.renderStatus === 'failed') {
+          stopRenderPoll();
+          vsCta.innerHTML = `
+            <p class="text-xs text-red-400 font-semibold text-center mb-2">✗ Render failed</p>
+            <p id="render-error-detail" class="text-[11px] text-zinc-500 text-center mb-3 break-words"></p>
+            <button id="btn-retry-video" class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold p-3 rounded transition">🔁 Try Again</button>
+          `;
+          document.getElementById('render-error-detail').textContent = data.renderError || 'Unknown error — check server logs.';
+          document.getElementById('btn-retry-video').addEventListener('click', triggerRender);
         }
       } catch { /* transient */ }
     }, 2000);
   }
 
-  lockVisualsBtn.addEventListener('click', async () => {
+  async function triggerRender() {
     if (!draftId) {
       vsStatus.textContent = 'No active draft — generate a script first.';
       vsStatus.className = 'mt-3 text-xs text-red-400';
@@ -1121,6 +1717,10 @@
     vsStatus.textContent = 'Locking visual configuration…';
     vsStatus.className = 'mt-3 text-xs text-zinc-500';
     vsStatus.classList.remove('hidden');
+
+    const size    = document.getElementById('video-layout-size').value;
+    const preset  = document.getElementById('video-render-preset').value;
+    const remarks = document.getElementById('video-render-remarks').value;
 
     try {
       // Step 1: lock visual config
@@ -1141,7 +1741,7 @@
       const rndrRes  = await fetch('/api/jobs/render-video', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ draftId }),
+        body:    JSON.stringify({ draftId, size, preset, remarks }),
       });
       const rndrData = await rndrRes.json();
       if (!rndrRes.ok) throw new Error(rndrData.error || rndrRes.statusText);
@@ -1156,7 +1756,9 @@
       vsStatus.classList.remove('hidden');
       lockVisualsBtn.disabled = false;
     }
-  });
+  }
+
+  lockVisualsBtn.addEventListener('click', triggerRender);
 
   // Patch log helpers
   function patchLogEntry(text, cls) {
@@ -1201,8 +1803,7 @@
 
       // Refresh video player with cache-busting timestamp
       if (data.paths?.finalRender) {
-        const freshSrc = '/files?path=' + encodeURIComponent(data.paths.finalRender)
-          + '&t=' + Date.now();
+        const freshSrc = data.paths.finalRender + '?t=' + Date.now();
         studioPlayer.src = freshSrc;
         studioPlayer.load();
       }

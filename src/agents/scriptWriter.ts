@@ -1,6 +1,9 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { z } from "zod";
 import type { ScriptDraft } from "../pipeline/db";
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const FLASH_MODEL = "gemini-2.5-flash";
 
 const VisualBeatSchema = z.object({
   timestamp: z.number(),
@@ -20,6 +23,8 @@ const SceneRowSchema = z.object({
   sceneId: z.number(),
   visual: VisualBeatSchema,
   audio: AudioBeatSchema,
+  speakerId: z.enum(["host_A", "host_B"]),
+  voicePreset: z.string(),
 });
 
 const ScriptMetaSchema = z.object({
@@ -42,6 +47,85 @@ export type AudioBeat = z.infer<typeof AudioBeatSchema>;
 export type SceneRow = z.infer<typeof SceneRowSchema>;
 export type ScriptMeta = z.infer<typeof ScriptMetaSchema>;
 export type Script = z.infer<typeof ScriptSchema>;
+
+// Gemini structured-output mirrors of the Zod shapes above, used as responseSchema.
+const VISUAL_BEAT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    timestamp: { type: Type.NUMBER },
+    action: { type: Type.STRING },
+    asset: { type: Type.STRING },
+    transition: {
+      type: Type.STRING,
+      enum: ["cut", "smash_cut", "wipe", "dissolve", "ping"],
+    },
+  },
+  required: ["timestamp", "action", "asset", "transition"],
+};
+
+const AUDIO_BEAT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    timestamp: { type: Type.NUMBER },
+    text: { type: Type.STRING },
+    emphasis: { type: Type.ARRAY, items: { type: Type.STRING } },
+    pauseAfter: { type: Type.NUMBER },
+  },
+  required: ["timestamp", "text", "emphasis", "pauseAfter"],
+};
+
+const SCENE_ROW_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    sceneId: { type: Type.NUMBER },
+    visual: VISUAL_BEAT_SCHEMA,
+    audio: AUDIO_BEAT_SCHEMA,
+    speakerId: { type: Type.STRING, enum: ["host_A", "host_B"] },
+    voicePreset: { type: Type.STRING },
+  },
+  required: ["sceneId", "visual", "audio", "speakerId", "voicePreset"],
+};
+
+const SCRIPT_META_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    wordCount: { type: Type.NUMBER },
+    targetWpm: { type: Type.NUMBER },
+    speechSeconds: { type: Type.NUMBER },
+    pauseSeconds: { type: Type.NUMBER },
+    totalSeconds: { type: Type.NUMBER },
+  },
+  required: ["wordCount", "targetWpm", "speechSeconds", "pauseSeconds", "totalSeconds"],
+};
+
+const SCRIPT_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    variantId: { type: Type.STRING },
+    framework: { type: Type.STRING },
+    scenes: { type: Type.ARRAY, items: SCENE_ROW_SCHEMA },
+    meta: SCRIPT_META_SCHEMA,
+  },
+  required: ["variantId", "framework", "scenes", "meta"],
+};
+
+const SCRIPT_WITH_TOPIC_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    topic: { type: Type.STRING },
+    ...SCRIPT_SCHEMA.properties,
+  },
+  required: ["topic", ...(SCRIPT_SCHEMA.required ?? [])],
+};
+
+const TIMELINE_PATCH_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    targetSceneId: { type: Type.STRING },
+    updatedScript: SCRIPT_SCHEMA,
+  },
+  required: ["targetSceneId", "updatedScript"],
+};
 
 export function computeMeta(scenes: SceneRow[], wpm: number): ScriptMeta {
   const allText = scenes.map((s) => s.audio.text).join(" ");
@@ -108,9 +192,26 @@ function buildSystemPrompt(
   variantId: string,
   cfg: { framework: string; wpm: number; instructions: string }
 ): string {
+  const hostAName = process.env.HOST_A_NAME || "Kamal";
+  const hostBName = process.env.HOST_B_NAME || "Anurag";
+
   return `You are a professional video script architect. Enforce the following framework rules without exception.
 
 ${cfg.instructions}
+
+Dual-narrator conversational format (applies on top of the framework rules above):
+- Format the entire script as an engaging, podcast-style conversation between two distinct co-hosts, not two monologues. Every scene's audio.text is spoken by exactly one host, tagged via "speakerId": "host_A" | "host_B".
+
+- host_A = ${hostAName} (The Guide): the process facilitator. Embody the Explorer and Ruler archetypes. Use Socratic questioning, conversational lubricants (hedges like "perhaps", rising intonation), and negative politeness strategies to steer the timeline without being overly authoritarian.
+- host_B = ${hostBName} (The Scholar): the content authority. Embody the Sage archetype. Focus heavily on deep data synthesis, precise literal descriptions, and systems thinking (e.g. breaking down complex philosophical frameworks).
+
+- ${hostBName} presents objective facts cleanly, without hedging.
+- ${hostAName} must validate ${hostBName}'s positive face using agreement strategies (e.g. "That is exactly the point that emerges when...") before dynamically shifting focus to the next beat.
+- Prevent cognitive loops: if ${hostBName}'s scene reads as over-lecturing (dense, unbroken exposition), the following ${hostAName} scene MUST intervene with Socratic clarification — a short pointed question that redirects rather than a passive acknowledgement.
+
+- STRICT ALTERNATION: speakerId MUST flip between "host_A" and "host_B" on every single consecutive scene — no two consecutive scenes may share the same speakerId. Simulate natural back-and-forth banter (question/answer, reaction/elaboration), never a monologue block.
+- Set "voicePreset" to "guide_energetic" for every host_A scene and "scholar_analytical" for every host_B scene.
+- visual.action MUST open with a physical action cue matching the CURRENT scene's active speaker (e.g. "${hostAName} gestures warmly, leaning in" / "${hostBName} smiles while explaining, hand raised") before the concrete on-screen visual content.
 
 Output requirements:
 - Respond with ONLY a single raw JSON object. No markdown code fences, no prose, no explanation before or after the JSON.
@@ -133,7 +234,9 @@ Output requirements:
         "text": string,
         "emphasis": string[],
         "pauseAfter": number
-      }
+      },
+      "speakerId": "host_A"|"host_B",
+      "voicePreset": "guide_energetic"|"scholar_analytical"
     }
   ],
   "meta": {
@@ -155,12 +258,6 @@ Topic deduction:
 }
 
 export class ScriptwriterAgent {
-  private client: Anthropic;
-
-  constructor() {
-    this.client = new Anthropic();
-  }
-
   async generateVariants(
     researchDoc: string
   ): Promise<{ topic: string; variants: Record<string, Script> }> {
@@ -200,21 +297,26 @@ export class ScriptwriterAgent {
     const cfg = VARIANT_PROMPTS[frameworkType] ?? VARIANT_PROMPTS["variant_1_suspense"];
 
     const sceneMatrix = currentScript.scenes.map((s) => ({
-      sceneId:  s.sceneId,
-      visual:   { action: s.visual.action, asset: s.visual.asset, transition: s.visual.transition, timestamp: s.visual.timestamp },
-      audio:    { text: s.audio.text, emphasis: s.audio.emphasis, pauseAfter: s.audio.pauseAfter, timestamp: s.audio.timestamp },
+      sceneId:     s.sceneId,
+      visual:      { action: s.visual.action, asset: s.visual.asset, transition: s.visual.transition, timestamp: s.visual.timestamp },
+      audio:       { text: s.audio.text, emphasis: s.audio.emphasis, pauseAfter: s.audio.pauseAfter, timestamp: s.audio.timestamp },
+      speakerId:   s.speakerId,
+      voicePreset: s.voicePreset,
     }));
 
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: `You are a video script editor. Apply the user's feedback to the dual-column AV script matrix below while strictly obeying the active framework constraints.
+    const hostAName = process.env.HOST_A_NAME || "Kamal";
+    const hostBName = process.env.HOST_B_NAME || "Anurag";
+
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `You are a video script editor. Apply the user's feedback to the dual-column AV script matrix below while strictly obeying the active framework constraints.
 
 Framework: ${cfg.framework} — ${cfg.wpm} WPM target
 ${cfg.instructions}
+
+Host personas (preserve on every edited line):
+- host_A = ${hostAName} (The Guide): Socratic questioning, hedges ("perhaps"), validates host_B's points before shifting focus.
+- host_B = ${hostBName} (The Scholar): objective facts, precise literal descriptions, systems thinking — no hedging.
 
 User feedback to apply:
 "${userFeedback}"
@@ -224,27 +326,18 @@ ${JSON.stringify(sceneMatrix, null, 2)}
 
 Rules:
 - Preserve the exact same number of scenes and sceneId values.
+- Preserve each scene's existing speakerId/voicePreset unless the feedback explicitly asks to reassign a line to the other host.
 - All visual.action values: active present tense, concrete nouns only — no passive voice, no abstract words.
 - Recalculate timestamps so each scene's timestamp equals the cumulative sum of prior scenes' speech duration + pauseAfter.
 - audio.pauseAfter: 0.5 at sentence boundaries, 0 mid-sentence.
-- Return a single JSON object only (no markdown fences, no explanation) matching exactly:
-{
-  "variantId": "${currentScript.variantId}",
-  "framework": "${cfg.framework}",
-  "scenes": [ /* same structure as input */ ],
-  "meta": {
-    "wordCount": number,
-    "targetWpm": ${cfg.wpm},
-    "speechSeconds": number,
-    "pauseSeconds": number,
-    "totalSeconds": number
-  }
-}`,
-        },
-      ],
+- Return a single JSON object matching the "${currentScript.variantId}" variant with framework "${cfg.framework}" and the same scene structure as the input.`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: SCRIPT_SCHEMA,
+      },
     });
 
-    const raw = response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const parsed = extractJson<unknown>(raw);
     const revised = ScriptSchema.parse(parsed);
     const recomputed = computeMeta(revised.scenes, cfg.wpm);
@@ -256,20 +349,17 @@ Rules:
     cfg: { framework: string; wpm: number; instructions: string },
     researchDoc: string
   ): Promise<{ script: Script; topic: string }> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 4096,
-      system: buildSystemPrompt(variantId, cfg),
-      messages: [
-        {
-          role: "user",
-          content: `Research document:\n${researchDoc}`,
-        },
-      ],
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `Research document:\n${researchDoc}`,
+      config: {
+        systemInstruction: buildSystemPrompt(variantId, cfg),
+        responseMimeType: "application/json",
+        responseSchema: SCRIPT_WITH_TOPIC_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const parsed = extractJson<Record<string, unknown>>(raw);
     const topic = typeof parsed.topic === "string" ? parsed.topic : "";
     const script = ScriptSchema.parse(parsed);
@@ -295,18 +385,22 @@ Rules:
       visualSnip:  s.visual.action.slice(0, 80),
       audioSnip:   s.audio.text.slice(0, 80),
       timestamp:   s.visual.timestamp,
+      speakerId:   s.speakerId,
     }));
 
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: `You are a video timeline patch editor. A user has typed a conversational edit command. Your job:
+    const hostAName = process.env.HOST_A_NAME || "Kamal";
+    const hostBName = process.env.HOST_B_NAME || "Anurag";
+
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `You are a video timeline patch editor. A user has typed a conversational edit command. Your job:
 1. Identify which single scene the command refers to (use keyword match, temporal reference, or positional proximity against the scene index).
 2. Apply the change to ONLY that scene's visual.action or audio.text (or both if the command touches both columns).
 3. Return the FULL script matrix with every other scene unchanged.
+
+Host personas (preserve on the edited line):
+- host_A = ${hostAName} (The Guide): Socratic questioning, hedges ("perhaps"), validates host_B's points before shifting focus.
+- host_B = ${hostBName} (The Scholar): objective facts, precise literal descriptions, systems thinking — no hedging.
 
 Visual column rules (always apply):
 - active present-tense verb + concrete noun (e.g. "Pie chart slices fly apart revealing 62% gap" not "show breakdown")
@@ -315,6 +409,7 @@ Visual column rules (always apply):
 Audio column rules:
 - Conversational spoken language only. No formal prose.
 - audio.pauseAfter: 0.5 at sentence boundaries, 0 mid-sentence.
+- Preserve every scene's existing speakerId/voicePreset unless the command explicitly asks to reassign the line to the other host.
 
 User command: "${chatCommand}"
 
@@ -324,16 +419,14 @@ ${JSON.stringify(sceneIndex, null, 2)}
 Full current script:
 ${JSON.stringify(activeScript, null, 2)}
 
-Respond with a single JSON object (no markdown, no explanation):
-{
-  "targetSceneId": "<string — the matched sceneId>",
-  "updatedScript": { /* full script object with variantId, framework, scenes[], meta{} */ }
-}`,
-        },
-      ],
+Respond with the matched sceneId and the full updated script object (variantId, framework, scenes[], meta{}).`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: TIMELINE_PATCH_SCHEMA,
+      },
     });
 
-    const raw = response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const parsed = extractJson<{ targetSceneId: string; updatedScript: unknown }>(raw);
 
     const updatedScript = ScriptSchema.parse(parsed.updatedScript);

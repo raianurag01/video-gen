@@ -1,5 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import { z } from "zod";
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const FLASH_MODEL = "gemini-2.5-flash";
 
 const SceneSchema = z.object({
   sceneId: z.number(),
@@ -26,33 +29,53 @@ const AnalysisSchema = z.object({
   rationale: z.string(),
 });
 
+const ANALYSIS_RESPONSE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    classification: {
+      type: Type.STRING,
+      enum: ["Minimalist Tech Review", "High-Energy Shorts Style", "Documentary Essay"],
+    },
+    rationale: { type: Type.STRING },
+  },
+  required: ["classification", "rationale"],
+};
+
+const SCENE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    sceneId: { type: Type.NUMBER },
+    text: { type: Type.STRING },
+    visualCue: { type: Type.STRING },
+    durationEstimate: { type: Type.NUMBER },
+    actionMarker: { type: Type.STRING, enum: ["zoom_in", "zoom_out", "none"] },
+  },
+  required: ["sceneId", "text", "visualCue", "durationEstimate", "actionMarker"],
+};
+
+const SCRIPT_RESPONSE_SCHEMA: Schema = {
+  type: Type.ARRAY,
+  items: SCENE_SCHEMA,
+};
+
 export class VideoOrchestrator {
-  private client: Anthropic;
-
-  constructor() {
-    this.client = new Anthropic();
-  }
-
   async analyzeResearch(fileContent: string): Promise<{
     classification: Style;
     rationale: string;
   }> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 300,
-      messages: [
-        {
-          role: "user",
-          content: `Analyze this text's structure and density, then classify it as exactly one of: "Minimalist Tech Review", "High-Energy Shorts Style", or "Documentary Essay". Reply with valid JSON only, matching: {"classification": "<one of the three>", "rationale": "<exactly 2 sentences>"}
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `Analyze this text's structure and density, then classify it as exactly one of: "Minimalist Tech Review", "High-Energy Shorts Style", or "Documentary Essay". Provide a classification and a rationale of exactly 2 sentences.
 
 Text:
 ${fileContent}`,
-        },
-      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: ANALYSIS_RESPONSE_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON in analyzeResearch response");
 
@@ -63,25 +86,19 @@ ${fileContent}`,
     fileContent: string,
     style: string
   ): Promise<Scene[]> {
-    const response = await this.client.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 2048,
-      messages: [
-        {
-          role: "user",
-          content: `You are a video script writer. Using the style "${style}", distill the following research into a word-for-word video narration script.
-
-Return a JSON array only — no explanation. Each element must match:
-{"sceneId": number, "text": string, "visualCue": string, "durationEstimate": number, "actionMarker": "zoom_in"|"zoom_out"|"none"}
+    const response = await ai.models.generateContent({
+      model: FLASH_MODEL,
+      contents: `You are a video script writer. Using the style "${style}", distill the following research into a word-for-word video narration script.
 
 Research:
 ${fileContent}`,
-        },
-      ],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: SCRIPT_RESPONSE_SCHEMA,
+      },
     });
 
-    const raw =
-      response.content[0].type === "text" ? response.content[0].text : "";
+    const raw = response.text ?? "";
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw new Error("No JSON array in generateScript response");
 

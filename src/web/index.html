@@ -12,10 +12,16 @@
   <div id="avatar-wrap">
     <img id="avatar" alt="" style="display:none;" />
     <div id="avatar-a" class="avatar">
-      <div class="avatar-face"><div class="mouth"></div></div>
+      <div class="avatar-mask">
+        <img class="avatar-photo" alt="" />
+        <div class="mouth"></div>
+      </div>
     </div>
     <div id="avatar-b" class="avatar">
-      <div class="avatar-face"><div class="mouth"></div></div>
+      <div class="avatar-mask">
+        <img class="avatar-photo" alt="" />
+        <div class="mouth"></div>
+      </div>
     </div>
   </div>
   <div id="scene-label"></div>
@@ -46,6 +52,12 @@
   /* ── Theme ────────────────────────────────────────────────────────── */
   if (videoStyle) document.body.setAttribute('data-theme', videoStyle);
 
+  // Inline style on body wins over the [data-theme] rule's --font-size-sub —
+  // lets the renderer's layout preflight shrink subtitles when they don't fit.
+  if (data.subtitleFontOverridePx) {
+    document.body.style.setProperty('--font-size-sub', data.subtitleFontOverridePx + 'px');
+  }
+
   /* ── Scene tracking interface ─────────────────────────────────────── */
   /** @typedef {{ sceneId:number, text:string, visualCue:string,
    *   durationEstimate:number, actionMarker:'zoom_in'|'zoom_out'|'none',
@@ -73,6 +85,14 @@
     avatarImg.src = avatarPath;
     avatarImg.style.display = 'block';
   }
+
+  /* ── Host photos (uploaded via dashboard, fixed filenames on disk) ─── */
+  const photoA = avatarA.querySelector('.avatar-photo');
+  const photoB = avatarB.querySelector('.avatar-photo');
+  photoA.addEventListener('error', () => { photoA.style.display = 'none'; });
+  photoB.addEventListener('error', () => { photoB.style.display = 'none'; });
+  photoA.src = '../../public/assets/avatars/host_A.png';
+  photoB.src = '../../public/assets/avatars/host_B.png';
 
   /* ── Dual-avatar conversational staging ───────────────────────────── */
   let activeMouth   = mouthA;   // mouth mesh of the current speaker
@@ -544,21 +564,28 @@
     const broll = scene && scene.brollAssetPath ? scene.brollAssetPath : null;
 
     overlayEl.classList.remove('overlay-visible');
+    overlayEl.innerHTML = '';
 
     if (broll) {
-      let img = overlayEl.querySelector('img');
-      if (!img) {
-        img = document.createElement('img');
+      const src = broll.startsWith('file://') ? broll : 'file:///' + broll.replace(/\\/g, '/');
+      const isVideo = /\.(mp4|webm)$/i.test(broll);
+
+      if (isVideo) {
+        const video = document.createElement('video');
+        video.src = src;
+        video.autoplay = true;
+        video.loop = true;
+        video.muted = true;
+        video.playsInline = true;
+        overlayEl.appendChild(video);
+      } else {
+        const img = document.createElement('img');
         img.alt = '';
+        img.src = src;
         overlayEl.appendChild(img);
       }
-      const src = broll.startsWith('file://') ? broll : 'file:///' + broll.replace(/\\/g, '/');
-      img.src = src;
       void overlayEl.offsetWidth;
       overlayEl.classList.add('overlay-visible');
-    } else {
-      const img = overlayEl.querySelector('img');
-      if (img) img.src = '';
     }
   }
 
