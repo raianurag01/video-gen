@@ -74,9 +74,42 @@
   // Timeline time -> source time. A segment may start part-way into the file.
   const inPoint = Number(data.sourceInPoint || 0);
 
+  // The render must not begin until the video can actually be seeked.
+  //
+  // Setting .src and starting immediately is a race, and the way it lost was
+  // silent: prepareFrame saw readyState 0, treated "not ready" as "nothing to
+  // seek", and resolved. Every frame then captured the video's first frame, so
+  // a 22s clip rendered as a freeze-frame with the overlays animating over it -
+  // and it rendered 3x FASTER than a correct one, because no seeking happened.
+  // Fast and wrong is the worst failure mode there is, so this now waits, and
+  // gives up loudly rather than quietly emitting a frozen clip.
+  let videoReady = Promise.resolve();
   if (data.sourceVideoPath) {
     const p = String(data.sourceVideoPath);
+    videoReady = new Promise(function (resolve, reject) {
+      const cleanup = function () {
+        clearTimeout(timer);
+        video.removeEventListener('loadeddata', onOk);
+        video.removeEventListener('error', onErr);
+      };
+      const onOk = function () {
+        cleanup();
+        // HAVE_CURRENT_DATA. Below this a seek cannot be honoured.
+        if (video.readyState >= 2) resolve();
+        else reject(new Error('source video never reached readyState 2'));
+      };
+      const onErr = function () {
+        cleanup();
+        reject(new Error('source video failed to load: ' + ((video.error && video.error.message) || 'unknown')));
+      };
+      const timer = setTimeout(onErr, 30000);
+      video.addEventListener('loadeddata', onOk);
+      video.addEventListener('error', onErr);
     video.src = p.indexOf('file://') === 0 ? p : 'file:///' + p.replace(/\\/g, '/');
+      video.load();
+    });
+    // Surfaced so the renderer can fail the chunk instead of shipping it.
+    videoReady.catch(function (err) { window.__stageError = String((err && err.message) || err); });
   }
 
   const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
@@ -110,8 +143,15 @@
     // the clock advances. The renderer awaits this before capturing, which is
     // what keeps a composited frame in step with everything drawn over it.
     prepareFrame: function (t) {
+      if (!video.src) return Promise.resolve();
+      // Gate every frame on the load completing. After the first await this is
+      // an already-resolved promise, so it costs nothing per frame.
+      return videoReady.then(function () { return seekTo(t); });
+    },
+  });
+
+  function seekTo(t) {
       return new Promise(function (resolve) {
-        if (!video.src || !video.readyState) { resolve(); return; }
         const target = inPoint + t;
         if (Math.abs(video.currentTime - target) < 0.001) { resolve(); return; }
         let done = false;
@@ -121,8 +161,7 @@
         // A seek past the end never fires 'seeked'; do not hang the render on it.
         setTimeout(finish, 2000);
       });
-    },
-  });
+  }
 })();
 </script>
 </body>

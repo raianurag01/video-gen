@@ -50,6 +50,19 @@ const RENDER_PRESETS: Record<CanvasSize, Record<QualityPreset, RenderPreset>> = 
 
 export const DEFAULT_RENDER_PRESET: RenderPreset = RENDER_PRESETS["9:16"].hq;
 
+/**
+ * Whether a chunk must be rendered on the frame-locked path.
+ *
+ * Compositing a source clip REQUIRES it. The legacy recordVideo path captures
+ * the page as it plays and never seeks the <video>, so the clip stays pinned on
+ * its first frame while the overlays animate correctly over the top. That looks
+ * like a real edit and passes duration and size checks, which is exactly why it
+ * has to be decided here rather than left to an env var someone forgets to set.
+ */
+export function shouldFrameLock(opts: { envFlag?: string; hasSourceComposite: boolean }): boolean {
+  return opts.envFlag === "1" || opts.hasSourceComposite;
+}
+
 export function resolveRenderPreset(size?: CanvasSize, preset?: QualityPreset): RenderPreset {
   return RENDER_PRESETS[size ?? "9:16"]?.[preset ?? "hq"] ?? DEFAULT_RENDER_PRESET;
 }
@@ -292,9 +305,15 @@ export class VideoRenderer {
         ctx.signal
       );
       assertChunkOutput(unit.finalChunkPath);
+      // Report BOTH lanes. Counting only the ffmpeg lane reads as "your stage
+      // effects were dropped" when they were in fact rendered in the browser
+      // pass, which is a genuinely misleading thing for this line to imply.
+      const ff = unit.ffmpegEffects.map((e) => e.type);
+      const st = unit.stageEffects.map((e) => e.type);
       console.log(
-        `[TIMELINE RENDER] ${unit.segmentId}: applied ${unit.ffmpegEffects.length} effect(s) — ` +
-        unit.ffmpegEffects.map((e) => e.type).join(", ")
+        `[TIMELINE RENDER] ${unit.segmentId}: ${ff.length + st.length} effect(s)` +
+        (ff.length ? ` — ffmpeg: ${ff.join(", ")}` : "") +
+        (st.length ? ` — stage: ${st.join(", ")}` : "")
       );
     }
 
@@ -664,6 +683,13 @@ export class VideoRenderer {
       await page.goto(`file:///${stage.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
       await page.waitForFunction(() => !!(globalThis as any).__stage, undefined, { timeout: 15_000 });
 
+      // A composited source clip must be loaded before any frame is captured.
+      // If it never loads, the stage records why; failing here is the whole
+      // point, because the alternative is a silently frozen chunk that looks
+      // like a successful render.
+      const stageErr = await page.evaluate(() => (globalThis as any).__stageError ?? null);
+      if (stageErr) throw new Error(`stage failed to initialise: ${stageErr}`);
+
       // The audio file is the authority on scene length — it is what the viewer
       // hears, and the stage's own word timings are derived from it.
       const audioDuration = probeDuration(resolvedAudio);
@@ -705,6 +731,11 @@ export class VideoRenderer {
         const buf = await page.screenshot({ type: "jpeg", quality: 92, animations: "disabled" });
         await ff.write(buf);
       }
+
+      // Re-check after the loop: a load failure can surface mid-render, and a
+      // frozen clip must not be cached as a good chunk.
+      const lateErr = await page.evaluate(() => (globalThis as any).__stageError ?? null);
+      if (lateErr) throw new Error(`stage failed during render: ${lateErr}`);
 
       const stderr = await ff.end();
       await context.close();
@@ -801,8 +832,16 @@ export class VideoRenderer {
     }
 
     // Frame-locked path: deterministic, drift-free, and decoupled from real
-    // time. Opt-in while it is validated side by side against recordVideo.
-    if (process.env.STAGE_FRAME_LOCK === "1") {
+    // time. Opt-in while it is validated side by side against recordVideo —
+    // EXCEPT when a source clip is being composited, where it is the only
+    // correct path and therefore mandatory.
+    //
+    // The legacy recordVideo path captures the page as it plays in real time
+    // and never seeks the <video> element, so the composited clip stays pinned
+    // on its first frame for the whole chunk. That produces a freeze-frame with
+    // correctly animating overlays on top: output that looks deliberate, passes
+    // every duration and file-size check, and is completely wrong.
+    if (shouldFrameLock({ envFlag: process.env.STAGE_FRAME_LOCK, hasSourceComposite: !!sourceComposite })) {
       await this.renderSceneFrameLocked(
         scene, resolvedAudio, outputPath, videoData, fontOverridePx, stage, preset, signal
       );

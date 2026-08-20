@@ -35,6 +35,8 @@ interface Args {
   trimStart: number;
   trimEnd: number;
   quality: "fast" | "hq";
+  effects: string[];
+  punch: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -43,6 +45,14 @@ function parseArgs(argv: string[]): Args {
     return i !== -1 && i + 1 < argv.length ? argv[i + 1] : undefined;
   };
   const has = (flag: string) => argv.includes(flag);
+  // Repeatable flags: collect every occurrence, not just the first.
+  const getAll = (flag: string): string[] => {
+    const out: string[] = [];
+    for (let i = 0; i < argv.length; i++) {
+      if (argv[i] === flag && i + 1 < argv.length) out.push(argv[i + 1]);
+    }
+    return out;
+  };
   const input = get("--input") ?? get("-i");
   if (!input) {
     console.error(`
@@ -65,6 +75,19 @@ Usage: npm run edit -- --input <video> [options]
   --trim-start <sec>   Drop this many seconds from the head
   --trim-end <sec>     Drop this many seconds from the tail
   --quality <q>        fast | hq  (default: hq)
+  --punch              Auto-place a zoom punch on every scene change. This is
+                       what a human editor does to re-energise a cut, and it
+                       needs no transcript and costs nothing.
+  --effect <spec>      Add any effect from the registry. Repeatable.
+                       Syntax:  type@at:duration:key=val,key=val
+                       Examples:
+                         --effect "zoom_punch@3:0.5:scale=1.35"
+                         --effect "vignette@0:22:strength=0.6"
+                         --effect "callout@6:2.5:label=SIX!,x=0.6,y=0.3,style=circle"
+                         --effect "quote_card@9:4:quote=Out thodi na honge,attribution=Dhoni"
+                         --effect "progress_bar@0:22:position=top"
+                       Available: zoom_punch ken_burns desaturate vignette grade
+                                  lower_third callout counter quote_card progress_bar
 `.trim());
     process.exit(1);
   }
@@ -83,7 +106,52 @@ Usage: npm run edit -- --input <video> [options]
     trimStart: Number(get("--trim-start") ?? 0),
     trimEnd: Number(get("--trim-end") ?? 0),
     quality: (get("--quality") as Args["quality"]) ?? "hq",
+    effects: getAll("--effect"),
+    punch: has("--punch"),
   };
+}
+
+
+/**
+ * Parses "type@at:duration:key=val,key=val" into an effect.
+ *
+ * The registry already validates params, so this only has to get the shape
+ * right and coerce the obvious numerics — a string that looks like a number
+ * becomes one, everything else stays text so labels and quotes survive.
+ */
+export function parseEffectSpec(spec: string): { type: string; at: number; duration?: number; params: Record<string, unknown> } {
+  const at_ = spec.indexOf("@");
+  if (at_ === -1) throw new Error(`--effect "${spec}": expected type@at[:duration[:params]]`);
+  const type = spec.slice(0, at_).trim();
+  if (!type) throw new Error(`--effect "${spec}": missing effect type`);
+
+  // Only split the timing prefix on ":" — params may contain colons in text.
+  const rest = spec.slice(at_ + 1);
+  const p1 = rest.indexOf(":");
+  const atStr = p1 === -1 ? rest : rest.slice(0, p1);
+  const afterAt = p1 === -1 ? "" : rest.slice(p1 + 1);
+  const p2 = afterAt.indexOf(":");
+  const durStr = p2 === -1 ? afterAt : afterAt.slice(0, p2);
+  const paramStr = p2 === -1 ? "" : afterAt.slice(p2 + 1);
+
+  const at = Number(atStr);
+  if (!Number.isFinite(at)) throw new Error(`--effect "${spec}": "${atStr}" is not a time in seconds`);
+  const duration = durStr.trim() === "" ? undefined : Number(durStr);
+  if (duration !== undefined && !Number.isFinite(duration)) {
+    throw new Error(`--effect "${spec}": "${durStr}" is not a duration in seconds`);
+  }
+
+  const params: Record<string, unknown> = {};
+  if (paramStr.trim()) {
+    for (const pair of paramStr.split(",")) {
+      const eq = pair.indexOf("=");
+      if (eq === -1) throw new Error(`--effect "${spec}": "${pair}" is not key=value`);
+      const k = pair.slice(0, eq).trim();
+      const raw = pair.slice(eq + 1).trim();
+      params[k] = raw !== "" && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+    }
+  }
+  return { type, at, duration, params };
 }
 
 const step = (n: number, msg: string) => console.log(`\n[${n}] ${msg}`);
@@ -210,9 +278,37 @@ async function main(): Promise<void> {
       duration: Math.min(4, span - 0.5),
       params: { title: args.title, subtitle: args.subtitle ?? "" } } });
   }
+  // Auto punch-ins on scene changes. Scene times are in SOURCE time, so they
+  // must be rebased onto the trimmed clip and dropped if they fall outside it.
+  if (args.punch) {
+    const offset = args.trimStart > 0 ? args.trimStart : 0;
+    const local = scenes.map((t) => t - offset).filter((t) => t > 0.2 && t < span - 0.5);
+    for (const t of local) {
+      ops.push({ op: "addEffect", effect: { target, type: "zoom_punch", at: Number(t.toFixed(3)),
+        duration: 0.5, params: { scale: 1.18 } } });
+    }
+    console.log(`    punch-ins: ${local.length}${local.length ? ` at ${local.map((t) => t.toFixed(1)).join("s, ")}s` : " (no scene changes inside the trim)"}`);
+  }
+
+  // Anything the caller asked for by hand, last so it can layer over the rest.
+  for (const spec of args.effects) {
+    const e = parseEffectSpec(spec);
+    ops.push({ op: "addEffect", effect: {
+      target, type: e.type as never, at: e.at,
+      ...(e.duration !== undefined ? { duration: e.duration } : {}),
+      params: e.params as never,
+    } });
+  }
+
   if (ops.length) {
+    // applyOps validates against the registry and rejects the whole batch on a
+    // bad effect, so a typo in --effect fails loudly instead of rendering 20
+    // minutes of video without the thing that was asked for.
     timeline = applyOps(timeline, ops);
-    console.log(`    effects: ${timeline.effects.map((e) => e.type).join(", ")}`);
+    const byLane = timeline.effects.map((e) => `${e.type}@${e.at}s`);
+    console.log(`    ${timeline.effects.length} effect(s): ${byLane.join(", ")}`);
+  } else {
+    console.log("    no effects requested — output will be a straight trim/reframe");
   }
 
   // ── 5. Render
