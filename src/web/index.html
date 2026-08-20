@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=1080" />
   <title>Video Gen Frame</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="stage-effects.css" />
 </head>
 <body>
 <div id="stage">
@@ -27,6 +28,7 @@
   <div id="scene-label"></div>
   <div id="timeline-bar"><div id="timeline-fill"></div></div>
   <div id="overlay-container"></div>
+  <div id="fx-layer"></div>
   <div id="subtitle-wrap">
     <div id="subtitle-box">
       <div id="subtitle-text"></div>
@@ -36,6 +38,8 @@
 
 <audio id="narration" preload="auto"></audio>
 
+<script src="stage-core.js"></script>
+<script src="stage-effects.js"></script>
 <script>
 (function () {
   'use strict';
@@ -48,6 +52,14 @@
   const timestamps = data.timestamps || null;
   const avatarPath = data.avatarPath || '';
   const videoStyle = (data.narration && data.narration.style) || '';
+  const themeBg     = (Array.isArray(data.themeColors) && data.themeColors[0]) || null;
+  const themeAccent = (Array.isArray(data.themeColors) && data.themeColors[1]) || null;
+
+  /* ── Deterministic randomness ──────────────────────────────────────── */
+  // Seeded per scene so the backdrop is reproducible: the same scene renders
+  // the same particles, grid phases and glitch jitter on every run. Math.random
+  // here made frame-locked output differ byte-for-byte between identical runs.
+  const rnd = StageCore.makeRng((scenes[0] && scenes[0].sceneId) || 1);
 
   /* ── Theme ────────────────────────────────────────────────────────── */
   if (videoStyle) document.body.setAttribute('data-theme', videoStyle);
@@ -56,6 +68,14 @@
   // lets the renderer's layout preflight shrink subtitles when they don't fit.
   if (data.subtitleFontOverridePx) {
     document.body.style.setProperty('--font-size-sub', data.subtitleFontOverridePx + 'px');
+  }
+  // Same inline-wins-over-[data-theme] pattern for the chosen channel colors —
+  // the accent drives the karaoke highlight, the bg retints the ambient
+  // canvas backdrop (drawGrid/drawParticles/drawGradient below).
+  if (themeAccent) {
+    document.body.style.setProperty('--word-active-color', themeAccent);
+    document.body.style.setProperty('--word-active-glow1', `color-mix(in srgb, ${themeAccent} 70%, transparent)`);
+    document.body.style.setProperty('--word-active-glow2', `color-mix(in srgb, ${themeAccent} 30%, transparent)`);
   }
 
   /* ── Scene tracking interface ─────────────────────────────────────── */
@@ -112,37 +132,20 @@
     listenMouth = aSpeaks ? mouthB : mouthA;
   }
 
-  /* ── Audio-reactive mouth mesh ────────────────────────────────────── */
-  let analyser = null, freqData = null, mouthOpen = 0;
-
-  function initAnalyser() {
-    if (analyser) return;
-    try {
-      const AC  = window.AudioContext || window.webkitAudioContext;
-      const ac  = new AC();
-      const src = ac.createMediaElementSource(audio);
-      analyser  = ac.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      analyser.connect(ac.destination);
-      freqData = new Uint8Array(analyser.frequencyBinCount);
-    } catch (e) { analyser = null; }
-  }
+  /* ── Mouth mesh ───────────────────────────────────────────────────── */
+  // Driven by a synthetic flutter keyed to t, deliberately NOT by a live
+  // AnalyserNode. A frequency analyser reads whatever the audio element happens
+  // to be playing at the instant it is sampled, which makes the same frame
+  // render differently on every run — exactly what frame-locked rendering
+  // exists to eliminate. Deterministic motion beats reactive motion here.
+  let mouthOpen = 0;
 
   // Runs only on the .speaker-active mouth; listener stays shut
   function mouthTick(dtMs, tSec) {
     let target = 0;
     if (talking) {
-      if (analyser) {
-        analyser.getByteFrequencyData(freqData);
-        let sum = 0;
-        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
-        const avg = sum / freqData.length / 255;       // 0–1
-        target = Math.min(avg * 2.4, 1);
-      }
-      // synthetic flutter — guarantees motion when audio is silent (mock mode)
       const flutter = 0.5 + 0.5 * Math.sin(tSec * 22);
-      target = Math.max(target, 0.25 + flutter * 0.6);
+      target = 0.25 + flutter * 0.6;
     }
     // ease toward target
     mouthOpen += (target - mouthOpen) * Math.min(dtMs / 60, 1);
@@ -150,75 +153,14 @@
     listenMouth.style.setProperty('--mouth-open', '0');
   }
 
-  /* ── Word-timing parser ───────────────────────────────────────────── */
-  function parseWordTimings(tsObj) {
-    if (!tsObj || !tsObj.characters) return [];
-    const chars  = tsObj.characters;
-    const starts = tsObj.character_start_times_seconds;
-    const ends   = tsObj.character_end_times_seconds;
-    const result = [];
-    let buf = '', wStart = null, wEnd = null;
-    for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i];
-      if (ch === ' ' || ch === '\n') {
-        if (buf.trim()) result.push({ word: buf.trim(), start: wStart, end: wEnd });
-        buf = ''; wStart = null; wEnd = null;
-      } else {
-        if (wStart === null) wStart = starts[i];
-        wEnd = ends[i];
-        buf += ch;
-      }
-    }
-    if (buf.trim()) result.push({ word: buf.trim(), start: wStart, end: wEnd });
-    return result;
-  }
-
-  const isSceneKeyed = timestamps && !timestamps.characters && typeof timestamps === 'object';
-  const timedWords   = [];
-
-  for (const line of narration.lines) {
-    const ts         = isSceneKeyed ? timestamps[line.sceneId] : timestamps;
-    const wordTimings = parseWordTimings(ts);
-    const words      = line.plainText.split(/\s+/).filter(Boolean);
-    words.forEach((w, i) => {
-      timedWords.push({
-        text:    w,
-        sceneId: line.sceneId,
-        start:   wordTimings[i] ? wordTimings[i].start : null,
-        end:     wordTimings[i] ? wordTimings[i].end   : null,
-      });
-    });
-  }
-
+  /* ── Timing (from stage-core.js) ───────────────────────────────────── */
+  // Parser, word list and phrase chunking used to be duplicated here and in the
+  // whiteboard/typography stages. One copy now, in stage-core.js.
+  const coreWords  = StageCore.buildTimedWords(narration, timestamps);
+  const corePhrase = StageCore.buildPhraseChunks(coreWords, 3, 0.6);
+  const timedWords = coreWords;
+  const phraseChunks = corePhrase.chunks;
   const maxTime = timedWords.reduce((m, w) => w.end !== null ? Math.max(m, w.end) : m, 0);
-
-  /* ── Phrase chunks (2–3 words, scene-bounded, timestamp-windowed) ─── */
-  const phraseChunks     = [];
-  const wordChunkIdx     = new Array(timedWords.length).fill(-1);
-  const phraseChunkStart = [];
-
-  {
-    let i = 0;
-    while (i < timedWords.length) {
-      const sceneId  = timedWords[i].sceneId;
-      const chunk    = [];
-      const startGi  = i;
-      const winStart = timedWords[i].start;
-      // include words that share an overlapping timestamp window AND stay ≤ 3
-      while (i < timedWords.length && timedWords[i].sceneId === sceneId && chunk.length < 3) {
-        // break into new chunk if gap to next word is > 0.6 s and we already have ≥ 2
-        if (chunk.length >= 2 && timedWords[i].start !== null && winStart !== null &&
-            timedWords[i].start - winStart > 0.6) break;
-        wordChunkIdx[i] = phraseChunks.length;
-        chunk.push(timedWords[i]);
-        i++;
-      }
-      if (chunk.length > 0) {
-        phraseChunkStart.push(startGi);
-        phraseChunks.push(chunk);
-      }
-    }
-  }
 
   /* ── Subtitle / chunk DOM ─────────────────────────────────────────── */
   let currentSceneId  = null;
@@ -285,8 +227,8 @@
     ctx.drawImage(offscreen, 0, 0);
     if (gi < 0.01) return;
 
-    const dx = (4 + Math.random() * 4) * gi;
-    const dy = (Math.random() - 0.5) * 3 * gi;
+    const dx = (4 + rnd() * 4) * gi;
+    const dy = (rnd() - 0.5) * 3 * gi;
 
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
@@ -324,7 +266,7 @@
   for (let r = 0; r < GRID_ROWS; r++) {
     gridPulse.push([]);
     for (let c = 0; c < GRID_COLS; c++) {
-      gridPulse[r].push(Math.random() * Math.PI * 2);
+      gridPulse[r].push(rnd() * Math.PI * 2);
     }
   }
 
@@ -332,7 +274,7 @@
     const ctx = octx;
     ctx.clearRect(0, 0, W, H);
     // base background
-    ctx.fillStyle = '#000a0a';
+    ctx.fillStyle = themeBg || '#000a0a';
     ctx.fillRect(0, 0, W, H);
 
     const speed = 0.6 + pulse * 1.2;
@@ -382,12 +324,12 @@
   const particles = [];
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     particles.push({
-      x:  Math.random() * W,
-      y:  Math.random() * H,
-      vx: (Math.random() - 0.5) * 0.6,
-      vy: (Math.random() - 0.5) * 0.6,
-      r:  1.5 + Math.random() * 2.5,
-      phase: Math.random() * Math.PI * 2,
+      x:  rnd() * W,
+      y:  rnd() * H,
+      vx: (rnd() - 0.5) * 0.6,
+      vy: (rnd() - 0.5) * 0.6,
+      r:  1.5 + rnd() * 2.5,
+      phase: rnd() * Math.PI * 2,
     });
   }
   const CONNECT_DIST = 220;
@@ -395,7 +337,7 @@
   function drawParticles(t, pulse) {
     const ctx = octx;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#05040f';
+    ctx.fillStyle = themeBg || '#05040f';
     ctx.fillRect(0, 0, W, H);
 
     const speed = 1 + pulse * 2;
@@ -445,9 +387,10 @@
     }
   }
 
-  // ── Gradient state
+  // ── Gradient state — retint the first stop's corner toward the chosen
+  // channel background color; the rest of the cycle keeps its own palette.
   const GRAD_STOPS = [
-    ['#0d0d1a', '#1a0d2e'],
+    [themeBg || '#0d0d1a', '#1a0d2e'],
     ['#0a0a14', '#0d1a2e'],
     ['#0d1414', '#001a14'],
   ];
@@ -590,37 +533,38 @@
   }
 
   /* ── Highlight + sub-word karaoke progress ────────────────────────── */
-  function highlightWordAndZoom(currentTime) {
-    let activeGlobalIdx = -1;
-    for (let i = 0; i < timedWords.length; i++) {
-      const tw = timedWords[i];
-      if (tw.start !== null && tw.end !== null && currentTime >= tw.start && currentTime <= tw.end) {
-        activeGlobalIdx = i; break;
+  /* ── Frame driver ─────────────────────────────────────────────────── */
+  // Every per-frame update is now a pure function of t, so the renderer can step
+  // the clock deterministically instead of screen-recording real-time playback.
+  const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
+
+  StageCore.init({
+    onFrame: function (t, st, dtMs) {
+      fxLayer.frame(t, st.progress);
+      if (!st.speaking) {
+        emphasisActive = false;
+        talking = false;
+      } else {
+        talking = true;
+        const chunkIdx = st.chunkIndex;
+        if (chunkIdx !== -1) {
+          buildChunkDOM(chunkIdx);
+          emphasisActive = EMPHASIS_WORDS.has(
+            st.word.text.toLowerCase().replace(/[^a-z]/g, '')
+          );
+          spanEls.forEach(function (el, i) {
+            const isActive = i === st.indexWithinChunk;
+            el.classList.toggle('word-active', isActive);
+            if (isActive) el.style.setProperty('--word-progress', (st.wordProgress * 100).toFixed(1) + '%');
+          });
+        } else {
+          emphasisActive = false;
+        }
       }
-    }
-    if (activeGlobalIdx === -1) { emphasisActive = false; talking = false; return; }
-    talking = true;
-
-    const chunkIdx = wordChunkIdx[activeGlobalIdx];
-    if (chunkIdx === -1) { emphasisActive = false; return; }
-
-    buildChunkDOM(chunkIdx);
-
-    const activeWord   = timedWords[activeGlobalIdx];
-    emphasisActive = EMPHASIS_WORDS.has(activeWord.text.toLowerCase().replace(/[^a-z]/g, ''));
-    const withinChunk  = activeGlobalIdx - phraseChunkStart[chunkIdx];
-    const dur          = (activeWord.end !== null && activeWord.start !== null)
-                           ? activeWord.end - activeWord.start : 0;
-    const pct = dur > 0
-      ? Math.min((currentTime - activeWord.start) / dur, 1)
-      : 1;
-
-    spanEls.forEach((el, i) => {
-      const isActive = i === withinChunk;
-      el.classList.toggle('word-active', isActive);
-      if (isActive) el.style.setProperty('--word-progress', (pct * 100).toFixed(1) + '%');
-    });
-  }
+      tickBackdrop(dtMs, st.progress);
+      mouthTick(dtMs, t);
+    },
+  });
 
   if (phraseChunks.length > 0) {
     buildChunkDOM(0);
@@ -630,91 +574,6 @@
   }
   updateSpeaker(scenes[0]);
 
-  let usedRaf  = false;
-
-  function startRafTimer() {
-    if (usedRaf) return;
-    usedRaf = true;
-    const totalMs = maxTime > 0 ? maxTime * 1000 + 200 : 5000;
-    let elapsed   = 0;
-    let lastTs    = null;
-
-    function tick(ts) {
-      if (lastTs === null) lastTs = ts;
-      const dt = ts - lastTs;
-      lastTs   = ts;
-      elapsed += dt;
-
-      const t = elapsed / 1000;
-      highlightWordAndZoom(t);
-      tickBackdrop(dt, Math.min(elapsed / totalMs, 1));
-      mouthTick(dt, t);
-
-      if (elapsed < totalMs) {
-        requestAnimationFrame(tick);
-      } else {
-        console.log('RENDER_COMPLETE');
-      }
-    }
-    requestAnimationFrame(tick);
-  }
-
-  // Audio-driven path: backdrop ticks on timeupdate (coarse) — rAF handles backdrop smoothly via a parallel loop
-  let audioRafRunning = false;
-  function startAudioBackdropLoop() {
-    if (audioRafRunning) return;
-    audioRafRunning = true;
-    const dur = audio.duration || (maxTime > 0 ? maxTime : 30);
-    let lastTs = null;
-
-    function raf(ts) {
-      if (audio.paused || audio.ended) return;
-      if (lastTs === null) lastTs = ts;
-      const dt = ts - lastTs;
-      lastTs   = ts;
-      tickBackdrop(dt, audio.currentTime / dur);
-      mouthTick(dt, audio.currentTime);
-      requestAnimationFrame(raf);
-    }
-    requestAnimationFrame(raf);
-  }
-
-  audio.addEventListener('timeupdate', function () {
-    highlightWordAndZoom(audio.currentTime);
-  });
-
-  audio.addEventListener('play', function () {
-    initAnalyser();
-    startAudioBackdropLoop();
-  });
-
-  audio.addEventListener('ended', function () {
-    console.log('RENDER_COMPLETE');
-  });
-
-  audio.addEventListener('canplaythrough', function () {
-    audio.play().catch(function (err) {
-      console.warn('Autoplay blocked:', err.message);
-      startRafTimer();
-    });
-  });
-
-  audio.addEventListener('error', startRafTimer);
-
-  if (!audioPath) {
-    startRafTimer();
-  } else {
-    setTimeout(function () {
-      if (!usedRaf && audio.readyState < 3) startRafTimer();
-    }, 3000);
-  }
-
-  // Draw initial backdrop frame immediately
-  tickBackdrop(0, 0);
-
-  setTimeout(function () {
-    if (!audio.ended) console.log('RENDER_COMPLETE');
-  }, 300000);
 })();
 </script>
 </body>

@@ -1,0 +1,670 @@
+import { Router, Request, Response, NextFunction } from "express";
+import path from "path";
+import fs from "fs";
+import { DraftsDB, StyleType, ScriptDraft, resolveActiveVariantKey, getActiveVariant } from "../../pipeline/db";
+import { StyleDirectorAgent } from "../../agents/styleDirector";
+import { ScriptwriterAgent } from "../../agents/scriptWriter";
+import { AssetMatcherAgent } from "../../agents/assetMatcher";
+import {
+  VideoRenderer,
+  resolveRenderPreset,
+  masterMixMusic,
+  trimTrailingSilence,
+  type NarrationOutput,
+} from "../../services/videoRenderer";
+import { composeScore } from "../../services/musicComposer";
+import {
+  getStyleSpec,
+  assertNarratorModeMatches,
+  CanvasSize,
+  QualityPreset,
+} from "../../pipeline/styleSpec";
+import { resolveArtStyle } from "../../pipeline/artStyleSpec";
+import { getElevenLabsClient } from "../../core/elevenlabs";
+import { FFMPEG, probeMediaDuration } from "../../core/ffmpeg";
+import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
+import { runUnderRenderLimit } from "../../core/renderConcurrency";
+import { distillAndStore } from "../../pipeline/agentMemory";
+import { planTimelineRender } from "../../pipeline/timelineCompiler";
+import { timelineDuration, type Timeline } from "../../pipeline/timeline";
+import { compileTimelineFromDraft } from "./timeline";
+import { createHash } from "crypto";
+import { Readable } from "node:stream";
+import { pipeline as streamPipeline } from "node:stream/promises";
+
+interface RouteDependencies {
+  draftsDb: DraftsDB;
+  styleDirector: StyleDirectorAgent;
+  scriptwriter: ScriptwriterAgent;
+  assetMatcher: AssetMatcherAgent;
+  outputBase: string;
+  mock: boolean;
+}
+
+const STAGE_BY_STYLE: Record<StyleType, string | null> = {
+  presenter:     null,
+  whiteboard:    "whiteboard.html",
+  typography:    "typography.html",
+  stock_footage: "index.html",
+};
+
+const DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
+const HEYGEN_API_BASE = "https://api.heygen.com";
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function heygenFetch(pathname: string, init: RequestInit = {}) {
+  const apiKey = process.env.HEYGEN_API_KEY ?? "";
+  return fetch(`${HEYGEN_API_BASE}${pathname}`, {
+    ...init,
+    headers: { "X-Api-Key": apiKey, ...(init.headers ?? {}) },
+  });
+}
+
+function draftScenesToRendererScenes(scenes: any[], totalSeconds: number) {
+  return scenes.map((s, idx) => {
+    const next = scenes[idx + 1];
+    const durationEstimate = Math.max(0.5, (next ? next.visual.timestamp : totalSeconds) - s.visual.timestamp);
+    const actionMarker: "zoom_in" | "zoom_out" | "none" =
+      s.visual.transition === "ping" ? "zoom_in" :
+      s.visual.transition === "smash_cut" ? "zoom_out" : "none";
+    return {
+      sceneId: s.sceneId,
+      text: s.audio.text,
+      visualCue: s.visual.action,
+      durationEstimate,
+      actionMarker,
+      speakerId: s.speakerId,
+      transitionIn: s.visual.transition,
+    };
+  });
+}
+
+export function createRenderRoutes(deps: RouteDependencies): Router {
+  const router = Router();
+  const WEB_DIR = path.resolve(__dirname, "../../../src/web");
+
+  // In-flight full renders, so POST /jobs/cancel-render can actually stop one.
+  // Every layer below (Playwright, each ffmpeg spawn) already honours an
+  // AbortSignal — until now nothing ever handed them one.
+  const activeRenders = new Map<string, AbortController>();
+
+  function toOutputUrl(absPath: string | null | undefined): string | null {
+    if (!absPath) return null;
+    const rel = path.relative(deps.outputBase, absPath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    return "/output/" + rel.replace(/\\/g, "/");
+  }
+
+  async function buildRealRenderInputs(draftId: string) {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) throw new Error(`Draft ${draftId} not found`);
+    const variant = getActiveVariant(draft);
+    if (!variant) throw new Error(`Draft ${draftId} has no script variant`);
+
+    const outputDir = path.resolve(deps.outputBase, draftId);
+    const sceneAudioDir = path.join(outputDir, "voiceover_scenes");
+
+    const audioPaths = variant.scenes.map((s, idx) => path.join(sceneAudioDir, `scene_${idx}_${s.sceneId}.mp3`));
+    const missing = audioPaths.find((p) => !fs.existsSync(p));
+    if (missing) {
+      throw new Error(`Missing per-scene voiceover audio: ${missing}. Regenerate the voiceover before rendering.`);
+    }
+
+    const rendererScenes = draftScenesToRendererScenes(variant.scenes, variant.meta.totalSeconds);
+
+    const styleType = draft.visualConfig.styleType;
+    const stagePath = STAGE_BY_STYLE[styleType]
+      ? path.join(WEB_DIR, STAGE_BY_STYLE[styleType]!)
+      : path.join(WEB_DIR, "index.html");
+    const plan = (draft.stylePlan ?? {}) as { scenes?: Array<Record<string, unknown>> };
+
+    let matchedScenes: any[];
+    if (styleType === "stock_footage") {
+      const kw: Record<number, string> = {};
+      for (const s of plan.scenes ?? []) kw[Number(s.sceneId)] = String(s.keyword ?? "");
+      matchedScenes = await deps.assetMatcher.matchSceneAssetsWithStock(
+        rendererScenes, kw, path.join(outputDir, "stock")
+      );
+    } else if (styleType === "whiteboard" || styleType === "typography") {
+      matchedScenes = rendererScenes;
+    } else {
+      matchedScenes = await deps.assetMatcher.matchSceneAssets(rendererScenes);
+    }
+
+    if (styleType === "whiteboard") {
+      const cardsById = new Map((plan.scenes ?? []).map((s) => [Number(s.sceneId), s.cards]));
+      const inlineSvg = (cards: any[]): any[] =>
+        (cards ?? []).map((c) => {
+          if (c && c.svgFile && fs.existsSync(c.svgFile)) {
+            try { return { ...c, drawSvg: fs.readFileSync(c.svgFile, "utf8") }; } catch { /* ignore */ }
+          }
+          return c;
+        });
+      matchedScenes = matchedScenes.map((s) => ({ ...s, whiteboardCards: inlineSvg(cardsById.get(s.sceneId) as any[]) }));
+    } else if (styleType === "typography") {
+      const emphById = new Map((plan.scenes ?? []).map((s) => [Number(s.sceneId), s.emphasis]));
+      matchedScenes = matchedScenes.map((s) => ({ ...s, typographyEmphasis: emphById.get(s.sceneId) ?? [] }));
+    }
+
+    const timestamps: Record<number, unknown> = {};
+    variant.scenes.forEach((s, idx) => {
+      const tsPath = path.join(sceneAudioDir, `scene_${idx}_${s.sceneId}.timestamps.json`);
+      if (fs.existsSync(tsPath)) {
+        try {
+          timestamps[s.sceneId] = JSON.parse(fs.readFileSync(tsPath, "utf8"));
+        } catch { /* ignore */ }
+      }
+    });
+
+    const narration: NarrationOutput = {
+      style: variant.framework,
+      lines: variant.scenes.map((s) => ({
+        sceneId: s.sceneId,
+        ssml: `<speak>${s.audio.text}</speak>`,
+        plainText: s.audio.text,
+        pace: variant.meta.targetWpm >= 150 ? "fast" : variant.meta.targetWpm <= 135 ? "slow" : "medium",
+        emphasis: s.audio.emphasis,
+      })),
+      totalEstimatedSeconds: variant.meta.totalSeconds,
+    };
+
+    return {
+      matchedScenes,
+      audioPaths,
+      narration,
+      timestamps,
+      stagePath,
+      themeColors: draft.visualConfig.themeColors,
+      scenesDir: path.join(outputDir, "scenes"),
+      finalOutputPath: path.join(outputDir, "final_render.mp4"),
+    };
+  }
+
+  async function renderPresenterVideo(draftId: string): Promise<void> {
+    if (!process.env.HEYGEN_API_KEY) {
+      throw new Error("HEYGEN_API_KEY must be set in .env to render the presenter style.");
+    }
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) throw new Error(`Draft ${draftId} not found`);
+    const variant = getActiveVariant(draft);
+    if (!variant) throw new Error(`Draft ${draftId} has no script variant`);
+
+    const script = variant.scenes.map((s) => s.audio.text).join(" ").trim();
+    if (!script) throw new Error("Script has no text to speak.");
+
+    const plan = (draft.stylePlan ?? {}) as { avatarId?: string; voiceId?: string };
+    const avatarId = plan.avatarId || process.env.HEYGEN_AVATAR_ID;
+    const voiceId  = plan.voiceId  || process.env.HEYGEN_VOICE_ID;
+    if (!avatarId || !voiceId) {
+      throw new Error("Presenter needs a HeyGen avatar and voice — pick them in Style Setup or set HEYGEN_AVATAR_ID / HEYGEN_VOICE_ID.");
+    }
+
+    const dimension = draft.renderConfig?.size === "16:9"
+      ? { width: 1280, height: 720 }
+      : { width: 720, height: 1280 };
+
+    const createRes = await heygenFetch("/v2/video/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        video_inputs: [{
+          character: { type: "avatar", avatar_id: avatarId, avatar_style: "normal" },
+          voice: { type: "text", input_text: script, voice_id: voiceId },
+        }],
+        dimension,
+      }),
+    });
+    const createData = await createRes.json() as { error?: unknown; data?: { video_id?: string } };
+    if (!createRes.ok || createData.error || !createData.data?.video_id) {
+      throw new Error(`HeyGen generate failed: ${JSON.stringify(createData.error ?? createData)}`);
+    }
+    const videoId = createData.data.video_id;
+
+    const POLL_INTERVAL_MS = 4000;
+    const MAX_POLL_ATTEMPTS = 150;
+    let outputUrl: string | null = null;
+    for (let i = 0; i < MAX_POLL_ATTEMPTS; i++) {
+      await sleep(POLL_INTERVAL_MS);
+      const statusRes = await heygenFetch(`/v1/video_status.get?video_id=${videoId}`);
+      const statusData = await statusRes.json() as { data?: { status?: string; video_url?: string; error?: unknown } };
+      const status = statusData.data?.status;
+      if (status === "completed") { outputUrl = statusData.data?.video_url ?? null; break; }
+      if (status === "failed") throw new Error(`HeyGen render failed: ${JSON.stringify(statusData.data?.error ?? statusData)}`);
+    }
+    if (!outputUrl) throw new Error("HeyGen render polling timed out");
+
+    const outputDir = path.resolve(deps.outputBase, draftId);
+    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+    const finalPath = path.join(outputDir, "final_render.mp4");
+
+    const dl = await fetch(outputUrl);
+    if (!dl.ok || !dl.body) throw new Error("failed to download HeyGen video");
+    await streamPipeline(
+      Readable.fromWeb(dl.body as import("node:stream/web").ReadableStream<Uint8Array>),
+      fs.createWriteStream(finalPath)
+    );
+
+    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
+  }
+
+  // Final audio master: composes (or reuses) a score and mixes it under the
+  // narration. Shared by the full render AND the single-scene patch — a patch
+  // rebuilds final_render.mp4 by re-concatenating chunks, which throws away the
+  // mastered audio from the previous pass, so it has to run again or the edit
+  // silently ships a video with no music.
+  async function applyMusicMaster(draftId: string, finalOutputPath: string, styleType: StyleType, signal?: AbortSignal): Promise<void> {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft || draft.musicEnabled === false) return;
+    try {
+      const variant = getActiveVariant(draft);
+      const durationSeconds = probeMediaDuration(finalOutputPath) || variant?.meta.totalSeconds || 0;
+      if (durationSeconds <= 0) return;
+      const brief = draft.musicBrief
+        || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType) : null);
+      const musicPath = brief ? await composeScore(brief, Math.round(durationSeconds * 1000)) : null;
+      if (musicPath) {
+        await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal);
+        deps.draftsDb.updateDraft(draftId, { musicBrief: brief });
+        console.log(`[VIDEO RENDER] draft ${draftId} — background score mixed in`);
+      } else {
+        console.log(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
+      }
+    } catch (musicErr) {
+      console.error(`[VIDEO RENDER] draft ${draftId} — music step failed, shipping without music:`, (musicErr as Error).message);
+    }
+  }
+
+  async function renderRealVideo(draftId: string): Promise<void> {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) throw new Error(`Draft ${draftId} not found`);
+    const styleType = draft.visualConfig.styleType;
+
+    if (styleType === "presenter") {
+      await renderPresenterVideo(draftId);
+      return;
+    }
+
+    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, scenesDir, finalOutputPath } =
+      await buildRealRenderInputs(draftId);
+
+    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
+    console.log(`[VIDEO RENDER] draft ${draftId} — style=${styleType} stage=${path.basename(stagePath)} preset=${draft.renderConfig?.preset ?? "hq"} size=${draft.renderConfig?.size ?? "9:16"}`);
+
+    const controller = new AbortController();
+    activeRenders.set(draftId, controller);
+    try {
+      const renderer = new VideoRenderer({});
+      await renderer.renderFull(matchedScenes, audioPaths, scenesDir, finalOutputPath, narration, timestamps, controller.signal, stagePath, renderPreset, themeColors, resolveArtStyle(draft.visualConfig.artStyle));
+
+      await applyMusicMaster(draftId, finalOutputPath, styleType, controller.signal);
+    } finally {
+      activeRenders.delete(draftId);
+    }
+
+    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
+  }
+
+  // Renders from the explicit timeline rather than variant.scenes[]. This is the
+  // path that can express an actual edit — reordered segments, imported footage,
+  // and a content-addressed cache so only what changed gets re-rendered.
+  async function renderFromTimeline(draftId: string): Promise<void> {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) throw new Error(`Draft ${draftId} not found`);
+
+    const timeline: Timeline | null = draft.timeline ?? compileTimelineFromDraft(deps.draftsDb, draftId);
+    if (!timeline || timeline.segments.length === 0) {
+      throw new Error(`Draft ${draftId} has no timeline to render`);
+    }
+
+    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, finalOutputPath } =
+      await buildRealRenderInputs(draftId);
+    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
+    const artStyle = resolveArtStyle(draft.visualConfig.artStyle);
+
+    const sceneById = new Map(matchedScenes.map((sc: any) => [sc.sceneId, sc]));
+    const audioBySceneId = new Map(matchedScenes.map((sc: any, i: number) => [sc.sceneId, audioPaths[i]]));
+
+    // Everything that affects a generated chunk's pixels but does NOT live on the
+    // timeline. Omitting anything here means the cache will happily serve a stale
+    // chunk after that input changes.
+    const fingerprints: Record<string, string> = {};
+    for (const seg of timeline.segments) {
+      if (seg.kind !== "generated") continue;
+      const scene = sceneById.get(seg.sceneId);
+      const audioPath = audioBySceneId.get(seg.sceneId);
+      let audioStamp = "";
+      if (audioPath && fs.existsSync(audioPath)) {
+        const st = fs.statSync(audioPath);
+        audioStamp = `${st.size}:${st.mtimeMs}`;
+      }
+      fingerprints[seg.id] = createHash("sha1").update(JSON.stringify({
+        scene: scene ?? null,
+        line: narration.lines.find((l) => l.sceneId === seg.sceneId) ?? null,
+        audioStamp,
+        stagePath,
+        themeColors,
+        artStyle,
+      })).digest("hex");
+    }
+
+    const cacheDir = path.resolve(deps.outputBase, draftId, "chunks");
+    const plan = planTimelineRender(timeline, { cacheDir, preset: renderPreset, fingerprints });
+
+    const controller = new AbortController();
+    activeRenders.set(draftId, controller);
+    try {
+      const renderer = new VideoRenderer({});
+      await renderer.renderTimeline(plan, {
+        cacheDir,
+        finalOutputPath,
+        preset: renderPreset,
+        signal: controller.signal,
+        transitionsIn: timeline.segments.map((seg) =>
+          seg.kind === "generated" ? sceneById.get(seg.sceneId)?.transitionIn : "cut"
+        ),
+        renderGenerated: async (unit, outputPath) => {
+          const seg = unit.segment;
+          if (seg.kind !== "generated") throw new Error("renderGenerated called for a source segment");
+          const scene = sceneById.get(seg.sceneId);
+          const audioPath = audioBySceneId.get(seg.sceneId);
+          if (!scene || !audioPath) {
+            throw new Error(`timeline segment '${seg.id}' references scene ${seg.sceneId}, which is not in the active script`);
+          }
+          await renderer.renderSceneChunk(
+            scene, audioPath, outputPath, narration, timestamps, matchedScenes,
+            controller.signal, stagePath, renderPreset, themeColors, artStyle,
+            unit.stageEffects
+          );
+        },
+      });
+
+      await renderer.applySoundEffects(
+        timeline.segments.map((seg) => seg.kind === "generated" ? sceneById.get(seg.sceneId) ?? {} : {}),
+        plan.map((u) => u.chunkPath),
+        finalOutputPath,
+        controller.signal
+      );
+      await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType, controller.signal);
+    } finally {
+      activeRenders.delete(draftId);
+    }
+
+    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
+    console.log(`[TIMELINE RENDER] draft ${draftId} — done (${timelineDuration(timeline).toFixed(2)}s)`);
+  }
+
+  async function renderRealVideoPatch(draftId: string, targetSceneId: string): Promise<string> {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) throw new Error(`Draft ${draftId} not found`);
+    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, scenesDir, finalOutputPath } =
+      await buildRealRenderInputs(draftId);
+
+    const targetIdx = matchedScenes.findIndex((s) => String(s.sceneId) === String(targetSceneId));
+    if (targetIdx === -1) throw new Error(`Scene ${targetSceneId} not found in draft ${draftId}`);
+
+    if (!fs.existsSync(scenesDir)) fs.mkdirSync(scenesDir, { recursive: true });
+
+    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
+
+    const renderer = new VideoRenderer({});
+    const targetChunkPath = path.join(scenesDir, `scene_${matchedScenes[targetIdx].sceneId}.mp4`);
+    await renderer.renderSceneChunk(
+      matchedScenes[targetIdx], audioPaths[targetIdx], targetChunkPath, narration, timestamps, matchedScenes, undefined, stagePath, renderPreset, themeColors, resolveArtStyle(draft.visualConfig.artStyle)
+    );
+
+    const scenePaths = matchedScenes.map((s: any) => path.join(scenesDir, `scene_${s.sceneId}.mp4`));
+    const missingChunk = scenePaths.find((p) => !fs.existsSync(p));
+    if (missingChunk) {
+      throw new Error(`Missing rendered chunk '${missingChunk}' — run a full render before patching individual scenes.`);
+    }
+
+    await renderer.concatScenes(scenePaths, scenesDir, finalOutputPath, undefined, matchedScenes.map((s: any) => s.transitionIn), renderPreset);
+
+    // The re-concat above rebuilt final_render.mp4 from raw chunks, discarding
+    // the SFX and music the previous pass had baked in — re-apply both so a
+    // timeline patch doesn't silently strip the whole video's sound design.
+    await renderer.applySoundEffects(matchedScenes, scenePaths, finalOutputPath);
+    await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType);
+
+    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
+    return targetChunkPath;
+  }
+
+  // POST /api/jobs/render-video
+  router.post("/jobs/render-video", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId, size, preset, remarks, music } = req.body as {
+        draftId?: string;
+        size?: CanvasSize;
+        preset?: QualityPreset;
+        remarks?: string;
+        music?: boolean;
+      };
+      if (!draftId) {
+        res.status(400).json({ error: "draftId is required" });
+        return;
+      }
+
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) {
+        res.status(404).json({ error: "draft not found" });
+        return;
+      }
+      if (draft.renderStatus !== "ready_to_render") {
+        res.status(409).json({ error: `renderStatus is '${draft.renderStatus}', must be 'ready_to_render'` });
+        return;
+      }
+
+      const styleType = draft.visualConfig.styleType;
+      const spec = getStyleSpec(styleType);
+
+      const activeScript = getActiveVariant(draft);
+      if (activeScript) {
+        const check = assertNarratorModeMatches(styleType, activeScript.scenes);
+        if (!check.ok) {
+          res.status(409).json({
+            error: `Script is ${check.actual}-narrator but ${spec.label} needs ${check.expected}-narrator. Re-draft the script for this style before rendering.`,
+          });
+          return;
+        }
+      }
+
+      if (size && !spec.allowedCanvasSizes.includes(size)) {
+        res.status(400).json({ error: `${spec.label} only supports these canvas sizes: ${spec.allowedCanvasSizes.join(", ")}` });
+        return;
+      }
+      if (preset && !spec.allowedQualityPresets.includes(preset)) {
+        res.status(400).json({ error: `${spec.label} only supports these quality presets: ${spec.allowedQualityPresets.join(", ")}` });
+        return;
+      }
+      const resolvedSize = size ?? spec.allowedCanvasSizes[0] ?? "9:16";
+      const resolvedPreset = preset ?? spec.allowedQualityPresets[spec.allowedQualityPresets.length - 1] ?? "hq";
+
+      console.log("[VIDEO RENDER OVERRIDE REMARKS]:", remarks);
+
+      deps.draftsDb.updateDraft(draftId, {
+        renderStatus: "rendering",
+        renderError: null,
+        renderConfig: { size: resolvedSize, preset: resolvedPreset },
+        musicEnabled: music !== false,
+      });
+
+      runUnderRenderLimit(draftId, () => renderRealVideo(draftId)).catch((err) => {
+        console.error("[VIDEO RENDER CRASH]:", err);
+        deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
+      });
+
+      res.status(202).json({ success: true, message: "Master rendering pipeline engaged", renderStatus: "rendering" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/cancel-render/:draftId
+  router.post("/jobs/cancel-render/:draftId", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const controller = activeRenders.get(draftId);
+      if (!controller) {
+        res.status(409).json({ error: "no render in flight for this draft" });
+        return;
+      }
+      controller.abort();
+      activeRenders.delete(draftId);
+      deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: "Render cancelled by user" });
+      res.json({ success: true, renderStatus: "failed" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/render-timeline — render the draft's explicit timeline
+  router.post("/jobs/render-timeline", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId } = req.body as { draftId?: string };
+      if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      if (draft.renderStatus === "rendering") {
+        res.status(409).json({ error: "a render is already in flight for this draft" });
+        return;
+      }
+
+      deps.draftsDb.updateDraft(draftId, { renderStatus: "rendering", renderError: null });
+      runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
+        console.error("[TIMELINE RENDER CRASH]:", err);
+        deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
+      });
+
+      res.status(202).json({ success: true, renderStatus: "rendering" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /api/jobs/render-status/:draftId
+  router.get("/jobs/render-status/:draftId", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft   = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      const renderPath = draft.renderStatus === "done"
+        ? toOutputUrl(path.resolve(deps.outputBase, draftId, "final_render.mp4"))
+        : null;
+      res.json({ renderStatus: draft.renderStatus, renderPath, renderError: draft.renderError ?? null });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/patch-timeline
+  router.post("/jobs/patch-timeline", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId, chatCommand } = req.body as { draftId?: string; chatCommand?: string };
+      if (!draftId || !chatCommand?.trim()) {
+        res.status(400).json({ error: "draftId and chatCommand are required" });
+        return;
+      }
+
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+
+      const { targetSceneId, updatedScript } = await deps.scriptwriter.interpretTimelinePatch(draft, chatCommand);
+
+      const activeVariantKey = resolveActiveVariantKey(draft);
+      if (!activeVariantKey) { res.status(409).json({ error: "draft has no script variant to patch" }); return; }
+      const scriptBeforePatch = draft.variants[activeVariantKey];
+      const updatedVariants  = { ...draft.variants, [activeVariantKey]: updatedScript };
+      deps.draftsDb.updateDraft(draftId, {
+        variants:    updatedVariants,
+        audioStatus: "generating",
+      });
+
+      const targetIdx = updatedScript.scenes.findIndex(
+        (s) => String(s.sceneId) === String(targetSceneId)
+      );
+      const patchedScene = targetIdx === -1 ? undefined : updatedScript.scenes[targetIdx];
+      const sceneText = patchedScene?.audio.text?.trim();
+
+      const sceneAudioDir = path.resolve(deps.outputBase, draftId, "voiceover_scenes");
+      if (!fs.existsSync(sceneAudioDir)) fs.mkdirSync(sceneAudioDir, { recursive: true });
+      const audioPath = path.join(sceneAudioDir, `scene_${targetIdx}_${targetSceneId}.mp3`);
+      const timestampPath = audioPath.replace(/\.mp3$/, ".timestamps.json");
+
+      if (!sceneText) {
+        deps.draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        res.status(400).json({ error: `scene '${targetSceneId}' has no audio text to synthesize` });
+        return;
+      }
+
+      try {
+        const voiceId = draft.voiceId || process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID;
+        const isEdgeScene = targetIdx === 0 || targetIdx === updatedScript.scenes.length - 1;
+
+        const result = await getElevenLabsClient().textToSpeech.convertWithTimestamps(
+          voiceId,
+          {
+            text: applyEmphasisMarkup(sceneText, patchedScene?.audio.emphasis),
+            modelId: "eleven_multilingual_v2",
+            outputFormat: "mp3_44100_128",
+            voiceSettings: buildVoiceSettings(updatedScript.framework, patchedScene?.speakerId, isEdgeScene),
+          },
+          { timeoutInSeconds: 25 }
+        );
+
+        fs.writeFileSync(audioPath, Buffer.from(result.audioBase64, "base64"));
+
+        if (result.alignment) {
+          fs.writeFileSync(timestampPath, JSON.stringify({
+            characters: result.alignment.characters,
+            character_start_times_seconds: result.alignment.characterStartTimesSeconds,
+            character_end_times_seconds: result.alignment.characterEndTimesSeconds,
+          }));
+        } else {
+          try { fs.unlinkSync(timestampPath); } catch { /* ignore */ }
+        }
+
+        await trimTrailingSilence(audioPath);
+
+        deps.draftsDb.updateDraft(draftId, { audioStatus: "ready" });
+      } catch (ttsErr) {
+        console.error("ElevenLabs Error Trace:", ttsErr);
+        deps.draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        res.status(500).json({ error: `ElevenLabs synthesis failed: ${(ttsErr as Error).message}` });
+        return;
+      }
+
+      const chunkPath = await runUnderRenderLimit(draftId, () => renderRealVideoPatch(draftId, targetSceneId));
+      const finalPath = path.resolve(deps.outputBase, draftId, "final_render.mp4");
+
+      res.json({
+        success:         true,
+        targetSceneId,
+        updatedScript,
+        paths: {
+          audioChunk:  toOutputUrl(audioPath),
+          videoChunk:  toOutputUrl(chunkPath),
+          finalRender: toOutputUrl(finalPath),
+        },
+      });
+
+      void distillAndStore({
+        source: "patch-timeline",
+        provenance: { draftId, variantId: activeVariantKey, targetSceneId: String(targetSceneId) },
+        styleType: draft.visualConfig.styleType,
+        framework: scriptBeforePatch?.framework,
+        platform: draft.visualConfig.platform,
+        feedbackText: chatCommand,
+        before: JSON.stringify(scriptBeforePatch?.scenes ?? []),
+        after: JSON.stringify(updatedScript.scenes),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  return router;
+}

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080" />
+  <title>Video Gen — Typography Stage</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --stage-bg: #0b1026; --stage-accent: #FFE31A; }
+    html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--stage-bg); }
+    #stage {
+      position: relative; width: 1080px; height: 1920px;
+      background: linear-gradient(135deg, var(--stage-bg), color-mix(in srgb, var(--stage-bg) 55%, #1a0d2e), color-mix(in srgb, var(--stage-bg) 35%, #04121f), var(--stage-bg));
+      background-size: 400% 400%;
+      animation: drift 18s ease infinite;
+      font-family: "Arial Black", Arial, Helvetica, sans-serif;
+    }
+    @keyframes drift {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    /* Soft moving glow */
+    #glow {
+      position: absolute; inset: 0;
+      background: radial-gradient(60% 40% at 50% 42%, rgba(120,90,255,0.22), rgba(0,0,0,0) 70%);
+      animation: pulse 6s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: .5; } 50% { opacity: 1; } }
+
+    #overlay-container { position: absolute; inset: 0; display: none; }
+
+    /* Platform safe-zone margins on the right (icon rail) — vertically
+       centered content already clears the top/bottom blocked zones. */
+    #subtitle-wrap {
+      position: absolute; left: 54px; right: 130px; top: 50%; transform: translateY(-50%);
+      display: flex; justify-content: center;
+    }
+    #subtitle-box { width: 100%; }
+    #subtitle-text {
+      text-align: center; color: #fff; font-weight: 900; line-height: 1.05;
+      font-size: var(--font-size-sub, 96px);
+      text-transform: uppercase; letter-spacing: -1px;
+      text-shadow: 0 6px 30px rgba(0,0,0,0.55);
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 0 22px;
+    }
+    .word { opacity: .38; transition: opacity .12s ease, transform .12s ease; }
+    .word.word-active { opacity: 1; transform: scale(1.06); }
+    .word.emphasis { color: var(--stage-accent); }
+    .word.word-active.emphasis { text-shadow: 0 0 34px color-mix(in srgb, var(--stage-accent) 70%, transparent); }
+  </style>
+  <link rel="stylesheet" href="stage-effects.css" />
+</head>
+<body>
+<div id="stage">
+  <div id="glow"></div>
+  <div id="overlay-container"></div>
+  <div id="subtitle-wrap"><div id="subtitle-box"><div id="subtitle-text"></div></div></div>
+</div>
+<div id="fx-layer"></div>
+
+<audio id="narration" preload="auto"></audio>
+<script src="stage-core.js"></script>
+<script src="stage-effects.js"></script>
+<script>
+(function () {
+  'use strict';
+  const data      = window.VIDEO_DATA || {};
+  const scenes    = data.scenes || [];
+
+  if (data.subtitleFontOverridePx) {
+    document.body.style.setProperty('--font-size-sub', data.subtitleFontOverridePx + 'px');
+  }
+  if (Array.isArray(data.themeColors) && data.themeColors.length >= 2) {
+    document.body.style.setProperty('--stage-bg', data.themeColors[0]);
+    document.body.style.setProperty('--stage-accent', data.themeColors[1]);
+  }
+
+  const subtitleEl = document.getElementById('subtitle-text');
+
+  // Emphasis words gathered from the typography plan attached to each scene.
+  const emphasis = new Set();
+  for (const s of scenes) {
+    for (const w of (s.typographyEmphasis || [])) {
+      emphasis.add(String(w).toLowerCase().replace(/[^a-z0-9]/g, ''));
+    }
+  }
+
+  let currentSceneId = null, wordEls = [];
+  function renderLine(sceneId, wordsByScene) {
+    if (sceneId === currentSceneId) return;
+    currentSceneId = sceneId;
+    const words = wordsByScene.get(sceneId) || [];
+    subtitleEl.innerHTML = words.map(function (w) {
+      const bare = w.text.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return '<span class="word' + (emphasis.has(bare) ? ' emphasis' : '') + '">' + w.text + '</span>';
+    }).join('');
+    wordEls = Array.from(subtitleEl.querySelectorAll('.word'));
+  }
+
+  const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
+
+  const stage = StageCore.init({
+    onFrame: function (t, s) {
+      fxLayer.frame(t, s.progress);
+      if (s.sceneId === null) return;
+      renderLine(s.sceneId, s.wordsByScene);
+      // Sub-word progress now advances every frame instead of stepping in the
+      // ~250ms jumps the old `timeupdate` drive produced.
+      wordEls.forEach(function (el, i) {
+        const active = i === s.indexWithinScene;
+        el.classList.toggle('word-active', active);
+        if (active) el.style.setProperty('--word-progress', (s.wordProgress * 100).toFixed(1) + '%');
+      });
+    },
+  });
+
+  // Show the first line immediately so the opening frame is never blank.
+  const first = stage.wordsByScene.keys().next();
+  if (!first.done) renderLine(first.value, stage.wordsByScene);
+})();
+</script>
+</body>
+</html>

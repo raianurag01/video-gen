@@ -1,0 +1,213 @@
+import fs from "fs";
+import path from "path";
+import { spawnFfmpeg } from "../core/ffmpeg";
+import type { SourceSegment } from "../pipeline/timeline";
+import type { RenderPresetKey } from "../pipeline/timelineCompiler";
+import { probeMedia } from "./mediaProbe";
+import { getEffectDef, type EffectCtx } from "../pipeline/effects/registry";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Source-segment extraction + the normalization pass.
+//
+// The concat demuxer's stream-copy fast path only works when every input shares
+// a codec, profile, resolution, framerate, pixel format, timebase and audio
+// layout. Chunks we render ourselves satisfy that by construction — they all
+// come out of the same encoder call. An uploaded clip does not: it arrives with
+// whatever the camera or the exporter produced. Concatenating the two without
+// normalizing is how you get a file that plays for three seconds and then falls
+// apart.
+//
+// So every source slice is re-encoded to one canonical spec here. It is not
+// free, but it is the price of admission for mixing imported footage with
+// generated scenes at all.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Canonical audio spec. Anything joining the concat graph must match this. */
+const AUDIO_RATE = 44100;
+const AUDIO_CHANNELS = 2;
+const AUDIO_BITRATE = "192k";
+
+/**
+ * Scale-and-pad to the target frame without distorting the source: fit inside
+ * the box preserving aspect, then letterbox the remainder. "Cover" (crop to
+ * fill) is the other reasonable choice — it avoids bars but throws away picture,
+ * which is the wrong default for footage a user deliberately handed us.
+ */
+function buildVideoFilter(preset: RenderPresetKey): string {
+  const { width: w, height: h, fps } = preset;
+  return [
+    `scale=${w}:${h}:force_original_aspect_ratio=decrease`,
+    `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black`,
+    "setsar=1",
+    `fps=${fps}`,
+    "format=yuv420p",
+  ].join(",");
+}
+
+export interface ExtractOptions {
+  segment: SourceSegment;
+  outputPath: string;
+  preset: RenderPresetKey;
+  signal?: AbortSignal;
+}
+
+/**
+ * Extracts [inPoint, outPoint) from a source file and normalizes it.
+ *
+ * `-ss` is placed BEFORE `-i` so ffmpeg seeks by keyframe index rather than
+ * decoding from zero — the difference between instant and minutes on a long
+ * recording. Because that seek lands on the nearest keyframe rather than the
+ * exact frame, the segment is then re-encoded (not copied), which restores
+ * frame accuracy at the cut.
+ */
+export async function extractSourceSegment(opts: ExtractOptions): Promise<void> {
+  const { segment, outputPath, preset, signal } = opts;
+  const srcPath = path.resolve(segment.srcPath);
+  if (!fs.existsSync(srcPath)) {
+    throw new Error(`source segment file not found: ${srcPath}`);
+  }
+  const duration = segment.outPoint - segment.inPoint;
+  if (duration <= 0) {
+    throw new Error(`source segment '${segment.id}' has non-positive duration (${duration}s)`);
+  }
+
+  const outDir = path.dirname(outputPath);
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+
+  // Whether the source carries audio decides the whole graph: a concat where
+  // some inputs have an audio stream and others do not desynchronises
+  // everything after the gap, so a silent clip gets a generated silent track.
+  const hasAudio = probeMedia(srcPath).hasAudio;
+
+  const args: string[] = [
+    "-y",
+    // -ss before -i: keyframe seek, which is the difference between instant and
+    // decoding from zero on a long recording.
+    "-ss", segment.inPoint.toFixed(3),
+    "-t", duration.toFixed(3),
+    "-i", srcPath,
+  ];
+
+  // Every INPUT must be declared before any output option, or ffmpeg reads the
+  // output flags as belonging to the input that follows them and aborts.
+  if (!hasAudio) {
+    args.push("-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`);
+  }
+
+  args.push(
+    "-vf", buildVideoFilter(preset),
+    "-c:v", "libx264",
+    "-preset", preset.ffmpegPreset,
+    "-crf", String(preset.crf),
+    "-c:a", "aac",
+    "-b:a", AUDIO_BITRATE,
+    "-ar", String(AUDIO_RATE),
+    "-ac", String(AUDIO_CHANNELS),
+    "-map", "0:v:0",
+    "-map", hasAudio ? "0:a:0" : "1:a:0",
+    "-shortest",
+    outputPath
+  );
+
+  await spawnFfmpeg(args, signal);
+
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+    throw new Error(`source segment '${segment.id}' produced an empty chunk`);
+  }
+}
+
+/**
+ * Re-encodes an already-rendered chunk to the canonical spec. Needed when a
+ * timeline mixes generated and source segments: the generated chunks were
+ * encoded for their own stage and may differ in framerate or SAR from the
+ * normalized source slices.
+ *
+ * Skipped entirely for all-generated timelines, so the common case keeps the
+ * cheap stream-copy concat it has today with zero extra encode cost.
+ */
+export async function normalizeChunk(
+  inputPath: string,
+  outputPath: string,
+  preset: RenderPresetKey,
+  signal?: AbortSignal
+): Promise<void> {
+  const args = [
+    "-y",
+    "-i", path.resolve(inputPath),
+    "-vf", buildVideoFilter(preset),
+    "-c:v", "libx264",
+    "-preset", preset.ffmpegPreset,
+    "-crf", String(preset.crf),
+    "-c:a", "aac",
+    "-b:a", AUDIO_BITRATE,
+    "-ar", String(AUDIO_RATE),
+    "-ac", String(AUDIO_CHANNELS),
+    outputPath,
+  ];
+  await spawnFfmpeg(args, signal);
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+    throw new Error(`normalization produced an empty chunk for ${inputPath}`);
+  }
+}
+
+export { buildVideoFilter };
+
+
+/**
+ * Applies the ffmpeg-lane effects for one chunk, as a single filter pass.
+ *
+ * This runs OVER an already-rendered chunk rather than as part of rendering it,
+ * which is what makes colour and camera tweaks cheap: the expensive stage render
+ * stays cached and only this pass is redone.
+ *
+ * Filters are ordered by the registry's zIndex so stacking is deterministic
+ * rather than dependent on the order effects happened to be added.
+ */
+export async function applyFfmpegEffects(
+  inputPath: string,
+  outputPath: string,
+  effects: Array<{ type: string; at: number; duration?: number; params: Record<string, unknown>; z?: number }>,
+  preset: RenderPresetKey,
+  segmentDurationSeconds: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const fragments: string[] = [];
+
+  for (const eff of [...effects].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) {
+    const d = getEffectDef(eff.type);
+    if (!d?.ffmpeg) continue; // registry rejects these on the way in; belt and braces
+    const ctx: EffectCtx = {
+      width: preset.width,
+      height: preset.height,
+      fps: preset.fps,
+      segmentDuration: segmentDurationSeconds,
+      at: eff.at,
+      duration: eff.duration ?? d.defaultDuration,
+    };
+    fragments.push(d.ffmpeg(eff.params as never, ctx));
+  }
+
+  if (fragments.length === 0) {
+    fs.copyFileSync(path.resolve(inputPath), path.resolve(outputPath));
+    return;
+  }
+
+  const outDir = path.dirname(outputPath);
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+
+  await spawnFfmpeg([
+    "-y", "-i", path.resolve(inputPath),
+    "-vf", fragments.join(","),
+    "-c:v", "libx264",
+    "-preset", preset.ffmpegPreset,
+    "-crf", String(preset.crf),
+    "-pix_fmt", "yuv420p",
+    // Audio is untouched by every visual effect in the registry.
+    "-c:a", "copy",
+    outputPath,
+  ], signal);
+
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+    throw new Error(`effect pass produced an empty chunk for ${inputPath}`);
+  }
+}

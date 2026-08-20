@@ -1,28 +1,102 @@
-import fs from "fs";
 import path from "path";
+import Database from "better-sqlite3";
 import type { VideoJob } from "./queue";
 import type { Script } from "../agents/scriptWriter";
+import type { CanvasSize, QualityPreset } from "./styleSpec";
+import type { Platform } from "./platformSpec";
+import type { WhiteboardArtStyle } from "./artStyleSpec";
 
-const DB_PATH = path.resolve(__dirname, "../../src/test/db.json");
-const DRAFTS_PATH = path.resolve(__dirname, "../../src/test/drafts.json");
+const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
+
+// Initialize Database connection
+const db = new Database(DB_FILE);
+
+// Set up table structures for VideoJobs and ScriptDrafts
+db.exec(`
+  CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    topic TEXT,
+    status TEXT,
+    progress TEXT,
+    outputPath TEXT,
+    error TEXT,
+    publishedMetadata TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS drafts (
+    id TEXT PRIMARY KEY,
+    createdAt TEXT,
+    topic TEXT,
+    audioStatus TEXT,
+    audioPath TEXT,
+    renderStatus TEXT,
+    renderError TEXT,
+    voiceId TEXT,
+    customVoiceId TEXT,
+    styleSetupComplete INTEGER,
+    data TEXT
+  );
+`);
+
+export type StyleType = "presenter" | "whiteboard" | "typography" | "stock_footage";
+export type StylePlan = Record<string, unknown>;
 
 export interface VisualConfig {
-  styleType: "whiteboard" | "explainer" | "cinematic";
+  styleType: StyleType;
   avatarId: string | null;
   themeColors: string[];
+  platform?: Platform;
+  artStyle?: WhiteboardArtStyle;
 }
 
 const DEFAULT_VISUAL_CONFIG: VisualConfig = {
-  styleType: "cinematic",
+  styleType: "typography",
   avatarId: "avatarA",
   themeColors: ["#FFE31A", "#FFFFFF"],
+  platform: "general",
+  artStyle: "bold_marker",
 };
+
+const LEGACY_STYLE_MAP: Record<string, StyleType> = {
+  cinematic: "stock_footage",
+  explainer: "typography",
+  whiteboard: "whiteboard",
+};
+
+function migrateDraft(d: ScriptDraft): ScriptDraft {
+  const vc = d.visualConfig ?? { ...DEFAULT_VISUAL_CONFIG };
+  const styleType =
+    (["presenter", "whiteboard", "typography", "stock_footage"] as string[]).includes(vc.styleType)
+      ? vc.styleType
+      : (LEGACY_STYLE_MAP[vc.styleType as string] ?? DEFAULT_VISUAL_CONFIG.styleType);
+  return {
+    ...d,
+    visualConfig: { ...DEFAULT_VISUAL_CONFIG, ...vc, styleType },
+    activeVariantId:
+      d.activeVariantId && d.variants?.[d.activeVariantId]
+        ? d.activeVariantId
+        : Object.keys(d.variants ?? {})[0] ?? null,
+    styleSetupComplete: d.styleSetupComplete ?? false,
+    stylePlan: d.stylePlan ?? null,
+    renderConfig: d.renderConfig ?? null,
+    musicBrief: d.musicBrief ?? null,
+    musicEnabled: d.musicEnabled ?? true,
+    timeline: d.timeline ?? null,
+    timelineHistory: d.timelineHistory ?? [],
+  };
+}
+
+import type { ResearchPack } from "../agents/researcher/schemas";
+import type { Timeline } from "./timeline";
 
 export interface ScriptDraft {
   id: string;
   createdAt: string;
   topic: string;
   variants: Record<string, Script>;
+  /** Which variant the user selected in the editor. Null falls back to insertion order. */
+  activeVariantId: string | null;
+  researchPack?: ResearchPack | null;
   audioStatus: "idle" | "generating" | "ready";
   audioPath: string | null;
   visualConfig: VisualConfig;
@@ -30,55 +104,93 @@ export interface ScriptDraft {
   renderError: string | null;
   voiceId: string | null;
   customVoiceId: string | null;
+  styleSetupComplete: boolean;
+  stylePlan: StylePlan | null;
+  renderConfig: { size: CanvasSize; preset: QualityPreset } | null;
+  musicBrief: string | null;
+  musicEnabled: boolean;
+  /** Explicit edit timeline. Null until the draft is compiled into one. */
+  timeline: Timeline | null;
+  /**
+   * Bounded undo stack of prior timelines. Snapshots rather than an op log:
+   * split/insert mint fresh ids, so replaying ops from a base would hand back a
+   * timeline whose segment ids no longer match the ones the client and any
+   * attached effects are holding.
+   */
+  timelineHistory: Timeline[];
+}
+
+/** Undo depth. Timelines are small JSON; this is bounded to keep the row sane. */
+export const TIMELINE_HISTORY_LIMIT = 25;
+
+// Single source of truth for "which script is this draft actually about".
+// Every consumer (render, style, voice, patch) MUST go through these — reading
+// Object.keys(draft.variants)[0] directly is what caused variant 2's audio to be
+// rendered under variant 1's subtitles.
+export function resolveActiveVariantKey(draft: ScriptDraft): string | undefined {
+  const id = draft.activeVariantId;
+  if (id && draft.variants[id]) return id;
+  return Object.keys(draft.variants)[0];
+}
+
+export function getActiveVariant(draft: ScriptDraft): Script | undefined {
+  const key = resolveActiveVariantKey(draft);
+  return key ? draft.variants[key] : undefined;
 }
 
 export class LocalDB {
-  private filePath: string;
-
-  constructor(filePath: string = DB_PATH) {
-    this.filePath = filePath;
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(this.filePath)) fs.writeFileSync(this.filePath, "[]", "utf8");
-  }
-
   read(): VideoJob[] {
     try {
-      return JSON.parse(fs.readFileSync(this.filePath, "utf8")) as VideoJob[];
+      const rows = db.prepare("SELECT * FROM jobs").all() as any[];
+      return rows.map((r) => ({
+        id: r.id,
+        topic: r.topic,
+        status: r.status,
+        progress: r.progress,
+        outputPath: r.outputPath || undefined,
+        error: r.error || undefined,
+        publishedMetadata: r.publishedMetadata ? JSON.parse(r.publishedMetadata) : undefined,
+      }));
     } catch {
       return [];
     }
   }
 
   write(jobs: VideoJob[]): void {
-    fs.writeFileSync(this.filePath, JSON.stringify(jobs, null, 2), "utf8");
+    const insert = db.prepare(`
+      INSERT INTO jobs (id, topic, status, progress, outputPath, error, publishedMetadata)
+      VALUES (@id, @topic, @status, @progress, @outputPath, @error, @publishedMetadata)
+      ON CONFLICT(id) DO UPDATE SET
+        topic = excluded.topic,
+        status = excluded.status,
+        progress = excluded.progress,
+        outputPath = excluded.outputPath,
+        error = excluded.error,
+        publishedMetadata = excluded.publishedMetadata
+    `);
+
+    db.transaction(() => {
+      for (const job of jobs) {
+        insert.run({
+          id: job.id,
+          topic: job.topic,
+          status: job.status,
+          progress: job.progress,
+          outputPath: job.outputPath || null,
+          error: job.error || null,
+          publishedMetadata: job.publishedMetadata ? JSON.stringify(job.publishedMetadata) : null,
+        });
+      }
+    })();
   }
 }
 
 export class DraftsDB {
-  private filePath: string;
-
-  constructor(filePath: string = DRAFTS_PATH) {
-    this.filePath = filePath;
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(this.filePath)) fs.writeFileSync(this.filePath, "[]", "utf8");
-  }
-
-  private read(): ScriptDraft[] {
-    try {
-      return JSON.parse(fs.readFileSync(this.filePath, "utf8")) as ScriptDraft[];
-    } catch {
-      return [];
-    }
-  }
-
   saveDraft(
-    draft: Omit<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId"> &
-      Partial<Pick<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId">>
+    draft: Omit<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId" | "styleSetupComplete" | "stylePlan" | "renderConfig" | "musicBrief" | "musicEnabled" | "timeline" | "timelineHistory"> &
+      Partial<Pick<ScriptDraft, "audioStatus" | "audioPath" | "visualConfig" | "renderStatus" | "renderError" | "voiceId" | "customVoiceId" | "styleSetupComplete" | "stylePlan" | "renderConfig" | "musicBrief" | "musicEnabled" | "timeline" | "timelineHistory">>
   ): void {
-    const drafts = this.read();
-    drafts.push({
+    const fullDraft: ScriptDraft = {
       audioStatus: "idle",
       audioPath: null,
       visualConfig: { ...DEFAULT_VISUAL_CONFIG },
@@ -86,21 +198,126 @@ export class DraftsDB {
       renderError: null,
       voiceId: null,
       customVoiceId: null,
+      styleSetupComplete: false,
+      stylePlan: null,
+      renderConfig: null,
+      timeline: null,
+      timelineHistory: [],
+      musicBrief: null,
+      musicEnabled: true,
       ...draft,
-    });
-    fs.writeFileSync(this.filePath, JSON.stringify(drafts, null, 2), "utf8");
+    };
+
+    const extra = {
+      visualConfig: fullDraft.visualConfig,
+      variants: fullDraft.variants,
+      activeVariantId: fullDraft.activeVariantId ?? null,
+      researchPack: fullDraft.researchPack ?? null,
+      stylePlan: fullDraft.stylePlan,
+      renderConfig: fullDraft.renderConfig,
+      musicBrief: fullDraft.musicBrief,
+      musicEnabled: fullDraft.musicEnabled,
+      timeline: fullDraft.timeline ?? null,
+      timelineHistory: fullDraft.timelineHistory ?? [],
+    };
+
+    db.prepare(`
+      INSERT INTO drafts (id, createdAt, topic, audioStatus, audioPath, renderStatus, renderError, voiceId, customVoiceId, styleSetupComplete, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      fullDraft.id,
+      fullDraft.createdAt,
+      fullDraft.topic,
+      fullDraft.audioStatus,
+      fullDraft.audioPath,
+      fullDraft.renderStatus,
+      fullDraft.renderError,
+      fullDraft.voiceId,
+      fullDraft.customVoiceId,
+      fullDraft.styleSetupComplete ? 1 : 0,
+      JSON.stringify(extra)
+    );
   }
 
   getDraft(id: string): ScriptDraft | undefined {
-    return this.read().find((d) => d.id === id);
+    try {
+      const row = db.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as any;
+      if (!row) return undefined;
+      const extra = JSON.parse(row.data);
+      const d: ScriptDraft = {
+        id: row.id,
+        createdAt: row.createdAt,
+        topic: row.topic,
+        audioStatus: row.audioStatus,
+        audioPath: row.audioPath,
+        renderStatus: row.renderStatus,
+        renderError: row.renderError,
+        voiceId: row.voiceId,
+        customVoiceId: row.customVoiceId,
+        styleSetupComplete: row.styleSetupComplete === 1,
+        visualConfig: extra.visualConfig,
+        variants: extra.variants,
+        activeVariantId: extra.activeVariantId ?? null,
+        researchPack: extra.researchPack ?? null,
+        stylePlan: extra.stylePlan,
+        renderConfig: extra.renderConfig,
+        musicBrief: extra.musicBrief,
+        musicEnabled: extra.musicEnabled,
+        timeline: extra.timeline ?? null,
+        timelineHistory: extra.timelineHistory ?? [],
+      };
+      return migrateDraft(d);
+    } catch {
+      return undefined;
+    }
   }
 
   updateDraft(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt">>): ScriptDraft | undefined {
-    const drafts = this.read();
-    const idx = drafts.findIndex((d) => d.id === id);
-    if (idx === -1) return undefined;
-    drafts[idx] = { ...drafts[idx], ...patch };
-    fs.writeFileSync(this.filePath, JSON.stringify(drafts, null, 2), "utf8");
-    return drafts[idx];
+    const existing = this.getDraft(id);
+    if (!existing) return undefined;
+
+    const merged = { ...existing, ...patch };
+    const extra = {
+      visualConfig: merged.visualConfig,
+      variants: merged.variants,
+      activeVariantId: merged.activeVariantId ?? null,
+      researchPack: merged.researchPack ?? null,
+      stylePlan: merged.stylePlan,
+      renderConfig: merged.renderConfig,
+      musicBrief: merged.musicBrief,
+      musicEnabled: merged.musicEnabled,
+      timeline: merged.timeline ?? null,
+      timelineHistory: merged.timelineHistory ?? [],
+    };
+
+    try {
+      db.prepare(`
+        UPDATE drafts SET
+          topic = ?,
+          audioStatus = ?,
+          audioPath = ?,
+          renderStatus = ?,
+          renderError = ?,
+          voiceId = ?,
+          customVoiceId = ?,
+          styleSetupComplete = ?,
+          data = ?
+        WHERE id = ?
+      `).run(
+        merged.topic,
+        merged.audioStatus,
+        merged.audioPath,
+        merged.renderStatus,
+        merged.renderError,
+        merged.voiceId,
+        merged.customVoiceId,
+        merged.styleSetupComplete ? 1 : 0,
+        JSON.stringify(extra),
+        id
+      );
+      return migrateDraft(merged);
+    } catch {
+      return undefined;
+    }
   }
 }

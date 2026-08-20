@@ -1,10 +1,58 @@
 import fs from "fs";
 import path from "path";
-import { spawn } from "child_process";
 import { chromium } from "playwright";
 import { z } from "zod";
-import type { NarrationOutput } from "../agents/narrator";
 import { validateVideoLayout } from "../test/layoutValidator";
+import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
+import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
+import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration } from "../core/ffmpeg";
+import { extractSourceSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
+import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
+import type { SourceSegment } from "../pipeline/timeline";
+
+export interface NarratedLine {
+  sceneId: number;
+  ssml: string;
+  plainText: string;
+  pace: "slow" | "medium" | "fast";
+  emphasis: string[];
+}
+
+export interface NarrationOutput {
+  style: string;
+  lines: NarratedLine[];
+  totalEstimatedSeconds: number;
+}
+
+export interface RenderPreset {
+  width: number;
+  height: number;
+  ffmpegPreset: string;
+  crf: number;
+  /** Canonical output framerate. Every chunk joining a concat must share it. */
+  fps: number;
+}
+
+// width/height/ffmpeg encode settings per (canvas size, quality preset)
+// combination. The 9:16/hq entry intentionally matches the values this file
+// hardcoded before render options were wired up, so any caller that omits a
+// preset (the legacy CLI pipeline, mock mode) keeps identical output.
+const RENDER_PRESETS: Record<CanvasSize, Record<QualityPreset, RenderPreset>> = {
+  "9:16": {
+    fast: { width: 720, height: 1280, ffmpegPreset: "veryfast", crf: 28, fps: 30 },
+    hq:   { width: 1080, height: 1920, ffmpegPreset: "fast", crf: 23, fps: 30 },
+  },
+  "16:9": {
+    fast: { width: 1280, height: 720, ffmpegPreset: "veryfast", crf: 28, fps: 30 },
+    hq:   { width: 1920, height: 1080, ffmpegPreset: "fast", crf: 23, fps: 30 },
+  },
+};
+
+export const DEFAULT_RENDER_PRESET: RenderPreset = RENDER_PRESETS["9:16"].hq;
+
+export function resolveRenderPreset(size?: CanvasSize, preset?: QualityPreset): RenderPreset {
+  return RENDER_PRESETS[size ?? "9:16"]?.[preset ?? "hq"] ?? DEFAULT_RENDER_PRESET;
+}
 
 const SceneSchema = z.object({
   sceneId: z.number(),
@@ -18,6 +66,12 @@ const SceneSchema = z.object({
   // speaker — when present alongside brollAssetPath, the scene is composited
   // as a circular PiP overlay instead of going through the Playwright stage.
   hostVideoPath: z.string().optional(),
+  // Per-style plan data the whiteboard/typography stages read for this scene.
+  whiteboardCards: z.array(z.object({ keyword: z.string(), text: z.string() })).optional(),
+  typographyEmphasis: z.array(z.string()).optional(),
+  // How this scene enters from the PREVIOUS one — mirrors the script's
+  // visual.transition. Meaningless on the first scene (nothing precedes it).
+  transitionIn: z.enum(["cut", "smash_cut", "wipe", "dissolve", "ping"]).optional(),
 });
 
 export type Scene = z.infer<typeof SceneSchema>;
@@ -33,40 +87,12 @@ export interface RenderResult {
 }
 
 const HTML_PATH = path.resolve(__dirname, "../web/index.html");
-const FFMPEG    = process.env.FFMPEG_PATH ?? "ffmpeg";
-const BGM_PATH  = path.resolve(__dirname, "../../assets/audio/bgm/background_music.mp3");
-
-// Resolves with the process's captured stderr text (even on success) so
-// callers can surface it if a post-render sanity check (size, etc.) fails.
-function spawnFfmpeg(args: string[], signal?: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(FFMPEG, args, { stdio: "pipe", signal });
-    const stderr: Buffer[] = [];
-    proc.stdout?.on("data", (chunk: Buffer) => console.log("[FFMPEG STDOUT]:", chunk.toString()));
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr.push(chunk);
-      console.log("[FFMPEG LIVE STREAM]:", chunk.toString());
-    });
-    proc.on("error", (err) => {
-      if ((err as NodeJS.ErrnoException).code === "ABORT_ERR") {
-        reject(new Error("ffmpeg aborted"));
-      } else {
-        reject(new Error(`ffmpeg error: ${err.message}`));
-      }
-    });
-    proc.on("close", (code) => {
-      const stderrText = Buffer.concat(stderr).toString();
-      if (code === 0 || code === null) {
-        resolve(stderrText);
-      } else {
-        console.error("[FFMPEG COMPILATION CRASH]:", stderrText);
-        reject(new Error(`ffmpeg exited ${code}: ${stderrText.slice(-300)}`));
-      }
-    });
-  });
-}
 
 const MIN_CHUNK_BYTES = 10 * 1024;
+
+// Scene-boundary crossfade timing for concatScenesWithTransitions().
+const TRANSITION_DURATION = 0.5;  // seconds — scripted dissolve/wipe blend length
+const HARD_CUT_DURATION = 0.04;   // seconds — near-zero blend for cut/smash_cut/ping boundaries
 
 // Subtitle layout degrade-and-retry tuning — see preflightSubtitleLayout().
 const MAX_SHRINK_ATTEMPTS = 3;
@@ -85,16 +111,47 @@ function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
   }
 }
 
-function probeDuration(filePath: string): number {
-  try {
-    const { execSync } = require("child_process") as typeof import("child_process");
-    const out = execSync(
-      `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${filePath}"`
-    ).toString().trim();
-    return parseFloat(out) || 0;
-  } catch {
-    return 0;
+
+
+
+/**
+ * Builds the filter graph for a split edit (J/L cuts): video concatenates in
+ * order while each segment's audio is placed independently at
+ * `segmentStart + audioOffset`, then mixed.
+ *
+ * Pure and exported so the graph — the part that is actually easy to get subtly
+ * wrong — is unit-testable without invoking ffmpeg.
+ *
+ * amix runs with normalize=0 on purpose: normalising attenuates wherever tracks
+ * overlap, and overlap at the seam is exactly what a split edit IS. A limiter
+ * catches the resulting peaks instead.
+ */
+export function buildSplitEditFilter(
+  durations: number[],
+  audioOffsets: number[]
+): { filter: string; totalSeconds: number } {
+  const n = durations.length;
+  const parts: string[] = [];
+
+  parts.push(`${durations.map((_, i) => `[${i}:v]`).join("")}concat=n=${n}:v=1:a=0[vout]`);
+
+  let cum = 0;
+  const labels: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const offset = audioOffsets[i] ?? 0;
+    // A negative offset on the first segment would want audio before t=0, which
+    // does not exist — clamp instead of shifting the whole film.
+    const startMs = Math.max(0, Math.round((cum + offset) * 1000));
+    parts.push(`[${i}:a]adelay=${startMs}|${startMs},aformat=channel_layouts=stereo[sa${i}]`);
+    labels.push(`[sa${i}]`);
+    cum += durations[i] ?? 0;
   }
+
+  parts.push(
+    `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[aout]`
+  );
+
+  return { filter: parts.join(";"), totalSeconds: cum };
 }
 
 export class VideoRenderer {
@@ -111,7 +168,11 @@ export class VideoRenderer {
     finalOutputPath: string,
     narration: NarrationOutput,
     timestamps: unknown,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    stagePath?: string,
+    renderPreset?: RenderPreset,
+    themeColors?: string[],
+    artStyle?: string
   ): Promise<RenderResult> {
     if (scenes.length !== audioPaths.length) {
       throw new Error("scenes and audioPaths must have the same length");
@@ -126,14 +187,147 @@ export class VideoRenderer {
       if (signal?.aborted) throw new Error("Render aborted");
       console.log(`[RENDER ENGINE HEARTBEAT]: Starting Scene ${i + 1}/${scenes.length}...`);
       const sceneOut = path.join(resolvedDir, `scene_${scenes[i].sceneId}.mp4`);
-      await this.renderSceneChunk(scenes[i], audioPaths[i], sceneOut, narration, timestamps, scenes, signal);
+      await this.renderSceneChunk(scenes[i], audioPaths[i], sceneOut, narration, timestamps, scenes, signal, stagePath, renderPreset, themeColors, artStyle);
       console.log(`[RENDER ENGINE HEARTBEAT]: Finished Scene ${i + 1}/${scenes.length}.`);
       scenePaths.push(sceneOut);
     }
 
     if (signal?.aborted) throw new Error("Render aborted");
 
-    return this.concatScenes(scenePaths, resolvedDir, finalOutputPath, signal);
+    const result = await this.concatScenes(scenePaths, resolvedDir, finalOutputPath, signal, scenes.map(s => s.transitionIn), renderPreset);
+
+    await this.applySoundEffects(scenes, scenePaths, result.outputFile, signal);
+
+    return result;
+  }
+
+  // Sound-design accents: whoosh at scripted attention-grab transitions, a soft
+  // impact under zoom pushes — mixed onto the narration track before the
+  // (later, server-side) music master pass so they ride above the music.
+  // Public because a single-scene patch re-concats the final file from scratch,
+  // which discards the accents baked in by the previous pass — the patch path
+  // has to re-apply this (and the music master) or the edit silently strips
+  // every effect off the whole video.
+  async applySoundEffects(
+    scenes: Scene[],
+    scenePaths: string[],
+    finalOutputFile: string,
+    signal?: AbortSignal
+  ): Promise<void> {
+    try {
+      const durations = scenePaths.map((p) => probeDuration(p));
+      const events = computeSfxEvents(scenes, durations);
+      await overlaySoundEffects(finalOutputFile, events, signal);
+    } catch (sfxErr) {
+      console.error("[RENDER ENGINE] SFX pass failed (non-fatal):", (sfxErr as Error).message);
+    }
+  }
+
+  // ── Timeline rendering ────────────────────────────────────────────────────
+  //
+  // Renders a compiled timeline plan. This is the path that can express an edit:
+  // segments in explicit order, imported footage alongside generated scenes, and
+  // a content-addressed cache so an edit only re-renders what it changed.
+  //
+  // renderGenerated is injected rather than called directly because only the
+  // caller knows how a generated segment maps to narration, per-scene audio, the
+  // stage file and the theme — VideoRenderer should not have to know about drafts.
+  async renderTimeline(
+    plan: RenderUnit[],
+    ctx: {
+      cacheDir: string;
+      finalOutputPath: string;
+      preset: RenderPreset;
+      renderGenerated: (unit: RenderUnit, outputPath: string) => Promise<void>;
+      /** Lane C handler: composite a source segment through the stage. */
+      renderSourceComposite?: (unit: RenderUnit, outputPath: string) => Promise<void>;
+      transitionsIn?: Array<Scene["transitionIn"]>;
+      signal?: AbortSignal;
+    }
+  ): Promise<RenderResult> {
+    if (plan.length === 0) throw new Error("renderTimeline: empty plan");
+    const cacheDir = path.resolve(ctx.cacheDir);
+    if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
+
+    const { toRender, cached } = partitionPlan(plan, (p) => fs.existsSync(p));
+    console.log(
+      `[TIMELINE RENDER] ${plan.length} segment(s): ${toRender.length} to render, ${cached.length} cache hit(s)`
+    );
+
+    for (const unit of toRender) {
+      if (ctx.signal?.aborted) throw new Error("Render aborted");
+      if (unit.kind === "source") {
+        // Lane C: imported footage that carries motion graphics has to be
+        // composited in the browser, because a filter graph cannot lay out
+        // typography. Footage with no graphics keeps the cheap ffmpeg path.
+        if (unit.stageEffects.length > 0 && ctx.renderSourceComposite) {
+          await ctx.renderSourceComposite(unit, unit.chunkPath);
+        } else {
+          await extractSourceSegment({
+            segment: unit.segment as SourceSegment,
+            outputPath: unit.chunkPath,
+            preset: ctx.preset,
+            signal: ctx.signal,
+          });
+        }
+      } else {
+        await ctx.renderGenerated(unit, unit.chunkPath);
+      }
+      assertChunkOutput(unit.chunkPath);
+    }
+
+    // Effect pass: ffmpeg-lane effects are applied OVER the finished chunk, into
+    // a separate cache entry. That is the point of the two-tier key — changing a
+    // grade redoes this cheap filter pass, not the expensive stage render.
+    for (const unit of plan) {
+      if (!unit.fxKey || unit.ffmpegEffects.length === 0) continue;
+      if (fs.existsSync(unit.finalChunkPath)) continue;
+      if (ctx.signal?.aborted) throw new Error("Render aborted");
+      await applyFfmpegEffects(
+        unit.chunkPath,
+        unit.finalChunkPath,
+        unit.ffmpegEffects,
+        ctx.preset,
+        unit.durationSeconds,
+        ctx.signal
+      );
+      assertChunkOutput(unit.finalChunkPath);
+      console.log(
+        `[TIMELINE RENDER] ${unit.segmentId}: applied ${unit.ffmpegEffects.length} effect(s) — ` +
+        unit.ffmpegEffects.map((e) => e.type).join(", ")
+      );
+    }
+
+    // Generated chunks and normalized source slices can disagree on framerate
+    // and SAR, which a stream-copy concat cannot survive. Only pay for the
+    // re-encode when the timeline actually mixes the two — an all-generated
+    // timeline keeps exactly the cheap path it has today.
+    const isMixed = plan.some((u) => u.kind === "source") && plan.some((u) => u.kind === "generated");
+    const chunkPaths: string[] = [];
+    for (const unit of plan) {
+      if (isMixed && unit.kind === "generated") {
+        const normalized = unit.finalChunkPath.replace(/\.mp4$/i, ".norm.mp4");
+        if (!fs.existsSync(normalized)) {
+          await normalizeChunk(unit.finalChunkPath, normalized, ctx.preset, ctx.signal);
+        }
+        chunkPaths.push(normalized);
+      } else {
+        chunkPaths.push(unit.finalChunkPath);
+      }
+    }
+
+    const result = await this.concatScenes(
+      chunkPaths,
+      cacheDir,
+      ctx.finalOutputPath,
+      ctx.signal,
+      ctx.transitionsIn,
+      ctx.preset,
+      // J/L cuts: the timeline carries an A/V offset per segment.
+      plan.map((u) => u.segment.audioOffset ?? 0)
+    );
+
+    return result;
   }
 
   // Renders a single scene chunk to outputPath, choosing the PiP compositor
@@ -148,37 +342,67 @@ export class VideoRenderer {
     narration: NarrationOutput,
     timestamps: unknown,
     allScenes: Scene[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    stagePath?: string,
+    renderPreset?: RenderPreset,
+    themeColors?: string[],
+    artStyle?: string,
+    stageEffects?: unknown[],
+    sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
   ): Promise<void> {
     if (
       scene.speakerId &&
       scene.brollAssetPath && fs.existsSync(scene.brollAssetPath) &&
       scene.hostVideoPath && fs.existsSync(scene.hostVideoPath)
     ) {
-      await this.renderScenePiP(scene, audioPath, outputPath, signal);
+      await this.renderScenePiP(scene, audioPath, outputPath, signal, renderPreset);
     } else {
-      await this.renderScene(scene, audioPath, outputPath, narration, timestamps, allScenes, signal);
+      await this.renderScene(scene, audioPath, outputPath, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
     }
   }
 
-  // Concatenates already-rendered scene chunk files (stream-copy, no
-  // re-encode) into the final output. Exposed publicly so a targeted
-  // re-render of a single scene can be re-stitched with the other,
-  // untouched chunks already on disk.
+  // Concatenates already-rendered scene chunk files into the final output.
+  // Exposed publicly so a targeted re-render of a single scene can be
+  // re-stitched with the other, untouched chunks already on disk.
+  //
+  // Fast path (unchanged): when no scene has a scripted "dissolve"/"wipe"
+  // transitionIn, this is still a pure stream-copy concat demuxer join —
+  // zero regression, zero re-encode cost, for the common case.
+  //
+  // Transition path: when at least one real transition is scripted, the
+  // whole chain is instead built as a single xfade/acrossfade filter_complex
+  // graph so that boundary actually crossfades/wipes instead of hard-cutting.
   async concatScenes(
     scenePaths: string[],
     workDir: string,
     finalOutputPath: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    transitionsIn?: Array<Scene["transitionIn"]>,
+    renderPreset?: RenderPreset,
+    audioOffsets?: number[]
   ): Promise<RenderResult> {
     const resolvedDir = path.resolve(workDir);
     const finalResolved = path.resolve(finalOutputPath);
     const finalDir = path.dirname(finalResolved);
     if (!fs.existsSync(finalDir)) fs.mkdirSync(finalDir, { recursive: true });
 
+    const hasRealTransition =
+      scenePaths.length > 1 &&
+      !!transitionsIn?.slice(1).some(t => t === "dissolve" || t === "wipe");
+
+    // A split edit means audio and picture cannot be welded per chunk, so it
+    // takes precedence over both the copy path and the transition graph.
+    const hasSplitEdit = !!audioOffsets?.some((o) => Math.abs(o) > 0.001);
+
     let concatStderr = "";
-    if (scenePaths.length === 1) {
+    if (hasSplitEdit && scenePaths.length > 1) {
+      concatStderr = await this.concatWithAudioOffsets(
+        scenePaths, audioOffsets!, finalResolved, renderPreset ?? DEFAULT_RENDER_PRESET, signal
+      );
+    } else if (scenePaths.length === 1) {
       fs.copyFileSync(scenePaths[0], finalResolved);
+    } else if (hasRealTransition) {
+      concatStderr = await this.concatScenesWithTransitions(scenePaths, transitionsIn!, finalResolved, renderPreset, signal);
     } else {
       const listFile = path.join(resolvedDir, `_concat_${Date.now()}.txt`);
       fs.writeFileSync(
@@ -197,6 +421,107 @@ export class VideoRenderer {
     };
   }
 
+
+  // ── Split edits (J-cuts and L-cuts) ───────────────────────────────────────
+  //
+  // Every machine-assembled edit cuts audio and picture at the same instant.
+  // Human editors almost never do: they let the next scene's audio arrive
+  // BEFORE its picture (a J-cut, which builds anticipation), or hold the
+  // previous speaker's audio OVER the next shot (an L-cut, which smooths a
+  // transition). Uniformly hard-synced cuts are the single loudest tell that
+  // nobody actually cut the thing.
+  //
+  // This builds one filter graph where video concatenates normally while each
+  // segment's audio is placed independently at `segmentStart + audioOffset`,
+  // then mixed. Overlap at the seams is the entire point, so amix runs with
+  // normalize=0 — normalising would duck every track wherever two overlap,
+  // which is precisely where a split edit lives.
+  private async concatWithAudioOffsets(
+    chunkPaths: string[],
+    audioOffsets: number[],
+    finalResolved: string,
+    preset: RenderPreset,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const durations = chunkPaths.map((p) => probeDuration(p));
+    const { filter, totalSeconds } = buildSplitEditFilter(durations, audioOffsets);
+
+    const args: string[] = [];
+    for (const p of chunkPaths) args.push("-i", p);
+    args.push(
+      "-y",
+      "-filter_complex", filter,
+      "-map", "[vout]", "-map", "[aout]",
+      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "192k",
+      // Video length is authoritative: a trailing L-cut must not extend the film.
+      "-t", totalSeconds.toFixed(3),
+      finalResolved
+    );
+    return spawnFfmpeg(args, signal);
+  }
+
+  // Builds a chained xfade (video) + acrossfade (audio) filter_complex graph
+  // across every scene boundary. Boundaries scripted "dissolve"/"wipe" get a
+  // real TRANSITION_DURATION blend; boundaries scripted cut/smash_cut/ping
+  // (or unscripted) still go through the same graph but with a near-zero
+  // HARD_CUT_DURATION so they still read as an ordinary cut — this keeps one
+  // uniform, always-correctly-offset filter graph instead of branching
+  // per-boundary between stream-copy and filter segments.
+  private async concatScenesWithTransitions(
+    scenePaths: string[],
+    transitionsIn: Array<Scene["transitionIn"]>,
+    finalResolved: string,
+    renderPreset: RenderPreset | undefined,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const preset = renderPreset ?? DEFAULT_RENDER_PRESET;
+    const durations = scenePaths.map(p => probeDuration(p));
+
+    const filterParts: string[] = [];
+    let videoLabel = "0:v";
+    let audioLabel = "0:a";
+    let cumDur = durations[0];
+
+    for (let i = 1; i < scenePaths.length; i++) {
+      const type = transitionsIn[i];
+      const isReal = type === "dissolve" || type === "wipe";
+      const rawDur = isReal ? TRANSITION_DURATION : HARD_CUT_DURATION;
+      // Never let a transition eat more than 40% of either adjacent clip —
+      // protects very short scene chunks from an xfade/acrossfade underrun.
+      const trDur = Math.max(0.02, Math.min(rawDur, cumDur * 0.4, durations[i] * 0.4));
+      const xfadeType = type === "wipe" ? "wiperight" : type === "dissolve" ? "dissolve" : "fade";
+      const offset = Math.max(0, cumDur - trDur);
+      const outV = `v${i}`;
+      const outA = `a${i}`;
+      filterParts.push(
+        `[${videoLabel}][${i}:v]xfade=transition=${xfadeType}:duration=${trDur.toFixed(3)}:offset=${offset.toFixed(3)}[${outV}]`
+      );
+      filterParts.push(`[${audioLabel}][${i}:a]acrossfade=d=${trDur.toFixed(3)}[${outA}]`);
+      videoLabel = outV;
+      audioLabel = outA;
+      cumDur = offset + durations[i];
+    }
+
+    const args: string[] = [];
+    for (const p of scenePaths) args.push("-i", p);
+    args.push(
+      "-y",
+      "-filter_complex", filterParts.join(";"),
+      "-map", `[${videoLabel}]`,
+      "-map", `[${audioLabel}]`,
+      // xfade upconverts chroma to yuv444p by default — force back to yuv420p
+      // (the format every browser's H.264 decoder actually supports) or the
+      // output plays in ffplay/VLC but is blank/unplayable in <video>.
+      "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
+      "-c:a", "aac", "-b:a", "192k",
+      finalResolved
+    );
+    return spawnFfmpeg(args, signal);
+  }
+
   // Composites the speaking host's pre-rendered lip-sync clip (Sync.so
   // output, scene.hostVideoPath) as a circular PiP over the scene's B-roll
   // (scene.brollAssetPath) via ffmpeg filter_complex — bypasses the
@@ -205,8 +530,10 @@ export class VideoRenderer {
     scene: Scene,
     audioPath: string,
     outputPath: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    renderPreset?: RenderPreset
   ): Promise<void> {
+    const preset = renderPreset ?? DEFAULT_RENDER_PRESET;
     const resolvedAudio = path.resolve(audioPath);
     if (!fs.existsSync(resolvedAudio)) throw new Error(`Audio not found: ${resolvedAudio}`);
     const brollPath = path.resolve(scene.brollAssetPath!);
@@ -237,7 +564,7 @@ export class VideoRenderer {
       "-map", "[out_video]",
       "-map", "2:a",
       "-t", String(durationSeconds),
-      "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
       "-c:a", "aac", "-b:a", "192k",
       "-shortest", outputPath,
     ];
@@ -255,19 +582,29 @@ export class VideoRenderer {
   // instead of a live DOM patch applied after those frames were already shot.
   private async preflightSubtitleLayout(
     videoData: Record<string, unknown>,
-    fontOverridePx: number | null
+    fontOverridePx: number | null,
+    stagePath: string,
+    preset: RenderPreset
   ): Promise<{ success: boolean; errors: string[]; fontPx: number }> {
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, timeout: 30000 });
     try {
-      const context = await browser.newContext({ viewport: { width: 1080, height: 1920 } });
+      // Preflight uses the SAME viewport the recording will use (below), so a
+      // font shrink measured here is the one that actually lands in the frames.
+      // NOTE: the stages hand-tune their layouts in absolute pixels against
+      // 1080x1920, so a non-native preset (e.g. 720x1280 "fast", or any 16:9)
+      // renders those layouts at the wrong scale. The validator is given the
+      // real dimensions so it reports this honestly instead of measuring
+      // against a canvas that isn't there — but making the stages themselves
+      // resolution-independent is still outstanding work.
+      const context = await browser.newContext({ viewport: { width: preset.width, height: preset.height } });
       const page = await context.newPage();
       await page.addInitScript((data: unknown) => {
         (globalThis as unknown as Record<string, unknown>).VIDEO_DATA = data;
       }, { ...videoData, subtitleFontOverridePx: fontOverridePx });
-      await page.goto(`file:///${HTML_PATH.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await page.goto(`file:///${stagePath.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
       await page.waitForTimeout(300); // let fonts/layout settle before measuring
 
-      const layout = await validateVideoLayout(page);
+      const layout = await validateVideoLayout(page, preset.width, preset.height);
       const fontPx = await page.evaluate(() => {
         const el = document.getElementById("subtitle-text");
         return el ? parseFloat(getComputedStyle(el).fontSize) : 54;
@@ -278,6 +615,107 @@ export class VideoRenderer {
     }
   }
 
+  // ── Frame-locked scene render ─────────────────────────────────────────────
+  //
+  // The alternative to Playwright's recordVideo, which screen-records the page
+  // in wall-clock time: here the page is stepped frame by frame through an
+  // explicit clock (stage-core's renderFrame), screenshotted, and piped straight
+  // into x264. That buys four things recordVideo cannot:
+  //
+  //   1. No A/V drift. recordVideo starts at page load while audio starts at
+  //      canplaythrough; the gap between them shifted every subtitle for the
+  //      whole scene and nothing compensated for it. Here frame i is BY
+  //      DEFINITION at t = i/fps, the same clock the audio is muxed against.
+  //   2. Deterministic output — same input, same bytes, every run.
+  //   3. Renders decoupled from real time instead of costing 1s per 1s.
+  //   4. No dependency on autoplay actually working in headless Chromium.
+  //
+  // Opt-in via STAGE_FRAME_LOCK=1 while it is proven against the legacy path.
+  private async renderSceneFrameLocked(
+    scene: Scene,
+    audioPath: string,
+    outputPath: string,
+    videoData: Record<string, unknown>,
+    fontOverridePx: number | null,
+    stage: string,
+    preset: RenderPreset,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const resolvedAudio = path.resolve(audioPath);
+    const fps = preset.fps;
+
+    const browser = await chromium.launch({ headless: true, timeout: 30_000 });
+    const abortHandler = async () => { try { await browser.close(); } catch {} };
+    signal?.addEventListener("abort", abortHandler, { once: true });
+
+    try {
+      const context = await browser.newContext({
+        viewport: { width: preset.width, height: preset.height },
+      });
+      const page = await context.newPage();
+
+      await page.addInitScript((data: unknown) => {
+        (globalThis as unknown as Record<string, unknown>).VIDEO_DATA = data;
+        // Read by stage-core: suppresses audio playback and the rAF drive so the
+        // page only advances when we tell it to.
+        (globalThis as unknown as Record<string, unknown>).__FRAME_LOCKED = true;
+      }, { ...videoData, subtitleFontOverridePx: fontOverridePx });
+
+      await page.goto(`file:///${stage.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await page.waitForFunction(() => !!(globalThis as any).__stage, undefined, { timeout: 15_000 });
+
+      // The audio file is the authority on scene length — it is what the viewer
+      // hears, and the stage's own word timings are derived from it.
+      const audioDuration = probeDuration(resolvedAudio);
+      const stageDuration = await page.evaluate(() => (globalThis as any).__stage.duration as number);
+      const duration = Math.max(0.2, audioDuration || stageDuration || scene.durationEstimate || 1);
+      const frameCount = Math.max(1, Math.ceil(duration * fps));
+
+      const ff = spawnFfmpegPiped([
+        "-y",
+        "-f", "image2pipe", "-framerate", String(fps), "-i", "pipe:0",
+        "-i", resolvedAudio,
+        "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
+        "-pix_fmt", "yuv420p", "-r", String(fps),
+        "-c:a", "aac", "-b:a", "192k",
+        "-shortest",
+        outputPath,
+      ], signal);
+
+      for (let i = 0; i < frameCount; i++) {
+        if (signal?.aborted) throw new Error("Render aborted");
+        const t = i / fps;
+        // Update state, then wait for the compositor to actually paint it before
+        // capturing. Without this barrier the screenshot can land on the
+        // previous frame, which shows up as ~0.5% byte drift between otherwise
+        // identical runs — i.e. the determinism guarantee quietly not holding.
+        await page.evaluate(
+          async (tt: number) => {
+            const st = (globalThis as any).__stage;
+            // Composited video must finish seeking before the frame is drawn,
+            // or the graphics would land over the previous frame's picture.
+            if (st.prepareFrame) await st.prepareFrame(tt);
+            st.renderFrame(tt);
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          },
+          t
+        );
+        const buf = await page.screenshot({ type: "jpeg", quality: 92, animations: "disabled" });
+        await ff.write(buf);
+      }
+
+      const stderr = await ff.end();
+      await context.close();
+      assertChunkOutput(outputPath, stderr);
+      console.log(`[FRAME LOCK] scene ${scene.sceneId}: ${frameCount} frames @ ${fps}fps (${duration.toFixed(2)}s)`);
+    } finally {
+      signal?.removeEventListener("abort", abortHandler);
+      try { await browser.close(); } catch {}
+    }
+  }
+
   private async renderScene(
     scene: Scene,
     audioPath: string,
@@ -285,8 +723,16 @@ export class VideoRenderer {
     narration: NarrationOutput,
     timestamps: unknown,
     allScenes: Scene[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    stagePath?: string,
+    renderPreset?: RenderPreset,
+    themeColors?: string[],
+    artStyle?: string,
+    stageEffects?: unknown[],
+    sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
   ): Promise<void> {
+    const stage = stagePath ?? HTML_PATH;
+    const preset = renderPreset ?? DEFAULT_RENDER_PRESET;
     const resolvedAudio = path.resolve(audioPath);
     if (!fs.existsSync(resolvedAudio)) throw new Error(`Audio not found: ${resolvedAudio}`);
     if (signal?.aborted) throw new Error("Render aborted");
@@ -322,6 +768,13 @@ export class VideoRenderer {
       audioPath: resolvedAudio,
       timestamps: sceneTimestamps,
       avatarPath: this.avatarPath,
+      themeColors,
+      artStyle,
+      // Motion-graphics layer: drawn by stage-effects.js inside onFrame, so it
+      // is deterministic per frame exactly like everything else on the stage.
+      effects: stageEffects ?? [],
+      // Lane C: imported footage composited INSIDE the stage, seeked per frame.
+      ...(sourceComposite ?? {}),
     };
 
     // Preflight: check subtitle layout BEFORE recording starts, shrinking the
@@ -329,7 +782,7 @@ export class VideoRenderer {
     // live DOM patch) would be a no-op visually — the frames showing the
     // overflow would already be captured — so this has to happen first.
     let fontOverridePx: number | null = null;
-    let preflight = await this.preflightSubtitleLayout(videoData, fontOverridePx);
+    let preflight = await this.preflightSubtitleLayout(videoData, fontOverridePx, stage, preset);
     let shrinkAttempts = 0;
     while (!preflight.success && shrinkAttempts < MAX_SHRINK_ATTEMPTS) {
       shrinkAttempts++;
@@ -338,7 +791,7 @@ export class VideoRenderer {
         `[LAYOUT DEGRADE] scene ${scene.sceneId}: shrinking subtitle to ${fontOverridePx}px ` +
         `(attempt ${shrinkAttempts}/${MAX_SHRINK_ATTEMPTS}) after: ${preflight.errors.join("; ")}`
       );
-      preflight = await this.preflightSubtitleLayout(videoData, fontOverridePx);
+      preflight = await this.preflightSubtitleLayout(videoData, fontOverridePx, stage, preset);
     }
     if (!preflight.success) {
       console.warn(
@@ -347,10 +800,21 @@ export class VideoRenderer {
       );
     }
 
+    // Frame-locked path: deterministic, drift-free, and decoupled from real
+    // time. Opt-in while it is validated side by side against recordVideo.
+    if (process.env.STAGE_FRAME_LOCK === "1") {
+      await this.renderSceneFrameLocked(
+        scene, resolvedAudio, outputPath, videoData, fontOverridePx, stage, preset, signal
+      );
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      return;
+    }
+
     const isMock = process.argv.includes("--mock");
     const browser = await chromium.launch({
       headless: !isMock,
       slowMo:   isMock ? 50 : undefined,
+      timeout:  30000,
     });
 
     // Abort handler: close browser immediately on cancellation
@@ -361,8 +825,8 @@ export class VideoRenderer {
 
     try {
       const context = await browser.newContext({
-        viewport: { width: 1080, height: 1920 },
-        recordVideo: { dir: tmpDir, size: { width: 1080, height: 1920 } },
+        viewport: { width: preset.width, height: preset.height },
+        recordVideo: { dir: tmpDir, size: { width: preset.width, height: preset.height } },
       });
 
       const page = await context.newPage();
@@ -379,7 +843,7 @@ export class VideoRenderer {
         });
       });
 
-      await page.goto(`file:///${HTML_PATH.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
+      await page.goto(`file:///${stage.replace(/\\/g, "/")}`, { waitUntil: "domcontentloaded", timeout: 15_000 });
       await renderComplete;
 
       if (signal?.aborted) { await context.close(); await browser.close(); throw new Error("Render aborted"); }
@@ -387,7 +851,7 @@ export class VideoRenderer {
       // Sanity-check only — the real fix (font shrink, if needed) already
       // happened in the preflight above and is baked into these frames. A
       // failure here no longer aborts the job; it's just logged for review.
-      const layout = await validateVideoLayout(page);
+      const layout = await validateVideoLayout(page, preset.width, preset.height);
       if (!layout.success) {
         console.warn(`[LAYOUT WARNING] scene ${scene.sceneId} recorded with residual issues:\n  ${layout.errors.join("\n  ")}`);
       }
@@ -396,16 +860,18 @@ export class VideoRenderer {
       await context.close();
       await browser.close();
 
-      const hasBgm = fs.existsSync(BGM_PATH);
-      const muxArgs = hasBgm
-        ? ["-y", "-i", silentMp4, "-i", resolvedAudio, "-i", BGM_PATH,
-           "-filter_complex", "[2:a]volume=0.12[bg];[1:a][bg]amix=inputs=2:duration=first:dropout_transition=2[a]",
-           "-map", "0:v", "-map", "[a]",
-           "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-           "-c:a", "aac", "-b:a", "192k", "-shortest", outputPath]
-        : ["-y", "-i", silentMp4, "-i", resolvedAudio,
-           "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-           "-c:a", "aac", "-b:a", "192k", "-shortest", outputPath];
+      // Per-scene mux is narration-only. Background music is applied ONCE as a
+      // final master pass over the concatenated video (masterMixMusic) so it's
+      // a single cohesive track ducked against the whole narration — not a loop
+      // restarting every scene.
+      // No scale/crop here: the recording already happened at the preset's
+      // dimensions (see the browser context above), so this pass only muxes
+      // narration onto the silent capture and encodes.
+      const muxArgs = [
+        "-y", "-i", silentMp4, "-i", resolvedAudio,
+        "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
+        "-c:a", "aac", "-b:a", "192k", "-shortest", outputPath
+      ];
 
       const muxStderr = await spawnFfmpeg(muxArgs, signal);
       assertChunkOutput(outputPath, muxStderr);
@@ -413,5 +879,98 @@ export class VideoRenderer {
       signal?.removeEventListener("abort", abortHandler);
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     }
+  }
+}
+
+// Final master pass: mixes a composed instrumental UNDER the video's narration
+// like a human editor — the music ducks when the voice speaks (sidechain
+// compression keyed by the narration), is EQ-carved out of the voice band,
+// mastered to broadcast loudness (~-14 LUFS), and faded in/out. Video is
+// stream-copied; only the audio is re-encoded. Writes to a temp file then
+// renames over the input, so the final path is unchanged for callers.
+export async function masterMixMusic(
+  videoPath: string,
+  musicPath: string,
+  durationSeconds: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const resolvedVideo = path.resolve(videoPath);
+  const resolvedMusic = path.resolve(musicPath);
+  if (!fs.existsSync(resolvedVideo)) throw new Error(`master mix: video not found ${resolvedVideo}`);
+  if (!fs.existsSync(resolvedMusic)) throw new Error(`master mix: music not found ${resolvedMusic}`);
+
+  const fadeOutStart = Math.max(0, durationSeconds - 2);
+  const tmpOut = resolvedVideo.replace(/\.mp4$/i, `_mastered_${Date.now()}.mp4`);
+
+  // [1:a] music: high/low-pass to carve space for the voice, then ducked by the
+  // narration [0:a] via sidechaincompress; mixed back with the narration; whole
+  // mix normalized to -14 LUFS; fade in at the top and out at the tail.
+  // release=600ms matches the 500-800ms "organic, not glitchy" range documented
+  // for professional ducking (Premiere Essential Sound fade guidance) — the
+  // original 350ms recovered from a duck slightly faster than that.
+  const filter =
+    `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=0.6[mraw];` +
+    `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=600[mduck];` +
+    `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0,` +
+    `loudnorm=I=-14:TP=-1.5:LRA=11,` +
+    `afade=t=in:st=0:d=1.5,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2[a]`;
+
+  const args = [
+    "-y",
+    "-i", resolvedVideo,
+    "-stream_loop", "-1", "-i", resolvedMusic, // loop music in case it's shorter than the video
+    "-filter_complex", filter,
+    "-map", "0:v", "-map", "[a]",
+    "-c:v", "copy",
+    "-c:a", "aac", "-b:a", "192k",
+    "-t", String(durationSeconds),
+    tmpOut,
+  ];
+
+  const stderr = await spawnFfmpeg(args, signal);
+  assertChunkOutput(tmpOut, stderr);
+  fs.renameSync(tmpOut, resolvedVideo);
+}
+
+// Trims dead air off the END of a narration clip — "professional editors
+// systematically trim the microseconds of silence... before a cut." Only the
+// TAIL is trimmed (never the head): our scenes are concatenated back-to-back,
+// so trailing silence is exactly the dead air sitting right before the hard
+// cut to the next scene, and trimming it doesn't require shifting the
+// per-word timestamp JSON already written alongside this file (every
+// timestamp is relative to t=0 at the start, which is untouched). Leaves a
+// small `stop_silence` buffer so the cut isn't a razor-abrupt clip. Silently
+// no-ops (keeps the original) on any failure or if the result looks
+// over-trimmed, so a misfire never damages narration.
+export async function trimTrailingSilence(mp3Path: string, signal?: AbortSignal): Promise<void> {
+  const resolved = path.resolve(mp3Path);
+  if (!fs.existsSync(resolved)) return;
+
+  const originalDuration = probeDuration(resolved);
+  if (originalDuration <= 0) return;
+
+  const tmpOut = resolved.replace(/\.mp3$/i, `_trimmed_${Date.now()}.mp3`);
+  try {
+    await spawnFfmpeg([
+      "-y", "-i", resolved,
+      "-af", "silenceremove=stop_periods=1:stop_duration=0.3:stop_threshold=-45dB:stop_silence=0.15",
+      "-c:a", "libmp3lame", "-b:a", "128k",
+      tmpOut,
+    ], signal);
+
+    const trimmedDuration = probeDuration(tmpOut);
+    // Safety clamp: real speech should never be mostly silence. If the trim
+    // removed more than a couple seconds or a large fraction of the clip,
+    // trust the original over a probable false-positive VAD cut.
+    const removed = originalDuration - trimmedDuration;
+    const overTrimmed = trimmedDuration <= 0 || removed > 2.5 || trimmedDuration < originalDuration * 0.5;
+    if (overTrimmed) {
+      try { fs.unlinkSync(tmpOut); } catch { /* nothing to clean up */ }
+      return;
+    }
+    fs.renameSync(tmpOut, resolved);
+  } catch {
+    try { fs.unlinkSync(tmpOut); } catch { /* nothing to clean up */ }
+    // Non-fatal — the render proceeds with the untrimmed (still valid) audio.
   }
 }

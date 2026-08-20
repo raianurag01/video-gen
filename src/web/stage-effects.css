@@ -1,0 +1,92 @@
+/* Motion-graphics layer. Absolute pixels against the stage's 1080x1920 canvas,
+   matching how the stages themselves are laid out. */
+
+#fx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.fx {
+  position: absolute;
+  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  will-change: transform, opacity;
+}
+
+/* ── Lower third ─────────────────────────────────────────────────────── */
+.fx-lower-third { display: flex; align-items: stretch; gap: 22px; max-width: 860px; }
+.fx-lower-third.fx-bottom-left   { left: 64px; bottom: 420px; }
+.fx-lower-third.fx-bottom-center { left: 50%; bottom: 420px; transform: translateX(-50%); }
+.fx-lower-third.fx-top-left      { left: 64px; top: 360px; }
+
+.fx-lt-bar {
+  width: 10px;
+  background: var(--word-active-color, #FFE31A);
+  border-radius: 5px;
+  transform-origin: top center;
+}
+.fx-lt-text {
+  background: rgba(8, 8, 12, 0.82);
+  padding: 20px 32px;
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+}
+.fx-lt-title { color: #fff; font-size: 54px; font-weight: 800; line-height: 1.1; letter-spacing: -0.5px; }
+.fx-lt-sub   { color: rgba(255,255,255,.72); font-size: 34px; font-weight: 500; margin-top: 8px; }
+
+/* ── Callout ─────────────────────────────────────────────────────────── */
+.fx-callout { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.fx-callout-shape { width: 120px; height: 120px; }
+.fx-callout-circle .fx-callout-shape {
+  border: 7px solid var(--word-active-color, #FFE31A);
+  border-radius: 50%;
+}
+.fx-callout-box .fx-callout-shape {
+  border: 7px solid var(--word-active-color, #FFE31A);
+  border-radius: 12px;
+}
+.fx-callout-arrow .fx-callout-shape {
+  width: 0; height: 0;
+  border-left: 34px solid transparent;
+  border-right: 34px solid transparent;
+  border-bottom: 60px solid var(--word-active-color, #FFE31A);
+}
+.fx-callout-label {
+  background: var(--word-active-color, #FFE31A);
+  color: #0b0b0f;
+  font-size: 38px; font-weight: 800;
+  padding: 10px 22px; border-radius: 8px;
+  white-space: nowrap;
+}
+
+/* ── Counter ─────────────────────────────────────────────────────────── */
+/* Sits well above the subtitle band. At 42% it overlapped the karaoke line —
+   the two are the loudest things on screen and must not share space. */
+.fx-counter { left: 50%; top: 27%; }
+.fx-counter-value {
+  color: #fff;
+  font-size: 190px; font-weight: 900;
+  letter-spacing: -6px;
+  text-shadow: 0 10px 44px rgba(0,0,0,.55);
+  font-variant-numeric: tabular-nums; /* stops digits jittering as they count */
+}
+
+/* ── Quote card ──────────────────────────────────────────────────────── */
+.fx-quote {
+  left: 50%; top: 33%;
+  width: 800px;
+  background: rgba(10,10,14,.86);
+  border-radius: 20px;
+  padding: 54px 56px;
+  backdrop-filter: blur(10px);
+}
+.fx-quote-mark { color: var(--word-active-color, #FFE31A); font-size: 110px; line-height: .6; font-weight: 900; }
+.fx-quote-text { color: #fff; font-size: 52px; font-weight: 700; line-height: 1.28; margin-top: 14px; }
+.fx-quote-attr { color: rgba(255,255,255,.62); font-size: 32px; margin-top: 22px; }
+
+/* ── Progress bar ────────────────────────────────────────────────────── */
+.fx-progress { left: 0; width: 100%; height: 10px; background: rgba(255,255,255,.14); }
+.fx-progress-top    { top: 0; }
+.fx-progress-bottom { bottom: 0; }
+.fx-progress-fill   { height: 100%; width: 0%; }

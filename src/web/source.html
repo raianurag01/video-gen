@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080" />
+  <title>Source Composite Stage</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="stage-effects.css" />
+  <style>
+    /* The composite stage: imported footage as the backdrop, motion graphics
+       on top. This is the lane ffmpeg cannot reach — a filter graph can grade
+       and crop the footage, but it cannot lay out typography over it. */
+    html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+    #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #000; }
+
+    /* Fills the frame without distortion. The footage has usually already been
+       reframed (crop or fit-blur) before it reaches here, so "cover" is right. */
+    #source-video {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      /* Never let the browser's own playback drive anything — every frame is
+         positioned explicitly by the renderer. */
+      pointer-events: none;
+    }
+
+    /* Hidden until there is actually something to say. The shared style.css
+       gives #subtitle-box a background, so an empty box renders as a dark
+       rectangle floating over the footage — visible, meaningless, and exactly
+       the kind of thing that makes an edit look broken. */
+    #subtitle-wrap {
+      position: absolute; left: 54px; right: 54px; bottom: 620px;
+      display: none; justify-content: center;
+    }
+    #subtitle-wrap.has-text { display: flex; }
+    #subtitle-box { max-width: 900px; background: none; }
+    #subtitle-text {
+      color: #fff; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+      font-size: var(--font-size-sub, 62px); font-weight: 800; text-align: center;
+      line-height: 1.18; text-shadow: 0 6px 28px rgba(0,0,0,.75);
+    }
+    #subtitle-text .word { opacity: .55; }
+    #subtitle-text .word.word-active { opacity: 1; color: var(--stage-accent, #FFE31A); }
+  </style>
+</head>
+<body>
+<div id="stage">
+  <video id="source-video" muted playsinline preload="auto"></video>
+  <div id="fx-layer"></div>
+  <div id="subtitle-wrap"><div id="subtitle-box"><div id="subtitle-text"></div></div></div>
+</div>
+
+<audio id="narration"></audio>
+
+<script src="stage-core.js"></script>
+<script src="stage-effects.js"></script>
+<script>
+(function () {
+  'use strict';
+  const data = window.VIDEO_DATA || {};
+
+  if (data.subtitleFontOverridePx) {
+    document.body.style.setProperty('--font-size-sub', data.subtitleFontOverridePx + 'px');
+  }
+  if (Array.isArray(data.themeColors) && data.themeColors.length >= 2) {
+    document.body.style.setProperty('--stage-accent', data.themeColors[1]);
+    document.body.style.setProperty('--word-active-color', data.themeColors[1]);
+  }
+
+  const video = document.getElementById('source-video');
+  const subtitleEl = document.getElementById('subtitle-text');
+  const subtitleWrap = document.getElementById('subtitle-wrap');
+
+  // Timeline time -> source time. A segment may start part-way into the file.
+  const inPoint = Number(data.sourceInPoint || 0);
+
+  if (data.sourceVideoPath) {
+    const p = String(data.sourceVideoPath);
+    video.src = p.indexOf('file://') === 0 ? p : 'file:///' + p.replace(/\\/g, '/');
+  }
+
+  const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
+
+  let currentSceneId = null, wordEls = [];
+  function renderLine(sceneId, wordsByScene) {
+    if (sceneId === currentSceneId) return;
+    currentSceneId = sceneId;
+    const words = wordsByScene.get(sceneId) || [];
+    subtitleEl.innerHTML = words.map(function (w) {
+      return '<span class="word">' + w.text + '</span>';
+    }).join(' ');
+    wordEls = Array.from(subtitleEl.querySelectorAll('.word'));
+    subtitleWrap.classList.toggle('has-text', wordEls.length > 0);
+  }
+
+  StageCore.init({
+    // The source clip is the authority on how long this segment runs — its
+    // duration comes from the file, not from word timings that may not exist.
+    durationOverride: Number(data.sourceDuration || 0) || undefined,
+    onFrame: function (t, st) {
+      fxLayer.frame(t, st.progress);
+      if (st.sceneId !== null) {
+        renderLine(st.sceneId, st.wordsByScene);
+        wordEls.forEach(function (el, i) {
+          el.classList.toggle('word-active', i === st.indexWithinScene);
+        });
+      }
+    },
+    // Seeking a <video> is asynchronous, so the frame is not ready the instant
+    // the clock advances. The renderer awaits this before capturing, which is
+    // what keeps a composited frame in step with everything drawn over it.
+    prepareFrame: function (t) {
+      return new Promise(function (resolve) {
+        if (!video.src || !video.readyState) { resolve(); return; }
+        const target = inPoint + t;
+        if (Math.abs(video.currentTime - target) < 0.001) { resolve(); return; }
+        let done = false;
+        const finish = function () { if (done) return; done = true; video.removeEventListener('seeked', finish); resolve(); };
+        video.addEventListener('seeked', finish);
+        try { video.currentTime = target; } catch (e) { finish(); }
+        // A seek past the end never fires 'seeked'; do not hang the render on it.
+        setTimeout(finish, 2000);
+      });
+    },
+  });
+})();
+</script>
+</body>
+</html>

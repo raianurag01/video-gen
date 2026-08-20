@@ -10,3 +10,16 @@ node_modules
 assets/
 src/test/db.json
 src/test/drafts.json
+src/test/app.db
+data/
+src/test/firefly_spend_backup.json
+
+# Render outputs and debug frames from test runs
+test-output/
+# Playwright MCP session logs
+.playwright-mcp/
+# Runtime agent lesson store (regenerated at run time)
+src/test/agentMemory.json
+# Personal/scratch files kept out of the remote
+src/IMG*.jpg
+gemini-code-*.py

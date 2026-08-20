@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Financial Intelligence & Cost Analytics — Video Gen</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- NOTE: this page must NOT load /style.css — that stylesheet belongs to the video-render
+       stage (web/index.html), which Playwright records into. It hardcodes a fixed 1080x1920
+       canvas with overflow:hidden, which is exactly why this page couldn't scroll and rendered
+       squeezed into the left third of the screen. This page is fully self-contained below. -->
+  <style>
+    :root {
+      --bg-primary: #0a0c10;
+      --bg-card: rgba(22, 27, 34, 0.75);
+      --bg-card-hover: rgba(30, 38, 48, 0.85);
+      --border-color: rgba(255, 255, 255, 0.1);
+      --accent-cyan: #00f2fe;
+      --accent-blue: #4facfe;
+      --accent-purple: #7f00ff;
+      --accent-green: #00e676;
+      --accent-amber: #ffab00;
+      --accent-red: #ff1744;
+      --text-primary: #f0f6fc;
+      --text-secondary: #8b949e;
+    }
+
+    body {
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: 'Inter', system-ui, sans-serif;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+    }
+
+    .analytics-container {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 2rem;
+    }
+
+    .header-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 1.5rem;
+    }
+
+    .header-title h1 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      margin: 0;
+      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-blue));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .header-title p {
+      margin: 0.25rem 0 0 0;
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+    }
+
+    .nav-btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-color);
+      color: var(--text-primary);
+      padding: 0.6rem 1.2rem;
+      border-radius: 8px;
+      cursor: pointer;
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: all 0.2s ease;
+    }
+
+    .nav-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: var(--accent-cyan);
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .kpi-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 1.5rem;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--accent-cyan), var(--accent-blue));
+    }
+
+    .kpi-card.warning::before {
+      background: linear-gradient(90deg, var(--accent-amber), var(--accent-red));
+    }
+
+    .kpi-card.green::before {
+      background: linear-gradient(90deg, #00c853, var(--accent-green));
+    }
+
+    .kpi-label {
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-size: 2.2rem;
+      font-weight: 700;
+      margin: 0.5rem 0;
+    }
+
+    .kpi-subtext {
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+    }
+
+    /* Unregistered Banner */
+    .unregistered-alert {
+      display: none;
+      background: rgba(255, 171, 0, 0.1);
+      border: 1px solid var(--accent-amber);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 2rem;
+    }
+
+    .unregistered-alert.active {
+      display: block;
+    }
+
+    .unregistered-header {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-amber);
+      margin-bottom: 0.75rem;
+    }
+
+    .register-form {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-top: 0.75rem;
+    }
+
+    .register-form input, .register-form select {
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid var(--border-color);
+      color: #fff;
+      padding: 0.5rem 0.8rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+    }
+
+    .btn-action {
+      background: linear-gradient(135deg, var(--accent-cyan), var(--accent-blue));
+      border: none;
+      color: #000;
+      font-weight: 600;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+
+    /* Breakdown Section */
+    .breakdown-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      margin-bottom: 2rem;
+    }
+
+    @media (max-width: 900px) {
+      .breakdown-grid { grid-template-columns: 1fr; }
+    }
+
+    .section-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 1.5rem;
+    }
+
+    .section-card h3 {
+      margin-top: 0;
+      font-size: 1.1rem;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 0.75rem;
+    }
+
+    .progress-item {
+      margin-bottom: 1rem;
+    }
+
+    .progress-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      margin-bottom: 0.35rem;
+    }
+
+    .progress-bar-bg {
+      background: rgba(255, 255, 255, 0.05);
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent-cyan), var(--accent-blue));
+      border-radius: 4px;
+    }
+
+    /* Transaction Ledger Table */
+    .table-container {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+      text-align: left;
+    }
+
+    th, td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    th {
+      color: var(--text-secondary);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.75rem;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .badge-repair { background: rgba(255, 23, 68, 0.2); color: var(--accent-red); }
+    .badge-unreg { background: rgba(255, 171, 0, 0.2); color: var(--accent-amber); }
+    .badge-ok { background: rgba(0, 230, 118, 0.2); color: var(--accent-green); }
+  </style>
+</head>
+<body>
+  <div class="analytics-container">
+    
+    <div class="header-bar">
+      <div class="header-title">
+        <h1>💰 Money Spent So Far</h1>
+        <p>What this app has actually paid outside AI services (Google Gemini, ElevenLabs, etc.) to make your videos — shown in Indian Rupees (₹).</p>
+      </div>
+      <div>
+        <a href="/dashboard.html" class="nav-btn">← Back to Dashboard</a>
+      </div>
+    </div>
+
+    <p style="margin: -1.25rem 0 2rem 0; font-size: 0.85rem; color: var(--text-secondary); max-width: 70ch;">
+      Every time this app calls an outside AI service — to write a script, generate a voiceover, draw an
+      illustration — that costs a small amount of real money. This page is a running receipt of every one
+      of those charges, so you always know where the money went.
+    </p>
+
+    <!-- Top KPI Cards (in INR ₹) -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Spent</div>
+        <div class="kpi-value" id="kpiTotalSpend">₹0.00</div>
+        <div class="kpi-subtext" id="kpiTotalTx">from 0 billed actions</div>
+      </div>
+
+      <div class="kpi-card green">
+        <div class="kpi-label">Average Cost Per Video</div>
+        <div class="kpi-value" id="kpiAvgDraft">₹0.00</div>
+        <div class="kpi-subtext">What one finished video typically costs to make</div>
+      </div>
+
+      <div class="kpi-card green">
+        <div class="kpi-label">Cost Per Second of Video</div>
+        <div class="kpi-value" id="kpiAvgSec">₹0.00</div>
+        <div class="kpi-subtext">Roughly how much each second of final video costs</div>
+      </div>
+
+      <div class="kpi-card warning">
+        <div class="kpi-label">Spent on Do-Overs</div>
+        <div class="kpi-value" id="kpiRepairRatio">0.0%</div>
+        <div class="kpi-subtext" id="kpiRepairSpend">₹0.00 — when an AI's first answer failed a quality check and had to retry</div>
+      </div>
+    </div>
+
+    <!-- Unregistered Provider Alert Banner -->
+    <div class="unregistered-alert" id="unregAlert">
+      <div class="unregistered-header">
+        ⚠️ Used a service with no known price
+      </div>
+      <p style="margin: 0; font-size: 0.85rem; color: #d0d0d0;">
+        Something called <span id="unregDetails" style="font-weight:bold;"></span> — a service this app doesn't
+        have exact pricing for yet, so it's using a rough placeholder estimate for now. If you know the real
+        price, enter it below and every past charge from this service will be recalculated automatically:
+      </p>
+      <div class="register-form">
+        <input type="text" id="regProvider" placeholder="Service name (e.g. openai)">
+        <input type="text" id="regModel" placeholder="Model (e.g. gpt-4o)">
+        <select id="regUnitType">
+          <option value="input_tokens">per input token</option>
+          <option value="output_tokens">per output token</option>
+          <option value="characters">per character</option>
+          <option value="images">per image</option>
+          <option value="seconds">per second</option>
+          <option value="requests">per request</option>
+        </select>
+        <input type="number" step="0.00000001" id="regPrice" placeholder="Real price (USD)">
+        <button class="btn-action" onclick="registerRate()">Save Real Price</button>
+      </div>
+    </div>
+
+    <!-- Agent & Provider Spend Breakdown -->
+    <div class="breakdown-grid">
+      <div class="section-card">
+        <h3>🤖 Which Step Spent the Money</h3>
+        <p style="margin: -0.5rem 0 1rem 0; font-size: 0.8rem; color: var(--text-secondary);">
+          The video pipeline has stages — writing the script, generating the voiceover, and so on.
+          This shows which stage's AI calls cost the most.
+        </p>
+        <div id="agentBreakdownContainer">
+          <p class="kpi-subtext">Loading…</p>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <h3>☁️ Which Service Was Billed</h3>
+        <p style="margin: -0.5rem 0 1rem 0; font-size: 0.8rem; color: var(--text-secondary);">
+          Google Gemini writes scripts and generates images; ElevenLabs generates voiceovers, and so on.
+          This shows which outside company you're actually paying.
+        </p>
+        <div id="providerBreakdownContainer">
+          <p class="kpi-subtext">Loading…</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Transaction History Table -->
+    <div class="section-card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+        <h3 style="margin:0; border:none; padding:0;">📜 Every Charge, One by One</h3>
+        <button class="nav-btn" onclick="fetchAnalytics()">🔄 Refresh</button>
+      </div>
+      <p style="margin: 0 0 1rem 0; font-size: 0.8rem; color: var(--text-secondary);">
+        The most recent 100 individual charges, newest first. Each row is one billed API call.
+        <strong>Repair</strong> means the AI's answer failed a quality check and had to be retried —
+        that row is money spent on a do-over, on top of the original attempt.
+      </p>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Pipeline Step</th>
+              <th>Service</th>
+              <th>What Happened</th>
+              <th>Amount Used</th>
+              <th>Cost (₹)</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="ledgerTableBody">
+            <tr><td colspan="7" style="text-align: center; color: var(--text-secondary);">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    async function fetchAnalytics() {
+      try {
+        const res = await fetch('/api/analytics/summary');
+        const data = await res.json();
+        if (!data.success) return;
+
+        // Populate KPIs in INR (₹)
+        document.getElementById('kpiTotalSpend').textContent = `₹${(data.totalSpendInr || (data.totalSpendUsd * 86.5)).toFixed(2)}`;
+        document.getElementById('kpiTotalTx').textContent = `from ${data.totalTransactions} billed action${data.totalTransactions === 1 ? '' : 's'}`;
+        document.getElementById('kpiAvgDraft').textContent = `₹${(data.avgCostPerDraftInr || (data.avgCostPerDraftUsd * 86.5)).toFixed(2)}`;
+        document.getElementById('kpiAvgSec').textContent = `₹${(data.avgCostPerVideoSecondInr || (data.avgCostPerVideoSecondUsd * 86.5)).toFixed(2)}`;
+        document.getElementById('kpiRepairRatio').textContent = `${data.repairSpendPercentage}%`;
+        document.getElementById('kpiRepairSpend').textContent = `₹${(data.totalRepairSpendInr || (data.totalRepairSpendUsd * 86.5)).toFixed(2)} — when an AI's first answer failed a quality check and had to retry`;
+
+        // Check unregistered
+        if (data.unregisteredCount > 0) {
+          const unregRes = await fetch('/api/analytics/unregistered');
+          const unregData = await unregRes.json();
+          if (unregData.items && unregData.items.length > 0) {
+            const first = unregData.items[0];
+            document.getElementById('unregDetails').textContent = `${first.provider}:${first.modelOrAction} (${first.count} calls)`;
+            document.getElementById('regProvider').value = first.provider;
+            document.getElementById('regModel').value = first.modelOrAction;
+            document.getElementById('unregAlert').classList.add('active');
+          }
+        } else {
+          document.getElementById('unregAlert').classList.remove('active');
+        }
+
+        // Render Agent Breakdown (in ₹ INR)
+        const agentContainer = document.getElementById('agentBreakdownContainer');
+        if (data.agentSpendBreakdown && data.agentSpendBreakdown.length > 0) {
+          agentContainer.innerHTML = data.agentSpendBreakdown.map(a => {
+            const inrVal = a.totalCostInr || (a.totalCostUsd * 86.5);
+            return `
+              <div class="progress-item">
+                <div class="progress-label">
+                  <span>${a.agentName}</span>
+                  <span>₹${inrVal.toFixed(2)} (${a.percentage.toFixed(1)}%)</span>
+                </div>
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" style="width: ${Math.min(100, Math.max(5, a.percentage))}%;"></div>
+                </div>
+              </div>
+            `;
+          }).join('');
+        } else {
+          agentContainer.innerHTML = '<p class="kpi-subtext">Nothing spent yet — this fills in once you generate a script, voiceover, or render.</p>';
+        }
+
+        // Render Provider Breakdown (in ₹ INR)
+        const providerContainer = document.getElementById('providerBreakdownContainer');
+        if (data.providerSpendBreakdown && data.providerSpendBreakdown.length > 0) {
+          providerContainer.innerHTML = data.providerSpendBreakdown.map(p => {
+            const inrVal = p.totalCostInr || (p.totalCostUsd * 86.5);
+            return `
+              <div class="progress-item">
+                <div class="progress-label">
+                  <span>${p.provider}</span>
+                  <span>₹${inrVal.toFixed(2)} (${p.percentage.toFixed(1)}%)</span>
+                </div>
+                <div class="progress-bar-bg">
+                  <div class="progress-bar-fill" style="width: ${Math.min(100, Math.max(5, p.percentage))}%;"></div>
+                </div>
+              </div>
+            `;
+          }).join('');
+        } else {
+          providerContainer.innerHTML = '<p class="kpi-subtext">Nothing spent yet — this fills in once you generate a script, voiceover, or render.</p>';
+        }
+
+        // Render Recent Ledger Table (in ₹ INR)
+        const tbody = document.getElementById('ledgerTableBody');
+        if (data.recentTransactions && data.recentTransactions.length > 0) {
+          tbody.innerHTML = data.recentTransactions.map(tx => {
+            let statusBadge = '<span class="badge badge-ok">✓ Normal</span>';
+            if (tx.isRepair) statusBadge = '<span class="badge badge-repair">↻ Repair</span>';
+            else if (tx.isUnregistered) statusBadge = '<span class="badge badge-unreg">? Unpriced</span>';
+
+            const timeStr = new Date(tx.timestamp).toLocaleTimeString();
+            const inrVal = tx.totalCostInr || (tx.totalCostUsd * 86.5);
+            return `
+              <tr>
+                <td>${timeStr}</td>
+                <td><strong>${tx.agentName}</strong></td>
+                <td>${tx.provider}</td>
+                <td>${tx.action} (${tx.modelOrAction})</td>
+                <td>${tx.unitsUsed} ${tx.unitType}</td>
+                <td><strong>₹${inrVal.toFixed(4)}</strong></td>
+                <td>${statusBadge}</td>
+              </tr>
+            `;
+          }).join('');
+        } else {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-secondary); padding: 2rem 1rem;">No charges yet. Start a video draft on the dashboard and they\'ll show up here in real time.</td></tr>';
+        }
+
+      } catch (err) {
+        console.error("Failed to fetch analytics:", err);
+      }
+    }
+
+    async function registerRate() {
+      const provider = document.getElementById('regProvider').value;
+      const modelOrAction = document.getElementById('regModel').value;
+      const unitType = document.getElementById('regUnitType').value;
+      const pricePerUnitUsd = parseFloat(document.getElementById('regPrice').value);
+
+      if (!provider || !modelOrAction || isNaN(pricePerUnitUsd)) {
+        alert("Please enter valid provider, model, and price per unit.");
+        return;
+      }
+
+      const res = await fetch('/api/analytics/pricing/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, modelOrAction, unitType, pricePerUnitUsd })
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        alert(`Registered pricing! Retroactively updated ${data.recalculatedTransactionsCount} past transactions.`);
+        fetchAnalytics();
+      } else {
+        alert("Registration failed: " + data.error);
+      }
+    }
+
+    // Auto-fetch analytics on load
+    fetchAnalytics();
+    setInterval(fetchAnalytics, 10000);
+  </script>
+</body>
+</html>

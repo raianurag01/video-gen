@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1080" />
+  <title>Video Gen — Whiteboard Stage</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --stage-bg: #fbfbf7; --stage-accent: #d1461f; }
+    html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--stage-bg); }
+    #stage {
+      position: relative; width: 1080px; height: 1920px;
+      background:
+        linear-gradient(var(--stage-bg), var(--stage-bg)),
+        repeating-linear-gradient(0deg, color-mix(in srgb, var(--stage-bg) 85%, #16324f) 0 1px, transparent 1px 64px),
+        repeating-linear-gradient(90deg, color-mix(in srgb, var(--stage-bg) 85%, #16324f) 0 1px, transparent 1px 64px);
+      font-family: "Comic Sans MS", "Segoe Print", "Bradley Hand", cursive;
+      color: #1c1c1c;
+    }
+    #overlay-container { position: absolute; inset: 0; display: none; }
+
+    /* One big drawn illustration per scene, revealed by a hand. */
+    #board { position: absolute; left: 60px; right: 60px; top: 90px; bottom: 400px; }
+
+    /* Vector illustration drawn stroke-by-stroke (preferred). */
+    .wb-draw { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
+    .wb-draw svg { display: block; width: 100%; height: 100%; }
+    .wb-draw svg path { fill: none; stroke: var(--wb-stroke, #16324f); stroke-width: var(--wb-stroke-w, 4); stroke-linecap: round; stroke-linejoin: var(--wb-stroke-join, round); }
+    .wb-draw-hand {
+      position: absolute; width: 200px; height: 200px; left: 0; top: 0;
+      transform: translate(-9999px, -9999px); pointer-events: none; z-index: 5;
+    }
+    .wb-draw-caption {
+      position: absolute; left: 0; right: 0; bottom: 30px; text-align: center;
+      font-size: 58px; font-weight: 700; color: var(--stage-accent); line-height: 1.05;
+      opacity: 0; transition: opacity .4s ease;
+    }
+
+    /* Large centered illustration (AI-generated raster line art — fallback). */
+    .wb-hero { position: absolute; left: 0; right: 0; top: 20px; text-align: center; }
+    .wb-hero-art {
+      position: relative; width: 720px; height: 720px; margin: 0 auto;
+      clip-path: inset(0 100% 0 0);            /* the hand "draws" it in via this wipe */
+      animation: wbWipe 1.6s ease forwards;
+    }
+    /* multiply blend: the illustration's white background disappears into the
+       board (white × anything = that thing), leaving only the black strokes —
+       so it blends into the paper color and any theme background, no rectangle. */
+    .wb-hero-art img { width: 100%; height: 100%; object-fit: contain; display: block; mix-blend-mode: multiply; }
+    .wb-hero-caption {
+      font-size: 64px; font-weight: 700; color: var(--stage-accent); line-height: 1.05; margin-top: 12px;
+      opacity: 0; animation: wbLabel .5s ease forwards; animation-delay: 1.5s;
+    }
+    .wb-hero-hand {
+      position: absolute; left: -20px; top: 120px; width: 190px; height: 190px;
+      pointer-events: none; animation: wbHandHero 1.6s ease forwards;
+    }
+
+    /* Scattered small icons (fallback when no generated illustration). */
+    .wb-item { position: absolute; width: 360px; text-align: center; }
+    .wb-art {
+      position: relative; width: 280px; height: 280px; margin: 0 auto;
+      clip-path: inset(0 100% 0 0);
+      animation: wbWipe 1.1s ease forwards;
+    }
+    .wb-art svg { width: 100% !important; height: 100% !important; display: block; }
+    .wb-label {
+      font-size: 52px; font-weight: 700; color: #16324f; line-height: 1.05; margin-top: 6px;
+      opacity: 0; animation: wbLabel .4s ease forwards;
+    }
+    .wb-label.accent { color: var(--stage-accent); }
+    .wb-hand {
+      position: absolute; left: -10px; top: 60px; width: 150px; height: 150px;
+      pointer-events: none; animation: wbHand 1.1s ease forwards;
+    }
+    @keyframes wbWipe  { to { clip-path: inset(0 0 0 0); } }
+    @keyframes wbHand  { 0% { transform: translateX(0); opacity: 1; } 86% { opacity: 1; } 100% { transform: translateX(280px); opacity: 0; } }
+    @keyframes wbHandHero { 0% { transform: translate(0,0); opacity: 1; } 88% { opacity: 1; } 100% { transform: translate(720px, 40px); opacity: 0; } }
+    @keyframes wbLabel { to { opacity: 1; } }
+
+    /* Platform safe-zone margins — cleared of TikTok/Reels/Shorts native UI at once. */
+    #subtitle-wrap { position: absolute; left: 80px; right: 130px; bottom: 580px; display: flex; justify-content: center; }
+    #subtitle-box { width: 100%; }
+    #subtitle-text {
+      text-align: center; font-size: var(--font-size-sub, 58px); line-height: 1.25; color: #2a2a2a;
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px;
+    }
+    #subtitle-text .word { opacity: .55; }
+    #subtitle-text .word.word-active { opacity: 1; color: var(--stage-accent); }
+  </style>
+  <link rel="stylesheet" href="stage-effects.css" />
+</head>
+<body>
+<div id="stage">
+  <div id="overlay-container"></div>
+  <div id="board"></div>
+  <div id="subtitle-wrap"><div id="subtitle-box"><div id="subtitle-text"></div></div></div>
+</div>
+<div id="fx-layer"></div>
+
+<audio id="narration" preload="auto"></audio>
+<script src="stage-core.js"></script>
+<script src="stage-effects.js"></script>
+<script>
+(function () {
+  'use strict';
+  const data       = window.VIDEO_DATA || {};
+  const scenes     = data.scenes    || [];
+  const narration  = data.narration || { lines: [] };
+  const audioPath  = data.audioPath || '';
+  const timestamps = data.timestamps || null;
+
+  if (data.subtitleFontOverridePx) {
+    document.body.style.setProperty('--font-size-sub', data.subtitleFontOverridePx + 'px');
+  }
+  // A whiteboard is always LIGHT paper — we deliberately do NOT apply the
+  // channel palette's background colour (themeColors[0]) here, or a dark
+  // palette would black out the board and hide the dark-ink strokes. Only the
+  // accent (themeColors[1]) is themed, and only if it's light enough to read
+  // on cream; otherwise the caption keeps a safe default accent.
+  function isDark(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return false;
+    const n = parseInt(m[1], 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 40; // near-black
+  }
+  const rawAccent = (Array.isArray(data.themeColors) && data.themeColors[1]) || '';
+  const accentColor = (rawAccent && !isDark(rawAccent)) ? rawAccent : '#d1461f';
+  document.body.style.setProperty('--stage-accent', accentColor);
+  // --stage-bg intentionally left at the CSS default (#fbfbf7 cream).
+
+  // Whiteboard art style → matching stroke render (must track the illustration
+  // look chosen at generation time; see artStyleSpec.ts). Defaults to bold_marker.
+  const ART_STROKE = {
+    bold_marker: { w: 4,   color: '#16324f', join: 'round' },
+    fine_pen:    { w: 2.4, color: '#1a1a2e', join: 'round' },
+    kids_book:   { w: 5.5, color: '#2b2b2b', join: 'round' },
+  };
+  const stroke = ART_STROKE[data.artStyle] || ART_STROKE.bold_marker;
+  document.body.style.setProperty('--wb-stroke', stroke.color);
+  document.body.style.setProperty('--wb-stroke-w', String(stroke.w));
+  document.body.style.setProperty('--wb-stroke-join', stroke.join);
+
+  const audio      = document.getElementById('narration');
+  const boardEl     = document.getElementById('board');
+  const subtitleEl  = document.getElementById('subtitle-text');
+
+  // Where each scene's cards land (percentages of the board box), spread out.
+  const SLOTS = [
+    { x: 4,  y: 6 },
+    { x: 50, y: 40 },
+    { x: 34, y: 4 },
+    { x: 6,  y: 46 },
+  ];
+
+  // A marker/pen that rides the leading edge of the wipe as each icon draws in.
+  const HAND_SVG = `<svg viewBox="0 0 150 150" xmlns="http://www.w3.org/2000/svg"><g transform="rotate(32 75 75)"><rect x="60" y="18" width="30" height="82" rx="12" fill="#2f2f33" stroke="#111" stroke-width="2"/><rect x="60" y="26" width="30" height="14" rx="6" fill="${accentColor}"/><path d="M60 100 L90 100 L82 122 L68 122 Z" fill="#f2cd94"/><path d="M72 122 L78 122 L75 134 Z" fill="#16324f"/></g></svg>`;
+
+  // Fallback inline icon set (used only when a card has no resolved Iconify SVG).
+  const ICONS = {
+    chart:'<polyline points="15,85 15,15"/><polyline points="15,85 85,85"/><polyline points="28,70 45,50 60,60 80,28"/>',
+    bulb:'<path d="M50 18 C32 18 26 42 40 56 L40 66 L60 66 L60 56 C74 42 68 18 50 18 Z"/><path d="M42 74 L58 74 M44 82 L56 82"/>',
+    lock:'<path d="M32 48 L68 48 L68 82 L32 82 Z"/><path d="M40 48 L40 36 C40 22 60 22 60 36 L60 48"/>',
+    star:'<path d="M50 14 L60 40 L88 40 L64 58 L74 84 L50 66 L26 84 L36 58 L12 40 L40 40 Z"/>',
+    droplet:'<path d="M50 15 C65 40 78 55 78 68 C78 84 65 92 50 92 C35 92 22 84 22 68 C22 55 35 40 50 15 Z"/>',
+    germ:'<circle cx="50" cy="50" r="20"/><path d="M50 20 L50 30 M50 70 L50 80 M20 50 L30 50 M70 50 L80 50 M27 27 L34 34 M66 66 L73 73 M73 27 L66 34 M34 66 L27 73"/>',
+    jar:'<path d="M35 30 L35 22 L65 22 L65 30"/><path d="M30 30 L70 30 L70 82 C70 88 64 92 58 92 L42 92 C36 92 30 88 30 82 Z"/><path d="M30 48 L70 48"/>',
+    check:'<polyline points="20,52 42,74 82,28"/>',
+    clock:'<circle cx="50" cy="50" r="35"/><path d="M50 30 L50 50 L68 62"/>',
+    book:'<path d="M50 25 C40 18 25 18 18 22 L18 78 C25 74 40 74 50 81 C60 74 75 74 82 78 L82 22 C75 18 60 18 50 25 Z"/><path d="M50 25 L50 81"/>'
+  };
+  function iconSvg(keyword) {
+    const key = String(keyword || '').toLowerCase();
+    const match = Object.keys(ICONS).find((k) => key.includes(k)) || null;
+    const inner = match ? ICONS[match] : '<circle cx="50" cy="50" r="30"/>';
+    return `<svg viewBox="0 0 100 100" style="stroke:#16324f;stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round">${inner}</svg>`;
+  }
+
+  const cardsBySceneId = new Map();
+  for (const s of scenes) cardsBySceneId.set(s.sceneId, s.whiteboardCards || []);
+
+  // Word timings, scene grouping and the frame clock all come from stage-core.js
+  // now — this file used to carry its own drifted copy of the parser and drove
+  // highlighting off `timeupdate` (~4 Hz).
+  const timedWords = StageCore.buildTimedWords(narration, timestamps);
+  const maxTime = timedWords.reduce((m, w) => w.end !== null ? Math.max(m, w.end) : m, 0);
+
+  const lineBySceneId = new Map();
+  for (const tw of timedWords) {
+    if (!lineBySceneId.has(tw.sceneId)) lineBySceneId.set(tw.sceneId, []);
+    lineBySceneId.get(tw.sceneId).push(tw);
+  }
+
+  // How long each scene is on screen (from its word timings) — the drawing is
+  // animated over a portion of that so it finishes while the narrator is still
+  // talking about it.
+  const sceneSpan = new Map();
+  for (const [sid, words] of lineBySceneId) {
+    const starts = words.map(w => w.start).filter(v => v !== null);
+    const ends = words.map(w => w.end).filter(v => v !== null);
+    if (starts.length && ends.length) sceneSpan.set(sid, Math.max(0.6, Math.min(...starts) === Infinity ? 2.5 : (Math.max(...ends) - Math.min(...starts))));
+  }
+  function drawDurationMs(sid) {
+    const span = sceneSpan.get(sid) || 2.5;
+    // Nearly fill the scene's actual on-screen time (92%), not a fixed 3.8s
+    // ceiling — the old cap made the pencil finish drawing around the
+    // halfway point of any scene longer than ~5.8s, leaving the back half of
+    // the clip sitting on a fully-drawn, motionless image (looks like the
+    // draw animation "isn't working" past scene 1, which happened to be
+    // short enough for the cap to not matter). The 1200ms floor keeps very
+    // short scenes from feeling rushed to the point of being imperceptible.
+    return Math.max(1200, span * 0.92 * 1000);
+  }
+
+  function fileUrl(p) {
+    if (!p) return '';
+    if (p.startsWith('file://') || p.startsWith('data:')) return p;
+    return 'file:///' + String(p).replace(/\\/g, '/');
+  }
+
+  // ── Stroke-by-stroke draw engine ──────────────────────────────────────────
+  // For a vector illustration (card.drawSvg from potrace), the hand traces the
+  // actual path: stroke-dashoffset reveals the line, and the marker rides the
+  // current pen point (getPointAtLength → screen px via getScreenCTM).
+  let currentDraw = null; // { segs:[{el,len,cum}], total, hand, startMs, durMs, container }
+  const HAND_TIP = { x: 42, y: 24 }; // where the pen tip sits inside the 200px hand box
+
+  function setupVectorDraw(container, svgEl, handEl) {
+    const paths = Array.from(svgEl.querySelectorAll('path'));
+    if (!paths.length) return null;
+    // Auto-trim: fit the viewBox to the actual drawing bbox (+padding) so it
+    // fills the frame regardless of the source image's margins.
+    try {
+      let bb = null;
+      for (const p of paths) { const b = p.getBBox(); bb = bb ? { x: Math.min(bb.x, b.x), y: Math.min(bb.y, b.y), x2: Math.max(bb.x2, b.x + b.width), y2: Math.max(bb.y2, b.y + b.height) } : { x: b.x, y: b.y, x2: b.x + b.width, y2: b.y + b.height }; }
+      if (bb) { const pad = Math.max((bb.x2 - bb.x), (bb.y2 - bb.y)) * 0.04; svgEl.setAttribute('viewBox', `${bb.x - pad} ${bb.y - pad} ${(bb.x2 - bb.x) + pad * 2} ${(bb.y2 - bb.y) + pad * 2}`); }
+    } catch {}
+    svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+    const segs = []; let total = 0;
+    for (const el of paths) {
+      const len = el.getTotalLength() || 0;
+      el.style.strokeDasharray = len; el.style.strokeDashoffset = len;
+      segs.push({ el, len, cum: total }); total += len;
+    }
+
+    // Camera pan targets: normalized (0-1) position of the FIRST stroke's start
+    // and the LAST stroke's end within the trimmed viewBox, so the "camera" can
+    // gently drift from where the drawing begins toward where it ends as it's
+    // drawn — turning a static frame into a live whiteboard shot.
+    let panFrom = { x: 0.5, y: 0.5 }, panTo = { x: 0.5, y: 0.5 };
+    try {
+      if (bb) {
+        const vbW = (bb.x2 - bb.x) || 1, vbH = (bb.y2 - bb.y) || 1;
+        const s0 = segs[0].el.getPointAtLength(0);
+        const sN = segs[segs.length - 1].el.getPointAtLength(segs[segs.length - 1].len);
+        panFrom = { x: Math.min(1, Math.max(0, (s0.x - bb.x) / vbW)), y: Math.min(1, Math.max(0, (s0.y - bb.y) / vbH)) };
+        panTo   = { x: Math.min(1, Math.max(0, (sN.x - bb.x) / vbW)), y: Math.min(1, Math.max(0, (sN.y - bb.y) / vbH)) };
+      }
+    } catch {}
+
+    return { segs, total: total || 1, hand: handEl, svgEl, panFrom, panTo };
+  }
+
+  function tickDraw() {
+    if (currentDraw) {
+      const d = currentDraw;
+      const p = Math.min(1, (performance.now() - d.startMs) / d.durMs);
+      // Linear, not eased — a real hand draws at roughly constant speed. An
+      // ease-out curve front-loads the reveal (fast start, slow tail), so a
+      // simple shape looks basically finished well before the pencil actually
+      // stops moving — reads as "the pencil moves after the drawing is done."
+      const drawn = d.total * p;
+      let cur = null, localLen = 0;
+      for (const s of d.segs) {
+        if (drawn >= s.cum + s.len) { s.el.style.strokeDashoffset = 0; }
+        else if (drawn > s.cum) { const l = drawn - s.cum; s.el.style.strokeDashoffset = s.len - l; cur = s; localLen = l; }
+        else { s.el.style.strokeDashoffset = s.len; }
+      }
+      // Camera: a gentle push-in (Ken Burns) whose focus drifts from where the
+      // drawing starts toward where it ends. Subtle on purpose (max ~11% zoom)
+      // so it reads as "alive," never seasick. The hand stays glued to the pen
+      // because its screen position is recomputed below from the post-transform
+      // getScreenCTM every frame.
+      if (d.svgEl) {
+        const cp = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; // easeInOut
+        const ox = (d.panFrom.x + (d.panTo.x - d.panFrom.x) * cp) * 100;
+        const oy = (d.panFrom.y + (d.panTo.y - d.panFrom.y) * cp) * 100;
+        const scale = 1 + 0.11 * cp;
+        d.svgEl.style.transformOrigin = ox.toFixed(1) + '% ' + oy.toFixed(1) + '%';
+        d.svgEl.style.transform = 'scale(' + scale.toFixed(4) + ')';
+      }
+      if (cur && d.hand && p < 1) {
+        try {
+          const pt = cur.el.getPointAtLength(localLen);
+          const m = cur.el.getScreenCTM();
+          if (m) {
+            const rect = d.container.getBoundingClientRect();
+            const sx = pt.x * m.a + pt.y * m.c + m.e, sy = pt.x * m.b + pt.y * m.d + m.f;
+            d.hand.style.transform = `translate(${(sx - rect.left) - HAND_TIP.x}px, ${(sy - rect.top) - HAND_TIP.y}px)`;
+            d.hand.style.opacity = 1;
+          }
+        } catch {}
+      } else if (d.hand && p >= 1) {
+        d.hand.style.opacity = 0;
+        const cap = d.container.querySelector('.wb-draw-caption'); if (cap) cap.style.opacity = 1;
+      }
+    }
+    requestAnimationFrame(tickDraw);
+  }
+  requestAnimationFrame(tickDraw);
+
+  let currentSceneId = null, wordEls = [];
+  function drawScene(sceneId) {
+    if (sceneId === currentSceneId) return;
+    currentSceneId = sceneId;
+    currentDraw = null;
+
+    const cards = cardsBySceneId.get(sceneId) || [];
+    const vector = cards.find((c) => c.drawSvg);
+    const hero = cards.find((c) => c.image);
+
+    if (vector) {
+      // Preferred: the illustration drawn stroke-by-stroke, hand tracing it.
+      boardEl.innerHTML = `<div class="wb-draw">${vector.drawSvg}<div class="wb-draw-hand">${HAND_SVG}</div><div class="wb-draw-caption">${vector.text || ''}</div></div>`;
+      const container = boardEl.querySelector('.wb-draw');
+      const svgEl = container.querySelector('svg');
+      const handEl = container.querySelector('.wb-draw-hand');
+      const setup = setupVectorDraw(container, svgEl, handEl);
+      if (setup) currentDraw = { ...setup, container, startMs: performance.now(), durMs: drawDurationMs(sceneId) };
+    } else if (hero) {
+      // Fallback: the raster illustration revealed by a wipe.
+      boardEl.innerHTML = `<div class="wb-hero">
+        <div class="wb-hero-art"><img src="${fileUrl(hero.image)}" alt=""></div>
+        <div class="wb-hero-hand">${HAND_SVG}</div>
+        <div class="wb-hero-caption">${hero.text || ''}</div>
+      </div>`;
+    } else {
+      // Last resort: the small scattered outline icons.
+      boardEl.innerHTML = cards.map((c, i) => {
+        const slot   = SLOTS[i % SLOTS.length];
+        const art    = c.svg || iconSvg(c.keyword);
+        const accent = i % 2 === 1 ? ' accent' : '';
+        const d      = (i * 1.2).toFixed(2);          // stagger each card's draw
+        return `<div class="wb-item" style="left:${slot.x}%;top:${slot.y}%">
+          <div class="wb-art" style="animation-delay:${d}s">${art}</div>
+          <div class="wb-hand" style="animation-delay:${d}s">${HAND_SVG}</div>
+          <div class="wb-label${accent}" style="animation-delay:${(i * 1.2 + 0.9).toFixed(2)}s">${c.text || ''}</div>
+        </div>`;
+      }).join('');
+    }
+
+    const words = lineBySceneId.get(sceneId) || [];
+    subtitleEl.innerHTML = words.map((w) => `<span class="word">${w.text}</span>`).join(' ');
+    wordEls = Array.from(subtitleEl.querySelectorAll('.word'));
+  }
+
+  const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
+
+  const stage = StageCore.init({
+    onFrame: function (t, st) {
+      fxLayer.frame(t, st.progress);
+      if (st.sceneId === null) return;
+      drawScene(st.sceneId);
+      wordEls.forEach(function (el, i) {
+        el.classList.toggle('word-active', i === st.indexWithinScene);
+      });
+    },
+  });
+
+  // Paint the first scene immediately so the opening frame is never blank.
+  if (lineBySceneId.size > 0) drawScene(lineBySceneId.keys().next().value);
+
+})();
+</script>
+</body>
+</html>

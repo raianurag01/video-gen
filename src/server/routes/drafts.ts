@@ -1,0 +1,473 @@
+import { Router, Request, Response, NextFunction } from "express";
+import path from "path";
+import fs from "fs";
+import multer from "multer";
+import { randomUUID } from "crypto";
+import { PDFParse } from "pdf-parse";
+import mammoth from "mammoth";
+import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
+import { ScriptwriterAgent } from "../../agents/scriptWriter";
+import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
+import { resolvePlatform } from "../../pipeline/platformSpec";
+import { distillAndStore } from "../../pipeline/agentMemory";
+import { ResearcherAgent } from "../../agents/researcher";
+import type { ResearchPack } from "../../agents/researcher/schemas";
+import { validateScript, ScriptValidationResult } from "../../agents/scriptCritic/validators";
+import { logger } from "../../core/logger";
+import type { Script } from "../../agents/scriptWriter";
+import { PublisherAgent, Platform as PublishPlatform } from "../../agents/publisher";
+
+const VALID_PUBLISH_PLATFORMS: PublishPlatform[] = ["youtube", "instagram", "x"];
+function resolvePublishPlatform(v: unknown): PublishPlatform {
+  return VALID_PUBLISH_PLATFORMS.includes(v as PublishPlatform) ? (v as PublishPlatform) : "youtube";
+}
+
+interface RouteDependencies {
+  draftsDb: DraftsDB;
+  scriptwriter: ScriptwriterAgent;
+  outputBase: string;
+}
+
+const RESEARCH_UPLOAD_DIR = path.resolve(__dirname, "../../../uploads/research");
+if (!fs.existsSync(RESEARCH_UPLOAD_DIR)) fs.mkdirSync(RESEARCH_UPLOAD_DIR, { recursive: true });
+
+const researchUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, RESEARCH_UPLOAD_DIR),
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname)}`),
+  }),
+});
+
+// Deterministic, zero-token validation pass over freshly generated variants — CTA presence,
+// scene-count range, narrator-mode invariant, duration-vs-platform-window. Logs findings now;
+// full LLM critic + repair loop (ScriptCritic) is a follow-up, this just stops issues from
+// going unnoticed in the meantime.
+function validateVariants(
+  variants: Record<string, Script>,
+  styleType: string,
+  platform?: string
+): Record<string, ScriptValidationResult> {
+  const results: Record<string, ScriptValidationResult> = {};
+  for (const [variantId, script] of Object.entries(variants)) {
+    const result = validateScript(script, resolveStyleType(styleType), platform);
+    results[variantId] = result;
+    if (result.hardFailures.length > 0) {
+      logger.warn({ variantId, hardFailures: result.hardFailures }, "Script variant failed deterministic validation");
+    } else if (result.softWarnings.length > 0) {
+      logger.info({ variantId, softWarnings: result.softWarnings }, "Script variant has soft validation warnings");
+    }
+  }
+  return results;
+}
+
+// Shared by /jobs/draft-script and /jobs/upload-research (the dashboard's and MCP's actual entry
+// points) so both benefit from the same verified ResearchPack (angle/spine/claims/guardrails)
+// that /jobs/research always used — instead of only the dedicated endpoint nobody actually calls.
+// Falls back to the raw-text path used before this existed if the Researcher itself fails (source
+// too thin, verification exhausted its repairs) rather than introducing a new hard failure mode
+// on flows that never used to be able to fail this way.
+async function researchThenGenerate(
+  researcher: ResearcherAgent,
+  scriptwriter: ScriptwriterAgent,
+  sourceText: string,
+  resolvedStyle: string,
+  resolvedPlatform: string | undefined,
+  draftId: string | undefined,
+  enableWebGrounding?: boolean
+): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null }> {
+  try {
+    const researchResult = await researcher.run(
+      { sourceText, platform: resolvedPlatform as any, styleHint: resolvedStyle as any },
+      { draftId, enableWebGrounding }
+    );
+    if (researchResult.status !== "failed" && researchResult.pack) {
+      const { topic, variants } = await scriptwriter.generateVariants(
+        researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext
+      );
+      return { topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack };
+    }
+    logger.warn({ error: researchResult.error }, "ResearcherAgent failed verification — falling back to raw-text script generation");
+  } catch (err) {
+    logger.warn({ error: (err as Error).message }, "ResearcherAgent threw — falling back to raw-text script generation");
+  }
+  const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform);
+  return { topic, variants, researchPack: null };
+}
+
+function draftScriptMismatch(draft: ScriptDraft): boolean {
+  const activeScript = getActiveVariant(draft);
+  if (!activeScript) return false;
+  return !assertNarratorModeMatches(draft.visualConfig.styleType, activeScript.scenes).ok;
+}
+
+export function createDraftsRoutes(deps: RouteDependencies): Router {
+  const router = Router();
+  const publisher = new PublisherAgent();
+  const researcher = new ResearcherAgent();
+
+  function toOutputUrl(absPath: string | null | undefined): string | null {
+    if (!absPath) return null;
+    const rel = path.relative(deps.outputBase, absPath);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    return "/output/" + rel.replace(/\\/g, "/");
+  }
+
+  // GET /api/jobs/draft/:id
+  // POST /api/jobs/draft/:id/active-variant
+  // Records which variant the editor is showing, so render / style / voice /
+  // patch all act on the SAME script instead of silently defaulting to the
+  // first one in insertion order.
+  router.post("/jobs/draft/:id/active-variant", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.id);
+      const { variantId } = req.body as { variantId?: string };
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      if (!variantId || !draft.variants[variantId]) {
+        res.status(400).json({ error: `unknown variantId '${variantId}' for this draft` });
+        return;
+      }
+      deps.draftsDb.updateDraft(draftId, { activeVariantId: variantId });
+      res.json({ success: true, activeVariantId: variantId });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/jobs/draft/:id", (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draft = deps.draftsDb.getDraft(String(req.params.id));
+      if (!draft) {
+        res.status(404).json({ error: "draft not found" });
+        return;
+      }
+      res.json({
+        ...draft,
+        audioPath: toOutputUrl(draft.audioPath),
+        scriptMismatch: draftScriptMismatch(draft),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/revise-script
+  router.post("/jobs/revise-script", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId, feedbackText, activeTab } = req.body as {
+        draftId?: string;
+        feedbackText?: string;
+        activeTab?: string;
+      };
+      if (!draftId || !feedbackText || !activeTab) {
+        res.status(400).json({ error: "draftId, feedbackText, and activeTab are required" });
+        return;
+      }
+
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) {
+        res.status(404).json({ error: "draft not found" });
+        return;
+      }
+
+      const currentScript = draft.variants[activeTab];
+      if (!currentScript) {
+        res.status(400).json({ error: `no variant '${activeTab}' in draft` });
+        return;
+      }
+
+      const revised = await deps.scriptwriter.reviseScript(currentScript, feedbackText, activeTab, draft.visualConfig.styleType);
+
+      const updatedVariants = { ...draft.variants, [activeTab]: revised };
+      const updated = deps.draftsDb.updateDraft(draftId, { variants: updatedVariants });
+      if (!updated) {
+        res.status(500).json({ error: "failed to persist revised draft" });
+        return;
+      }
+
+      res.json({ draftId, variantId: activeTab, script: revised });
+
+      void distillAndStore({
+        source: "revise-script",
+        provenance: { draftId, variantId: activeTab },
+        styleType: draft.visualConfig.styleType,
+        framework: currentScript.framework,
+        platform: draft.visualConfig.platform,
+        feedbackText,
+        before: JSON.stringify(currentScript.scenes),
+        after: JSON.stringify(revised.scenes),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/research — Runs ResearcherAgent and generates ResearchPack + Script Brief
+  router.post("/jobs/research", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { sourceText, draftId, platform, styleType, audienceHint, enableWebGrounding } = req.body as {
+        sourceText?: string;
+        draftId?: string;
+        platform?: string;
+        styleType?: string;
+        audienceHint?: string;
+        enableWebGrounding?: boolean;
+      };
+
+      if (!sourceText || typeof sourceText !== "string" || !sourceText.trim()) {
+        res.status(400).json({ error: "sourceText is required" });
+        return;
+      }
+
+      const resolvedPlatform = resolvePlatform(platform);
+      const resolvedStyle = resolveStyleType(styleType);
+
+      const researchResult = await researcher.run(
+        {
+          sourceText,
+          platform: resolvedPlatform,
+          styleHint: resolvedStyle,
+          audienceHint,
+        },
+        { draftId, enableWebGrounding }
+      );
+
+      if (researchResult.status === "failed" || !researchResult.pack) {
+        res.status(422).json({
+          error: "Research phase failed verification",
+          detail: researchResult.error || "Source text failed ResearchPack verification checks",
+          verification: researchResult.verification,
+          repairs: researchResult.repairs,
+        });
+        return;
+      }
+
+      // Generate script variants from the full verified ResearchPack (angle, spine, claims,
+      // platform fit, guardrails) — not just scriptBrief, which threw away everything but the prose.
+      const { topic, variants } = await deps.scriptwriter.generateVariants(
+        researchResult.pack,
+        resolvedStyle,
+        resolvedPlatform,
+        researchResult.webContext
+      );
+      const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
+
+      const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
+      let draft;
+
+      if (existing) {
+        draft = deps.draftsDb.updateDraft(existing.id, {
+          topic: researchResult.pack.topic || topic,
+          variants,
+          activeVariantId: Object.keys(variants)[0] ?? null,
+          researchPack: researchResult.pack,
+          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+          audioStatus: "idle",
+          audioPath: null,
+          stylePlan: null,
+          styleSetupComplete: false,
+          renderStatus: "draft",
+          renderError: null,
+          renderConfig: null,
+        });
+      } else {
+        draft = {
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          topic: researchResult.pack.topic || topic,
+          variants,
+          activeVariantId: Object.keys(variants)[0] ?? null,
+          researchPack: researchResult.pack,
+          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+        };
+        deps.draftsDb.saveDraft(draft);
+      }
+
+      res.json({ success: true, draft, research: researchResult, validations });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/draft-script
+  router.post("/jobs/draft-script", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { researchText, draftId, styleType, platform, forceRedraft, enableWebGrounding } = req.body as {
+        researchText?: string; draftId?: string; styleType?: string; platform?: string; forceRedraft?: boolean; enableWebGrounding?: boolean;
+      };
+      if (!researchText || typeof researchText !== "string" || !researchText.trim()) {
+        res.status(400).json({ error: "researchText is required" });
+        return;
+      }
+
+      const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
+      if (existing && existing.variants && Object.keys(existing.variants).length > 0 && !forceRedraft) {
+        res.json(existing);
+        return;
+      }
+
+      const resolvedStyle = resolveStyleType(styleType);
+      const resolvedPlatform = resolvePlatform(platform);
+      const { topic, variants, researchPack } = await researchThenGenerate(
+        researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, enableWebGrounding
+      );
+      validateVariants(variants, resolvedStyle, resolvedPlatform);
+
+      if (existing && forceRedraft) {
+        const updated = deps.draftsDb.updateDraft(existing.id, {
+          topic,
+          variants,
+          activeVariantId: Object.keys(variants)[0] ?? null,
+          researchPack,
+          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+          audioStatus: "idle",
+          audioPath: null,
+          stylePlan: null,
+          styleSetupComplete: false,
+          renderStatus: "draft",
+          renderError: null,
+          renderConfig: null,
+        });
+        res.json(updated);
+        return;
+      }
+
+      const draft = {
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+        topic,
+        variants,
+        activeVariantId: Object.keys(variants)[0] ?? null,
+        researchPack,
+        visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+      };
+      deps.draftsDb.saveDraft(draft);
+      res.json(draft);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/publish-draft — real script-grounded metadata generation.
+  // Note: this generates publish-ready metadata only; no platform upload integration exists
+  // anywhere in this codebase (no YouTube/Instagram/X API client), so nothing is actually posted.
+  router.post("/jobs/publish-draft", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId, variantId, platform } = req.body as {
+        draftId?: string; variantId?: string; platform?: string;
+      };
+      if (!draftId || !variantId) {
+        res.status(400).json({ error: "draftId and variantId are required" });
+        return;
+      }
+
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) {
+        res.status(404).json({ error: "draft not found" });
+        return;
+      }
+      const script = draft.variants[variantId];
+      if (!script) {
+        res.status(400).json({ error: `no variant '${variantId}' in draft` });
+        return;
+      }
+
+      const resolvedPlatform = resolvePublishPlatform(platform);
+      const researchSnippet = draft.researchPack?.scriptBrief;
+      const metadata = await publisher.generateMetadata(draft.topic, script, resolvedPlatform, researchSnippet);
+
+      res.json({ success: true, draftId, variantId, platform: resolvedPlatform, metadata });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/upload-research
+  router.post(
+    "/jobs/upload-research",
+    researchUpload.single("file"),
+    async (req: Request, res: Response, next: NextFunction) => {
+      const file = req.file;
+      try {
+        if (!file) {
+          res.status(400).json({ error: "file is required" });
+          return;
+        }
+
+        const { draftId, styleType, platform, forceRedraft, enableWebGrounding } = req.body as { draftId?: string; styleType?: string; platform?: string; forceRedraft?: string; enableWebGrounding?: string };
+        const wantsForceRedraft = forceRedraft === "true" || forceRedraft === "1";
+        const wantsWebGrounding = enableWebGrounding === "true" || enableWebGrounding === "1";
+        const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
+        if (existing && existing.variants && Object.keys(existing.variants).length > 0 && !wantsForceRedraft) {
+          res.json(existing);
+          return;
+        }
+
+        const ext = path.extname(file.originalname).toLowerCase();
+        let researchText = "";
+
+        if (ext === ".pdf") {
+          const parser = new PDFParse({ data: fs.readFileSync(file.path) });
+          const result = await parser.getText();
+          await parser.destroy();
+          researchText = result.text;
+        } else if (ext === ".docx") {
+          const result = await mammoth.extractRawText({ path: file.path });
+          researchText = result.value;
+        } else {
+          res.status(400).json({ error: "unsupported file type — use .pdf or .docx" });
+          return;
+        }
+
+        if (!researchText.trim()) {
+          res.status(400).json({ error: "no extractable text found in document" });
+          return;
+        }
+
+        const resolvedStyle = resolveStyleType(styleType);
+        const resolvedPlatform = resolvePlatform(platform);
+        const { topic, variants, researchPack } = await researchThenGenerate(
+          researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, wantsWebGrounding
+        );
+        validateVariants(variants, resolvedStyle, resolvedPlatform);
+
+        if (existing && wantsForceRedraft) {
+          const updated = deps.draftsDb.updateDraft(existing.id, {
+            topic,
+            variants,
+            researchPack,
+            visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+            audioStatus: "idle",
+            audioPath: null,
+            stylePlan: null,
+            styleSetupComplete: false,
+            renderStatus: "draft",
+            renderError: null,
+            renderConfig: null,
+          });
+          res.json(updated);
+          return;
+        }
+
+        const draft = {
+          id: randomUUID(),
+          createdAt: new Date().toISOString(),
+          topic,
+          variants,
+          activeVariantId: Object.keys(variants)[0] ?? null,
+          researchPack,
+          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+        };
+        deps.draftsDb.saveDraft(draft);
+        res.json(draft);
+      } catch (err) {
+        console.error("[upload-research]", err);
+        next(err);
+      } finally {
+        if (file) fs.unlink(file.path, () => {});
+      }
+    }
+  );
+
+  return router;
+}

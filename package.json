@@ -1,35 +1,45 @@
 {
   "name": "video-gen",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "AI short-form video generator: research/script -> ElevenLabs voice -> Playwright + ffmpeg render, driven by a web dashboard.",
+  "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "ts-node src/server/index.ts",
-    "test": "node -r ts-node/register --test src/tests/timingMath.test.ts"
+    "test": "node -r ts-node/register --test src/tests/*.test.ts",
+    "edit": "ts-node src/cli/edit.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@adobe/firefly-apis": "^2.0.1",
+    "@adobe/firefly-services-common-apis": "^2.0.0",
     "@elevenlabs/elevenlabs-js": "^2.54.0",
     "@google/genai": "^2.10.0",
-    "@types/express": "^5.0.6",
-    "@types/fluent-ffmpeg": "^2.1.28",
+    "@nexrender/core": "^1.63.3",
+    "better-sqlite3": "^13.0.3",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "fluent-ffmpeg": "^2.1.3",
     "mammoth": "^1.12.0",
     "multer": "^2.2.0",
     "pdf-parse": "^2.4.5",
+    "pino": "^10.3.1",
     "playwright": "^1.61.1",
+    "potrace": "^2.1.8",
+    "tree-kill": "^1.2.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/fluent-ffmpeg": "^2.1.28",
     "@types/multer": "^2.2.0",
     "@types/node": "^26.0.1",
+    "pino-pretty": "^13.1.3",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"
   }

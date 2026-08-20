@@ -19,29 +19,80 @@
     };
   </script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-    body { font-family: 'Inter', sans-serif; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+    :root {
+      --display: 'Space Grotesk', 'Inter', sans-serif;
+      --cream: #f5ecdc;
+    }
+    body {
+      font-family: 'Inter', sans-serif;
+      background:
+        radial-gradient(circle at 12% 18%, rgba(255,190,11,.16), transparent 42%),
+        radial-gradient(circle at 88% 12%, rgba(122,92,32,.22), transparent 40%),
+        radial-gradient(circle at 60% 92%, rgba(255,190,11,.10), transparent 45%),
+        #120F0A;
+      background-attachment: fixed;
+    }
     video { background: #000; }
     .progress-bar { transition: width 0.4s ease; }
     @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:.3} }
     .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
-    .av-col-header { letter-spacing:.08em; font-size:.65rem; font-weight:700; }
+    .av-col-header { letter-spacing:.08em; font-size:.7rem; font-weight:700; }
     .scene-row:nth-child(odd) .av-cell { background:rgba(42,35,18,.35); }
     .scene-row:nth-child(even) .av-cell { background:rgba(24,24,27,.5); }
     .scene-row { border-bottom:1px solid rgba(90,74,32,.4); }
     .av-cell textarea { resize:vertical; min-height:72px; }
 
     .bento-card {
-      background: linear-gradient(160deg, rgba(42,35,18,.55), rgba(20,18,10,.7));
-      border: 1px solid rgba(255,190,11,.12);
-      border-radius: 1.25rem;
-      padding: 1.5rem;
-      backdrop-filter: blur(14px);
-      box-shadow: 0 20px 40px -14px rgba(0,0,0,.65), 0 0 0 1px rgba(255,190,11,.04) inset;
-      transition: border-color .2s, box-shadow .2s;
+      background: linear-gradient(160deg, rgba(42,35,18,.38), rgba(18,16,9,.46));
+      border: 1px solid rgba(255,255,255,.09);
+      border-radius: 1.5rem;
+      padding: 1.75rem;
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
+      box-shadow:
+        0 24px 48px -18px rgba(0,0,0,.7),
+        inset 0 1px 0 rgba(255,255,255,.10),
+        inset 0 0 0 1px rgba(255,190,11,.05);
+      transition: border-color .25s, box-shadow .25s, transform .25s, background .25s;
     }
-    .bento-card:hover { border-color: rgba(255,190,11,.28); box-shadow: 0 20px 40px -14px rgba(0,0,0,.65), 0 0 28px -6px rgba(255,190,11,.16); }
-    .bento-head { font-size:.68rem; font-weight:800; text-transform:uppercase; letter-spacing:.14em; color:#c9a862; margin-bottom:1rem; }
+    .bento-card:hover {
+      border-color: rgba(255,190,11,.32);
+      background: linear-gradient(160deg, rgba(42,35,18,.46), rgba(18,16,9,.54));
+      box-shadow:
+        0 24px 48px -18px rgba(0,0,0,.7),
+        inset 0 1px 0 rgba(255,255,255,.16),
+        0 0 44px -8px rgba(255,190,11,.22);
+      transform: translateY(-2px);
+    }
+    /* Section title — was an 11px all-caps eyebrow doing double duty as the heading.
+       Now a real display headline; .bento-kicker (below) carries the old eyebrow role
+       as a separate, optional line above it where a card wants both. */
+    .bento-head {
+      font-family: var(--display);
+      font-size: 1.5rem;
+      line-height: 1.15;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--cream);
+      margin-bottom: 1.25rem;
+    }
+    .bento-kicker {
+      display: block;
+      font-size: .68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .14em;
+      color: #c9a862;
+      margin-bottom: .35rem;
+    }
+    .btn-primary {
+      box-shadow: 0 12px 28px -10px rgba(255,190,11,.45);
+      transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease;
+    }
+    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 16px 34px -8px rgba(255,190,11,.55); }
+    .btn-primary:active { transform: translateY(0); box-shadow: 0 8px 18px -8px rgba(255,190,11,.4); }
+    .stat-value { font-family: var(--display); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 
     .tab-btn { background:none !important; border-bottom:2px solid transparent; color:#71717a; font-weight:600; padding:.5rem .25rem; transition:color .15s,border-color .15s; }
     .tab-btn.active { color:#FFBE0B; border-color:#FFBE0B; }
@@ -59,6 +110,30 @@
     .style-card { cursor:pointer; transition:border-color .15s,background .15s; }
     .style-card.selected { border-color:#FFBE0B !important; background:#241d08; }
     .style-card:hover:not(.selected) { border-color:#5c4d22; }
+    /* Step-1 starter chips */
+    .starter-chip { font-size:11px; padding:3px 10px; border-radius:9999px; border:1px solid #3f3f46; color:#d4d4d8; background:rgba(39,39,42,.5); transition:all .15s; }
+    .starter-chip:hover { border-color:#FFBE0B; color:#FFBE0B; }
+    /* Style-card mini previews (inline mock of each look) */
+    .style-preview { height:56px; border-radius:8px; background:#0b0b0c; border:1px solid #27272a; display:flex; align-items:center; justify-content:center; gap:4px; overflow:hidden; position:relative; }
+    .style-card.selected .style-preview { border-color:#FFBE0B; }
+    .sp-presenter { background:linear-gradient(160deg,#1a2433,#0b0b0c); }
+    .sp-head { width:18px; height:18px; border-radius:50%; background:#94a3b8; box-shadow:0 13px 0 -2px #94a3b8; }
+    .sp-wave { display:flex; align-items:flex-end; gap:2px; height:22px; margin-left:8px; }
+    .sp-wave i { width:2px; background:#FFBE0B; border-radius:1px; animation:spBar 1s ease-in-out infinite; }
+    .sp-wave i:nth-child(1){height:8px;animation-delay:0s}.sp-wave i:nth-child(2){height:16px;animation-delay:.1s}.sp-wave i:nth-child(3){height:11px;animation-delay:.2s}.sp-wave i:nth-child(4){height:18px;animation-delay:.3s}.sp-wave i:nth-child(5){height:7px;animation-delay:.4s}
+    @keyframes spBar { 0%,100%{transform:scaleY(.5)} 50%{transform:scaleY(1)} }
+    .sp-whiteboard { background:#f7f7f2; }
+    .sp-whiteboard svg { width:64%; height:64%; stroke:#16324f; stroke-width:2.5; fill:none; }
+    .sp-hand { position:absolute; right:8px; bottom:3px; font-size:16px; }
+    .sp-typography { background:#0b0b0c; flex-direction:column; line-height:1; }
+    .sp-typography span { font-weight:800; letter-spacing:.5px; }
+    .sp-typography .sp-w1 { color:#fff; font-size:14px; }
+    .sp-typography .sp-w2 { color:#FFBE0B; font-size:19px; }
+    .sp-footage { background:linear-gradient(135deg,#334155,#0f172a); }
+    .sp-footage .sp-play { color:#fff; font-size:15px; opacity:.9; }
+    .sp-footage .sp-caption { position:absolute; left:8px; right:8px; bottom:6px; height:6px; border-radius:2px; background:rgba(255,255,255,.6); }
+    /* Wizard: hide panels that don't belong to the current step */
+    .step-hidden { display:none !important; }
     .avatar-card { cursor:pointer; transition:border-color .15s,background .15s; }
     .avatar-card.selected { border-color:#FFBE0B !important; }
     .avatar-card:hover:not(.selected) { border-color:#5c4d22; }
@@ -101,96 +176,136 @@
 <body class="min-h-screen">
 
   <!-- Top Navigation Bar -->
-  <header class="sticky top-0 z-30 backdrop-blur-md bg-canvas/85 border-b border-zinc-800/70">
-    <div class="max-w-7xl mx-auto px-6 py-4 flex items-center gap-3">
-      <div class="w-8 h-8 rounded-lg bg-turmeric flex items-center justify-center shrink-0">
-        <svg class="w-4 h-4 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h6l2 2h4a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
+  <header class="sticky top-0 z-30 border-b border-white/[0.06]" style="backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);background:rgba(18,15,10,.62);">
+    <div class="max-w-7xl mx-auto px-6 py-5 flex items-center gap-3.5">
+      <div class="w-10 h-10 rounded-xl bg-turmeric flex items-center justify-center shrink-0 shadow-[0_8px_20px_-6px_rgba(255,190,11,.65)]">
+        <svg class="w-5 h-5 text-black" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h6l2 2h4a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
       </div>
-      <h1 class="text-lg font-bold tracking-tight">Video Gen <span class="text-turmeric">Studio</span></h1>
-      <div class="ml-auto flex items-center gap-2 text-xs text-zinc-500 font-mono">
-        <span class="w-2 h-2 rounded-full bg-turmeric pulse-dot"></span>
-        http://localhost:3000
+      <h1 class="text-2xl tracking-tight" style="font-family:var(--display);font-weight:700;">Video Gen <span class="bg-gradient-to-r from-turmeric to-amber-300 bg-clip-text text-transparent">Studio</span></h1>
+      <div class="ml-auto flex items-center gap-4 text-xs font-mono">
+        <a href="/analytics.html" class="px-3.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-turmeric font-semibold text-xs transition-colors flex items-center gap-1.5 border border-amber-500/30">
+          💰 Financial Analytics
+        </a>
+        <span class="flex items-center gap-2 text-zinc-500">
+          <span class="w-2 h-2 rounded-full bg-turmeric pulse-dot"></span>
+          http://localhost:3000
+        </span>
       </div>
     </div>
   </header>
 
   <div class="max-w-7xl mx-auto p-6">
 
+    <!-- Guided progress stepper (click a completed step to jump to its card) -->
+    <div id="wizard-stepper" class="flex items-center gap-1.5 mb-6 text-[11px] font-semibold overflow-x-auto"></div>
+
     <!-- Bento Grid -->
     <div class="grid grid-cols-3 gap-6">
 
       <!-- LEFT COLUMN (span 2) -->
-      <div class="col-span-2 flex flex-col gap-6">
+      <div id="col-left" class="col-span-2 flex flex-col gap-6">
 
         <!-- Card A: Project Ingestion Control -->
         <section class="bento-card">
           <div class="flex items-center justify-between">
-            <h2 class="bento-head mb-0">Project Ingestion Control</h2>
+            <h2 class="bento-head mb-0">Start a New Video</h2>
             <button
               id="new-project-btn"
               type="button"
               class="text-[11px] text-zinc-500 hover:text-turmeric transition-colors underline underline-offset-2"
             >New Project</button>
           </div>
-          <form id="job-form" class="flex gap-3">
-            <input
-              id="topic-input"
-              type="text"
-              placeholder="Enter video topic…"
-              required
-              class="flex-1 bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent"
-            />
-            <button
-              type="submit"
-              class="bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-3 rounded-xl text-sm transition-colors shrink-0"
-            >
-              Generate ↗
-            </button>
-          </form>
-          <p id="submit-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
-
-          <div class="mt-4 pt-4 border-t border-zinc-800/70">
-            <label for="research-file-input" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">or upload Research File (.pdf, .docx)</label>
-            <label
-              id="research-file-label"
-              for="research-file-input"
-              class="flex items-center justify-center gap-2 border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl px-4 py-3 text-xs text-zinc-400 cursor-pointer transition hover:border-turmeric hover:text-turmeric"
-            >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
-              </svg>
-              <span id="research-file-label-text">Choose a .pdf or .docx file…</span>
-            </label>
+          <!-- 1a · one smart box: topic, pasted research, or a dropped file -->
+          <div id="idea-stage">
+            <label for="idea-input" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Tell me your idea</label>
+            <div id="idea-box" class="relative rounded-xl border border-zinc-700/80 bg-zinc-900/70 focus-within:ring-2 focus-within:ring-turmeric focus-within:border-transparent transition">
+              <textarea
+                id="idea-input"
+                rows="3"
+                placeholder="Type a topic, paste your research, or drop a PDF / DOCX here…"
+                class="w-full bg-transparent rounded-xl px-4 py-3 pr-12 text-sm placeholder-zinc-500 focus:outline-none resize-y"
+              ></textarea>
+              <button id="attach-btn" type="button" title="Attach a PDF or DOCX"
+                class="absolute top-2.5 right-2.5 w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-turmeric hover:bg-zinc-800 transition">📎</button>
+            </div>
             <input id="research-file-input" type="file" accept=".pdf,.docx" class="hidden" />
-            <p id="research-file-status" class="mt-2 text-xs text-zinc-500 hidden"></p>
+            <p id="attach-status" class="mt-2 text-xs text-zinc-400 hidden"></p>
+
+            <div class="flex flex-wrap items-center gap-2 mt-3">
+              <span class="text-[10px] text-zinc-500">Try:</span>
+              <button type="button" class="starter-chip" data-topic="How vaccines train your immune system to fight disease">How vaccines work</button>
+              <button type="button" class="starter-chip" data-topic="The rise and fall of the Roman Empire, from republic to collapse">The fall of Rome</button>
+              <button type="button" class="starter-chip" data-topic="5 science-backed study techniques that actually improve memory">5 study tips</button>
+            </div>
+
+            <button id="continue-btn" type="button"
+              class="mt-4 w-full btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-3.5 rounded-2xl text-sm">Continue →</button>
+            <p id="continue-status" class="mt-2 text-xs text-zinc-500 hidden"></p>
+          </div>
+
+          <!-- 1b · pick your look (revealed after Continue; AI pre-selects one) -->
+          <div id="look-picker" class="hidden mt-5 pt-5 border-t border-zinc-800/70 fade-in">
+            <div class="flex items-center mb-2">
+              <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest">Pick your look</p>
+              <button id="back-to-idea" type="button" class="ml-auto text-[10px] text-zinc-500 hover:text-turmeric underline">← edit idea</button>
+            </div>
+            <p id="style-reco-badge" class="text-[11px] text-turmeric mb-3 hidden"></p>
+            <div id="redraft-banner" class="hidden mb-3 p-3 rounded-xl border border-amber-700/60 bg-amber-950/40">
+              <p id="redraft-banner-text" class="text-[11px] text-amber-300 mb-2"></p>
+              <button id="redraft-cta-btn" type="button" class="text-[11px] font-semibold bg-amber-500 hover:bg-amber-600 text-neutral-950 px-3 py-1.5 rounded-lg transition-colors">Re-draft script →</button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="presenter">
+                <div class="style-preview sp-presenter"><div class="sp-head"></div><div class="sp-wave"><i></i><i></i><i></i><i></i><i></i></div></div>
+                <p class="text-xs font-bold text-zinc-200 mt-2">🎤 Presenter</p>
+                <p class="text-[10px] text-zinc-500">Personal takes &amp; authority</p>
+              </div>
+              <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="whiteboard">
+                <div class="style-preview sp-whiteboard"><svg viewBox="0 0 60 40"><path d="M8 30 L16 14 L24 30 Z"/><circle cx="42" cy="20" r="8"/></svg><span class="sp-hand">✍️</span></div>
+                <p class="text-xs font-bold text-zinc-200 mt-2">✏️ Whiteboard</p>
+                <p class="text-[10px] text-zinc-500">Explain a concept, step by step</p>
+              </div>
+              <div class="style-card selected border-2 border-zinc-700 rounded-xl p-3" data-style="typography">
+                <div class="style-preview sp-typography"><span class="sp-w1">BIG</span><span class="sp-w2">IDEA</span></div>
+                <p class="text-xs font-bold text-zinc-200 mt-2">🔠 Typography</p>
+                <p class="text-[10px] text-zinc-500">Punchy hooks, quotes, fast facts</p>
+              </div>
+              <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="stock_footage">
+                <div class="style-preview sp-footage"><span class="sp-play">▶</span><div class="sp-caption"></div></div>
+                <p class="text-xs font-bold text-zinc-200 mt-2">🎞️ Stock Footage</p>
+                <p class="text-[10px] text-zinc-500">Cinematic, story-driven topics</p>
+              </div>
+            </div>
+            <div class="mt-4">
+              <label for="platform-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Target platform</label>
+              <select id="platform-select"
+                class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric">
+                <option value="general">General / unspecified</option>
+                <option value="tiktok_reels">TikTok / Instagram Reels (7–20s)</option>
+                <option value="youtube_shorts">YouTube Shorts (15–30s)</option>
+                <option value="linkedin">LinkedIn (30–90s)</option>
+              </select>
+              <p class="mt-1 text-[10px] text-zinc-600">Shapes the script's target length and pacing to fit where it'll be watched.</p>
+            </div>
+            <label class="mt-4 flex items-start gap-2.5 cursor-pointer select-none">
+              <input id="web-grounding-toggle" type="checkbox" class="mt-0.5 w-4 h-4 rounded accent-turmeric bg-zinc-900 border-zinc-700" />
+              <span>
+                <span class="block text-xs font-semibold text-zinc-300">Pull in current web context <span class="text-zinc-600 font-normal">(optional)</span></span>
+                <span class="block text-[10px] text-zinc-600">Adds a short, clearly-labeled live-search summary for framing/currency — never treated as a verified fact from your source. Small extra cost.</span>
+              </span>
+            </label>
+            <button id="draft-now-btn" type="button"
+              class="mt-4 w-full btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-bold px-6 py-3.5 rounded-2xl text-sm">Draft my script →</button>
+            <p id="draft-status" class="mt-2 text-xs text-zinc-500 hidden"></p>
+            <p class="mt-1 text-[10px] text-zinc-600">Your choice shapes the script (e.g. single narrator for whiteboard).</p>
           </div>
         </section>
 
-        <!-- Card B: Script Blueprint Studio -->
+        <!-- Card B: Script Blueprint Studio (step 2 — the drafted script) -->
         <section class="bento-card">
           <div class="flex items-center justify-between mb-4">
             <h2 class="bento-head mb-0">Script Blueprint Studio</h2>
-            <button
-              id="draft-script-btn"
-              class="bg-zinc-800/80 hover:bg-turmeric hover:text-black text-zinc-200 font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors border border-zinc-700"
-            >
-              Draft Script ✦
-            </button>
-          </div>
-          <div id="draft-input-row" class="hidden mb-4">
-            <textarea
-              id="research-text-input"
-              rows="4"
-              placeholder="Paste your research document here…"
-              class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-4 py-3 text-sm placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-turmeric focus:border-transparent resize-y"
-            ></textarea>
-            <div class="flex gap-3 mt-3">
-              <button
-                id="draft-submit-btn"
-                class="bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors"
-              >Generate Variants ↗</button>
-              <p id="draft-status" class="self-center text-xs text-zinc-500 hidden"></p>
-            </div>
+            <span class="text-[10px] text-zinc-600">Auto-drafted from your idea</span>
           </div>
 
           <!-- AV Script Workspace (hidden until draft returns) -->
@@ -205,17 +320,17 @@
 
             <!-- Metadata card -->
             <div id="meta-card" class="mb-5 grid grid-cols-3 gap-3">
-              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
-                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Total Words</p>
-                <p id="meta-words" class="text-2xl font-bold text-turmeric">—</p>
+              <div class="rounded-2xl p-5 text-center border border-white/[0.08]" style="background:rgba(30,27,18,.35);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)">
+                <p class="text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-semibold">Total Words</p>
+                <p id="meta-words" class="stat-value text-3xl font-bold text-turmeric">—</p>
               </div>
-              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
-                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Target Pace</p>
-                <p id="meta-wpm" class="text-2xl font-bold text-turmeric">—</p>
+              <div class="rounded-2xl p-5 text-center border border-white/[0.08]" style="background:rgba(30,27,18,.35);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)">
+                <p class="text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-semibold">Target Pace</p>
+                <p id="meta-wpm" class="stat-value text-3xl font-bold text-turmeric">—</p>
               </div>
-              <div class="bg-zinc-900/60 border border-zinc-800/60 rounded-xl p-4 text-center">
-                <p class="text-xs text-zinc-500 uppercase tracking-widest mb-1">Est. Duration</p>
-                <p id="meta-duration" class="text-2xl font-bold text-turmeric">—</p>
+              <div class="rounded-2xl p-5 text-center border border-white/[0.08]" style="background:rgba(30,27,18,.35);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)">
+                <p class="text-[10px] text-zinc-500 uppercase tracking-widest mb-1.5 font-semibold">Est. Duration</p>
+                <p id="meta-duration" class="stat-value text-3xl font-bold text-turmeric">—</p>
               </div>
             </div>
 
@@ -249,36 +364,27 @@
               </div>
               <div id="revision-log" class="mt-3 space-y-2 text-xs text-zinc-500"></div>
             </div>
-          </div>
-        </section>
 
-        <!-- Card C: B-Roll Asset Drawer -->
-        <section class="bento-card">
-          <h2 class="bento-head">B-Roll Asset Drawer</h2>
-          <div
-            id="drop-zone"
-            class="border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-6 text-center cursor-pointer transition hover:border-turmeric"
-          >
-            <div class="mx-auto mb-3 w-10 h-10 rounded-full bg-turmeric/10 border border-turmeric/30 flex items-center justify-center">
-              <svg class="w-5 h-5 text-turmeric" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
-              </svg>
+            <div class="mt-5 pt-5 border-t border-zinc-800/70 flex justify-end">
+              <button id="continue-to-voice-btn" type="button"
+                class="btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-semibold px-6 py-3.5 rounded-2xl text-sm">Continue to Voice →</button>
             </div>
-            <p class="text-sm text-zinc-300 font-medium">Drop image files here to add B-Roll assets</p>
-            <p class="text-[10px] text-zinc-600 mt-1">PNG, JPG, WEBP — saved to assets/images/broll/</p>
-            <p id="upload-status" class="mt-2 text-xs font-medium hidden"></p>
           </div>
         </section>
 
       </div>
 
       <!-- RIGHT COLUMN (span 1, sticky) -->
-      <div class="col-span-1">
+      <div id="col-right" class="col-span-1">
         <div class="sticky top-24 flex flex-col gap-6">
 
           <!-- Card D: Live Broadcast Monitor -->
           <section class="bento-card">
-            <h2 class="bento-head">Live Broadcast Monitor</h2>
+            <div class="flex items-center justify-between">
+              <h2 class="bento-head mb-0">Live Broadcast Monitor</h2>
+              <span id="video-type-badge" class="text-[11px] font-semibold text-turmeric bg-turmeric/10 border border-turmeric/30 px-2.5 py-1 rounded-full whitespace-nowrap"></span>
+            </div>
+            <p class="text-[10px] text-zinc-600 mb-4">This draft renders as the style above — change it back on the Type step.</p>
 
             <!-- 9:16 smartphone-mock review card -->
             <div id="studio-review-section" class="mb-6">
@@ -293,15 +399,25 @@
                   <div class="absolute top-0 inset-x-0 h-5 flex justify-center z-10">
                     <div class="w-16 h-3 bg-zinc-800 rounded-b-xl"></div>
                   </div>
-                  <div id="preview-avatars" class="w-full aspect-[9/16] bg-zinc-900 flex items-center justify-center gap-6">
-                    <div class="preview-avatar-mask">
-                      <img id="preview-avatar-a" src="/public/assets/avatars/host_A.png" alt="" />
-                      <div class="preview-mouth" id="preview-mouth-a"></div>
+                  <div id="preview-avatars" class="w-full aspect-[9/16] bg-zinc-900 flex flex-col items-center justify-center gap-3">
+                    <div class="flex items-center justify-center gap-6">
+                      <div id="preview-slot-a" class="preview-avatar-mask">
+                        <img id="preview-avatar-a" src="/public/assets/avatars/host_A.png" alt="" />
+                        <div class="preview-mouth" id="preview-mouth-a"></div>
+                      </div>
+                      <div id="preview-slot-b" class="preview-avatar-mask">
+                        <img id="preview-avatar-b" src="/public/assets/avatars/host_B.png" alt="" />
+                        <div class="preview-mouth" id="preview-mouth-b"></div>
+                      </div>
                     </div>
-                    <div class="preview-avatar-mask">
-                      <img id="preview-avatar-b" src="/public/assets/avatars/host_B.png" alt="" />
-                      <div class="preview-mouth" id="preview-mouth-b"></div>
-                    </div>
+                    <p id="preview-sample-note" class="text-[9px] text-zinc-500 uppercase tracking-widest">Sample — upload a host photo</p>
+                  </div>
+                  <!-- Shown instead of the avatar mock for styles that render no on-screen host,
+                       so a stock placeholder is never mistaken for generated content. -->
+                  <div id="preview-no-avatar" class="hidden w-full aspect-[9/16] bg-zinc-900 flex flex-col items-center justify-center gap-2 px-6 text-center">
+                    <span id="preview-no-avatar-icon" class="text-3xl opacity-60">🎬</span>
+                    <p id="preview-no-avatar-text" class="text-[10px] text-zinc-500 leading-relaxed"></p>
+                    <p class="text-[9px] text-zinc-700 uppercase tracking-widest mt-1">Preview appears after render</p>
                   </div>
                   <video
                     id="studio-player"
@@ -315,13 +431,17 @@
 
             <!-- Voiceover generation status -->
             <div id="voiceover-zone" class="mb-6">
+              <!-- Only ONE generate CTA before audio exists. The "🔄 Generate Audio Track"
+                   regenerate button is injected by mountAudioPlayer() once there IS audio to
+                   regenerate — having both here made two near-identical buttons hit the same
+                   endpoint with no way to tell them apart on first visit. -->
               <button
                 id="approve-btn"
-                class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors"
+                class="w-full btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3.5 rounded-2xl text-xs tracking-wide"
               >
                 Approve Script &amp; Generate Voiceover ▶
               </button>
-              <button id="btn-regenerate-audio" class="w-full mt-2 py-3 px-4 bg-amber-500 hover:bg-amber-600 text-neutral-950 font-bold rounded-md transition duration-200 flex items-center justify-center gap-2">🔄 Generate Audio Track</button>
+              <p id="voice-gate-hint" class="mt-2 text-[10px] text-amber-500/80 text-center">↓ Pick a voice below first — clone a sample or choose a stock voice</p>
               <p id="approve-status" class="mt-3 text-xs text-zinc-500 hidden"></p>
             </div>
 
@@ -339,27 +459,32 @@
               </div>
 
               <div class="mb-5">
-                <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Production Pipeline</p>
-                <div class="grid grid-cols-1 gap-2">
-                  <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="whiteboard">
-                    <div class="flex items-center gap-2">
-                      <span class="text-lg">✏️</span>
-                      <p class="text-xs font-bold text-zinc-200">Whiteboard Drawing Simulation</p>
-                    </div>
+                <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Style Setup</p>
+                <p id="setup-style-label" class="text-xs text-zinc-400 mb-2"></p>
+
+                <!-- Presenter setup (shown only for the presenter style) -->
+                <div id="presenter-setup" class="hidden mt-3 space-y-2">
+                  <div class="flex items-center gap-2">
+                    <input id="heygen-avatar-id" placeholder="HeyGen avatar_id" class="flex-1 bg-neutral-900 text-white border border-neutral-700 p-2 rounded text-[11px]" />
+                    <input id="heygen-voice-id" placeholder="HeyGen voice_id" class="flex-1 bg-neutral-900 text-white border border-neutral-700 p-2 rounded text-[11px]" />
                   </div>
-                  <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="explainer">
-                    <div class="flex items-center gap-2">
-                      <span class="text-lg">📐</span>
-                      <p class="text-xs font-bold text-zinc-200">2D Vector Explainer</p>
-                    </div>
-                  </div>
-                  <div class="style-card selected border-2 border-zinc-700 rounded-xl p-3" data-style="cinematic">
-                    <div class="flex items-center gap-2">
-                      <span class="text-lg">🎬</span>
-                      <p class="text-xs font-bold text-zinc-200">Cinematic Puppet Stage</p>
-                    </div>
-                  </div>
+                  <button id="heygen-catalog-btn" type="button" class="text-[10px] text-zinc-400 hover:text-turmeric underline">Load available avatars & voices</button>
+                  <p class="text-[10px] text-zinc-600">Leave blank to use HEYGEN_AVATAR_ID / HEYGEN_VOICE_ID from .env.</p>
                 </div>
+
+                <!-- Whiteboard art style (shown only for the whiteboard style) -->
+                <div id="whiteboard-artstyle" class="hidden mt-3">
+                  <label for="artstyle-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Illustration Style</label>
+                  <select id="artstyle-select" class="w-full bg-neutral-900 text-white border border-neutral-700 p-2 rounded text-[11px]">
+                    <option value="bold_marker">Bold Marker — chunky confident outlines</option>
+                    <option value="fine_pen">Fine Pen — thin delicate linework</option>
+                    <option value="kids_book">Kids' Book — playful rounded crayon look</option>
+                  </select>
+                  <p class="text-[10px] text-zinc-600 mt-1">Changes both the drawn illustrations and the stroke weight of the hand-drawing.</p>
+                </div>
+
+                <!-- Style plan preview (generated per style at step 4) -->
+                <div id="style-plan-preview" class="hidden mt-3 text-[11px] text-zinc-400 bg-neutral-900/60 border border-zinc-800 rounded-lg p-2 max-h-40 overflow-y-auto"></div>
               </div>
 
               <p id="avatar-disabled-note" class="mb-5 -mt-3 text-[10px] text-zinc-600 hidden">Avatars disabled — voiceover-only mode active</p>
@@ -373,10 +498,15 @@
                 </select>
                 <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Quality Preset</p>
                 <select id="video-render-preset"
-                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition">
+                  class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition mb-3">
                   <option value="fast">Fast Preview (720p / 24fps)</option>
                   <option value="hq">High Quality Production (1080p / 30fps)</option>
                 </select>
+                <label class="flex items-center gap-2 cursor-pointer select-none">
+                  <input id="video-music-toggle" type="checkbox" checked class="accent-turmeric w-4 h-4" />
+                  <span class="text-xs text-zinc-300">🎵 Compose background music (AI, matched to this video)</span>
+                </label>
+                <p class="text-[10px] text-zinc-600 mt-1">A bespoke instrumental, ducked under the narration &amp; mastered. Adds a little render time.</p>
               </div>
 
               <div class="mb-5">
@@ -386,7 +516,7 @@
 
               <div id="vs-cta-zone">
                 <button id="lock-visuals-btn"
-                  class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors">
+                  class="w-full btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3.5 rounded-2xl text-xs tracking-wide">
                   Compile &amp; Launch Master Render ▶
                 </button>
                 <p id="vs-status" class="mt-3 text-xs hidden"></p>
@@ -397,6 +527,7 @@
           <!-- Card C2: Voice Clone Vault -->
           <section class="bento-card">
             <h2 class="bento-head">Voice Clone Vault</h2>
+            <p id="voice-vault-unused-note" class="hidden -mt-3 mb-3 text-[10px] text-zinc-500">Presenter speaks with HeyGen's built-in voice — cloning a voice here won't be used in the final render.</p>
             <div class="bg-neutral-900/50 border border-neutral-800 p-3 rounded mb-3 text-xs text-neutral-300">
               <span class="font-bold block text-neutral-400 uppercase tracking-wider mb-1">📖 Voice Training Script Prompt</span>
               Beneath the somber hush of deep introspection, my voice balances precision with clear, expressive energy. I marvel, I pause, I hesitate, and then I exult—allowing crisp consonants and vibrant diphthongs to ripple through every syllable as joy transforms into a triumphant, electronic cadence. Every quiet murmur blooms into confident, studio-ready articulation.
@@ -430,10 +561,15 @@
               <option value="pNInz6obpgDQGcFmaJgB">Adam (Masculine / Deep Narration)</option>
             </select>
 
-            <div class="mt-3">
+            <!-- Host photos are only ever consumed by the Stock Footage style's lip-synced PiP
+                 overlay (spec.supportsLipSync). Presenter uses a HeyGen avatarId instead;
+                 whiteboard/typography draw their own visuals and have no on-screen host at all.
+                 applyStyleGating() hides this whole block for those styles so uploading here
+                 can't silently do nothing. -->
+            <div id="host-avatars-block" class="mt-3">
               <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Host Avatars</p>
               <div class="grid grid-cols-2 gap-3">
-                <div>
+                <div id="host-a-slot">
                   <label for="upload-host-a" id="upload-host-a-box"
                     class="flex flex-col items-center justify-center gap-1 h-20 overflow-hidden border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-3 text-center cursor-pointer transition hover:border-turmeric disabled:opacity-40">
                     <span class="text-[10px] text-zinc-400 font-semibold uppercase">Host A</span>
@@ -445,7 +581,7 @@
                     <option value="" selected>Local cartoon...</option>
                   </select>
                 </div>
-                <div>
+                <div id="host-b-slot">
                   <label for="upload-host-b" id="upload-host-b-box"
                     class="flex flex-col items-center justify-center gap-1 h-20 overflow-hidden border-2 border-dashed border-zinc-700/80 bg-zinc-900/30 rounded-xl p-3 text-center cursor-pointer transition hover:border-turmeric disabled:opacity-40">
                     <span class="text-[10px] text-zinc-400 font-semibold uppercase">Host B</span>
@@ -489,6 +625,16 @@
             <div id="patch-log" class="mt-3 space-y-1.5 text-xs text-zinc-500 max-h-48 overflow-y-auto"></div>
           </section>
 
+          <!-- Card F: Lessons Learned (agent memory) -->
+          <section class="bento-card">
+            <div class="flex items-center justify-between mb-2">
+              <h2 class="bento-head mb-0">Lessons Learned</h2>
+              <button id="lessons-refresh-btn" type="button" class="text-[10px] text-zinc-500 hover:text-turmeric underline">Refresh</button>
+            </div>
+            <p class="text-[10px] text-zinc-600 mb-3">Rules the agents have learned from your corrections &amp; fixes — injected into future generations. Archive any that are wrong.</p>
+            <div id="lessons-list" class="space-y-2 text-xs text-zinc-400 max-h-72 overflow-y-auto"></div>
+          </section>
+
         </div>
       </div>
 
@@ -511,9 +657,6 @@
 (function () {
   'use strict';
 
-  const form         = document.getElementById('job-form');
-  const topicInput   = document.getElementById('topic-input');
-  const submitStatus = document.getElementById('submit-status');
   const jobGrid      = document.getElementById('job-grid');
   const emptyState   = document.getElementById('empty-state');
 
@@ -718,76 +861,6 @@
   poll();
   setInterval(poll, 2000);
 
-  /* ── B-Roll Drop Zone ── */
-  const dropZone     = document.getElementById('drop-zone');
-  const uploadStatus = document.getElementById('upload-status');
-
-  function setUploadStatus(msg, colorClass) {
-    uploadStatus.textContent = msg;
-    uploadStatus.className = 'mt-2 text-xs font-medium ' + colorClass;
-    uploadStatus.classList.remove('hidden');
-  }
-
-  dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('border-turmeric');
-    dropZone.classList.remove('border-zinc-700/80');
-  });
-
-  dropZone.addEventListener('dragleave', () => {
-    dropZone.classList.remove('border-turmeric');
-    dropZone.classList.add('border-zinc-700/80');
-  });
-
-  dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('border-turmeric');
-    dropZone.classList.add('border-zinc-700/80');
-
-    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
-    if (!files.length) {
-      setUploadStatus('No image files detected.', 'text-red-400');
-      return;
-    }
-
-    setUploadStatus(`Uploading ${files.length} file(s)…`, 'text-zinc-400');
-    let done = 0, failed = 0;
-
-    files.forEach(file => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const res = await fetch('/api/assets/upload', {
-            method:  'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body:    JSON.stringify({ filename: file.name, base64Data: reader.result }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || res.statusText);
-          done++;
-        } catch {
-          failed++;
-        } finally {
-          if (done + failed === files.length) {
-            if (failed === 0) {
-              dropZone.classList.remove('border-zinc-700/80');
-              dropZone.classList.add('border-emerald-500');
-              setUploadStatus(`✓ ${done} asset(s) saved to broll/`, 'text-emerald-400');
-              setTimeout(() => {
-                dropZone.classList.remove('border-emerald-500');
-                dropZone.classList.add('border-zinc-700/80');
-                uploadStatus.classList.add('hidden');
-              }, 3000);
-            } else {
-              setUploadStatus(`${done} saved, ${failed} failed.`, 'text-red-400');
-            }
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-  });
-
   /* ── Voice Clone Vault ── */
   const voiceDropZone      = document.getElementById('voice-drop-zone');
   const voiceDropLabel     = document.getElementById('voice-drop-label');
@@ -836,6 +909,7 @@
       voiceDropZone.classList.add('border-emerald-500');
       setVoiceUploadStatus(`✓ Voice cloned (${data.voiceId.slice(0,8)})`, 'text-emerald-400');
       lockVoiceCloneVault();
+      syncVoiceGate();
     } catch (err) {
       if (err.name === 'AbortError') {
         setVoiceUploadStatus('❌ Connection timeout during voice processing. Please check your server logs.', 'text-red-400');
@@ -881,15 +955,46 @@
     const file = voiceFileInput.files[0];
     if (file) await uploadVoiceFile(file);
     voiceFileInput.value = '';
+    syncVoiceGate();
   });
 
+  // Generating a voiceover requires a voice (cloned upload OR a stock pick). That precondition
+  // used to be enforced only on click — the handler returned early and printed a small amber
+  // line under a big yellow button, which reads as "I clicked and nothing happened." Gate the
+  // button itself instead, so the requirement is visible BEFORE the click.
+  // Queries the DOM fresh each call: voiceoverZone's innerHTML is swapped by mountAudioPlayer()
+  // and resetApproveUI(), so any cached button reference goes stale.
+  function syncVoiceGate() {
+    const btn = document.getElementById('approve-btn');
+    if (!btn) return; // audio already generated — the approve CTA isn't mounted right now
+    const hasVoice = Boolean(clonedVoiceId || voiceSelector.value);
+    btn.disabled = !hasVoice;
+    btn.classList.toggle('opacity-40', !hasVoice);
+    btn.classList.toggle('cursor-not-allowed', !hasVoice);
+    btn.title = hasVoice
+      ? ''
+      : 'Pick a voice first — upload a sample to clone, or choose a stock voice below.';
+    const hint = document.getElementById('voice-gate-hint');
+    if (hint) hint.classList.toggle('hidden', hasVoice);
+  }
+
+  voiceSelector.addEventListener('change', syncVoiceGate);
+  syncVoiceGate();
+
   /* ── Draft Script Workspace ── */
-  const draftScriptBtn  = document.getElementById('draft-script-btn');
-  const draftInputRow   = document.getElementById('draft-input-row');
-  const researchInput   = document.getElementById('research-text-input');
-  const draftSubmitBtn  = document.getElementById('draft-submit-btn');
   const draftStatus     = document.getElementById('draft-status');
   const avWorkspace     = document.getElementById('av-workspace');
+  // Step 1 — one smart box + reveal-on-Continue look picker
+  const ideaInput      = document.getElementById('idea-input');
+  const ideaBox        = document.getElementById('idea-box');
+  const attachBtn      = document.getElementById('attach-btn');
+  const attachStatus   = document.getElementById('attach-status');
+  const continueBtn    = document.getElementById('continue-btn');
+  const continueStatus = document.getElementById('continue-status');
+  const lookPicker     = document.getElementById('look-picker');
+  const draftNowBtn    = document.getElementById('draft-now-btn');
+  const backToIdea     = document.getElementById('back-to-idea');
+  let pendingFile      = null;
   const avSceneRows     = document.getElementById('av-scene-rows');
   const metaWords       = document.getElementById('meta-words');
   const metaWpm         = document.getElementById('meta-wpm');
@@ -908,7 +1013,7 @@
       approveBtn.className = 'w-full bg-zinc-700 hover:bg-zinc-600 text-zinc-200 font-bold py-3 rounded-xl text-xs tracking-wide transition-colors';
     } else {
       approveBtn.textContent = 'Approve Script & Generate Voiceover ▶';
-      approveBtn.className = 'w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3 rounded-xl text-xs tracking-wide transition-colors';
+      approveBtn.className = 'w-full btn-primary bg-turmeric hover:bg-turmeric/90 text-black font-bold py-3.5 rounded-2xl text-xs tracking-wide';
     }
   }
 
@@ -922,15 +1027,12 @@
     draftData = null;
     draftId   = null;
     avWorkspace.classList.add('hidden');
-    draftInputRow.classList.add('hidden');
-    researchInput.value = '';
-    researchFileStatus.classList.add('hidden');
+    ideaInput.value = '';
+    pendingFile = null;
+    lookPicker.classList.add('hidden');
+    attachStatus.classList.add('hidden');
     draftStatus.classList.add('hidden');
-  });
-
-  draftScriptBtn.addEventListener('click', () => {
-    draftInputRow.classList.toggle('hidden');
-    if (!draftInputRow.classList.contains('hidden')) researchInput.focus();
+    resetWizard();
   });
 
   function fmtSeconds(s) {
@@ -988,6 +1090,14 @@
 
   function switchTab(variantKey) {
     activeVariant = variantKey;
+    // Persist the selection so the backend renders THIS variant, not the first one.
+    if (draftId) {
+      fetch(`/api/jobs/draft/${draftId}/active-variant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variantId: variantKey }),
+      }).catch(() => {});
+    }
     tabBtns.forEach(btn => {
       btn.classList.toggle('active', btn.dataset.variant === variantKey);
     });
@@ -1000,90 +1110,192 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.variant));
   });
 
-  draftSubmitBtn.addEventListener('click', async () => {
-    const researchText = researchInput.value.trim();
-    if (!researchText) { researchInput.focus(); return; }
+  /* ── Step 1: one smart box → look picker → draft ── */
 
-    draftSubmitBtn.disabled = true;
-    draftStatus.textContent = 'Generating variants…';
-    draftStatus.classList.remove('hidden');
+  // Starter example chips prefill the idea box.
+  document.querySelectorAll('.starter-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      ideaInput.value = chip.dataset.topic || chip.textContent;
+      pendingFile = null;
+      attachStatus.classList.add('hidden');
+      ideaInput.focus();
+    });
+  });
 
-    try {
-      const res  = await fetch('/api/jobs/draft-script', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ researchText }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
+  function setPendingFile(file) {
+    pendingFile = file;
+    attachStatus.textContent = '📎 ' + file.name + ' attached — click Continue';
+    attachStatus.classList.remove('hidden');
+  }
 
-      draftData = data;
-      draftId   = data.id;
-      localStorage.setItem('activeVideoJobId', draftId);
-      draftStatus.textContent = `Draft saved (${data.id.slice(0,8)})`;
+  attachBtn.addEventListener('click', () => researchFileInput.click());
 
-      avWorkspace.classList.remove('hidden');
-      avWorkspace.classList.add('fade-in');
-      switchTab('variant_1_suspense');
-      draftInputRow.classList.add('hidden');
-    } catch (err) {
-      draftStatus.textContent = `Error: ${err.message}`;
-    } finally {
-      draftSubmitBtn.disabled = false;
+  // Drag a PDF/DOCX straight onto the box.
+  ['dragenter', 'dragover'].forEach((ev) =>
+    ideaBox.addEventListener(ev, (e) => { e.preventDefault(); ideaBox.classList.add('ring-2', 'ring-turmeric'); }));
+  ['dragleave', 'drop'].forEach((ev) =>
+    ideaBox.addEventListener(ev, (e) => { e.preventDefault(); ideaBox.classList.remove('ring-2', 'ring-turmeric'); }));
+  ideaBox.addEventListener('drop', (e) => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f && /\.(pdf|docx)$/i.test(f.name)) setPendingFile(f);
+  });
+
+  backToIdea.addEventListener('click', () => { lookPicker.classList.add('hidden'); ideaInput.focus(); });
+
+  // Continue → reveal the look picker; for typed/pasted text, let the agent pre-pick a look.
+  continueBtn.addEventListener('click', async () => {
+    const text = ideaInput.value.trim();
+    if (!text && !pendingFile) { ideaInput.focus(); return; }
+    lookPicker.classList.remove('hidden');
+    lookPicker.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (text) {
+      continueBtn.disabled = true;
+      continueBtn.classList.add('btn-generating');
+      continueBtn.textContent = 'Finding the best look…';
+      try {
+        const res = await fetch('/api/jobs/recommend-style-from-topic', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ researchText: text }),
+        });
+        const data = await res.json();
+        if (res.ok && data.styleId) {
+          selectStyleCard(data.styleId);
+          styleRecoBadge.textContent = '✨ Recommended: ' + (STYLE_META[data.styleId]?.label || data.styleId) + (data.rationale ? ' — ' + data.rationale : '');
+          styleRecoBadge.classList.remove('hidden');
+        }
+      } catch { /* non-fatal — user picks manually */ } finally {
+        continueBtn.disabled = false;
+        continueBtn.classList.remove('btn-generating');
+        continueBtn.textContent = 'Continue →';
+      }
+    } else {
+      styleRecoBadge.textContent = '📎 File attached — pick a look below.';
+      styleRecoBadge.classList.remove('hidden');
     }
   });
 
-  /* ── Research File Upload (PDF/DOCX auto-topic extraction) ── */
-  const researchFileInput     = document.getElementById('research-file-input');
-  const researchFileLabel     = document.getElementById('research-file-label');
-  const researchFileLabelText = document.getElementById('research-file-label-text');
-  const researchFileStatus    = document.getElementById('research-file-status');
+  // Draft my script → send the idea (text or file) + chosen styleType to the right endpoint.
+  draftNowBtn.addEventListener('click', startDraft);
 
-  researchFileInput.addEventListener('change', async () => {
-    const file = researchFileInput.files && researchFileInput.files[0];
-    if (!file) return;
+  const platformSelect = document.getElementById('platform-select');
+  platformSelect.addEventListener('change', () => { vsConfig.platform = platformSelect.value; });
 
-    researchFileLabel.classList.add('btn-generating');
-    researchFileLabel.classList.remove('border-2', 'border-dashed', 'border-zinc-700/80', 'bg-zinc-900/30', 'hover:border-turmeric', 'hover:text-turmeric');
-    researchFileLabelText.textContent = 'Agent reading document framework...';
-    researchFileStatus.classList.add('hidden');
+  const artstyleSelect = document.getElementById('artstyle-select');
+  if (artstyleSelect) artstyleSelect.addEventListener('change', () => { vsConfig.artStyle = artstyleSelect.value; });
 
-    const formData = new FormData();
-    formData.append('file', file);
+  function applyDraftResponse(data) {
+    draftData = data;
+    draftId   = data.id;
+    localStorage.setItem('activeVideoJobId', draftId);
+    avWorkspace.classList.remove('hidden');
+    avWorkspace.classList.add('fade-in');
+    switchTab('variant_1_suspense');
+  }
 
+  async function startDraft() {
+    const text = ideaInput.value.trim();
+    if (!text && !pendingFile) { lookPicker.classList.add('hidden'); ideaInput.focus(); return; }
+    draftNowBtn.disabled = true;
+    draftNowBtn.classList.add('btn-generating');
+    draftStatus.classList.add('hidden');
+    // Animated dots on the button itself — this step calls a real LLM (and, for longer pasted
+    // research, a multi-stage verify/repair pipeline) so it can take 10-30+ seconds; a static
+    // label alone reads as "nothing is happening."
+    let dotTick = 0;
+    draftNowBtn.textContent = 'Drafting your script.';
+    const dotTimer = setInterval(() => {
+      dotTick = (dotTick + 1) % 3;
+      draftNowBtn.textContent = 'Drafting your script' + '.'.repeat(dotTick + 1);
+    }, 500);
     try {
-      const res  = await fetch('/api/jobs/upload-research', { method: 'POST', body: formData });
+      const wantsWebGrounding = document.getElementById('web-grounding-toggle').checked;
+      let data;
+      if (pendingFile) {
+        const fd = new FormData();
+        fd.append('file', pendingFile);
+        fd.append('styleType', vsConfig.styleType);
+        fd.append('platform', vsConfig.platform);
+        fd.append('enableWebGrounding', String(wantsWebGrounding));
+        const res = await fetch('/api/jobs/upload-research', { method: 'POST', body: fd });
+        data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+      } else {
+        const res = await fetch('/api/jobs/draft-script', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ researchText: text, styleType: vsConfig.styleType, platform: vsConfig.platform, enableWebGrounding: wantsWebGrounding }),
+        });
+        data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+      }
+      applyDraftResponse(data);
+      draftStatus.textContent = '✓ Draft ready (' + data.id.slice(0, 8) + ')';
+      draftStatus.classList.remove('hidden');
+      reach(3); goToStep(2);
+    } catch (err) {
+      draftStatus.textContent = 'Error: ' + err.message;
+      draftStatus.classList.remove('hidden');
+    } finally {
+      clearInterval(dotTimer);
+      draftNowBtn.disabled = false;
+      draftNowBtn.classList.remove('btn-generating');
+      draftNowBtn.textContent = 'Draft my script →';
+    }
+  }
+
+  // Explicit re-draft: changing the look on Step 1 after a script already
+  // exists never silently keeps the old (possibly mismatched-narrator-mode)
+  // script attached — this regenerates it in place for the newly picked style.
+  async function redraftForStyle(style) {
+    if (!draftId) return;
+    const redraftBtn = document.getElementById('redraft-cta-btn');
+    const bannerText = document.getElementById('redraft-banner-text');
+    redraftBtn.disabled = true;
+    redraftBtn.classList.add('btn-generating');
+    redraftBtn.textContent = 'Re-drafting…';
+    try {
+      const researchText = (draftData && draftData.topic) || ideaInput.value.trim();
+      const res = await fetch('/api/jobs/draft-script', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ researchText, draftId, styleType: style, platform: vsConfig.platform, forceRedraft: true }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-
-      draftData = data;
-      draftId   = data.id;
-      localStorage.setItem('activeVideoJobId', draftId);
-
-      avWorkspace.classList.remove('hidden');
-      avWorkspace.classList.add('fade-in');
-      switchTab('variant_1_suspense');
-      draftInputRow.classList.add('hidden');
-
-      researchFileStatus.textContent = `✓ Parsed "${data.topic || 'Untitled'}" (${data.id.slice(0, 8)})`;
-      researchFileStatus.className = 'mt-2 text-xs text-emerald-400';
-      researchFileStatus.classList.remove('hidden');
+      applyDraftResponse(data);
+      document.getElementById('redraft-banner').classList.add('hidden');
+      reach(3); goToStep(2);
     } catch (err) {
-      researchFileStatus.textContent = `Error: ${err.message}`;
-      researchFileStatus.className = 'mt-2 text-xs text-red-400';
-      researchFileStatus.classList.remove('hidden');
+      bannerText.textContent = 'Re-draft failed: ' + err.message;
     } finally {
-      researchFileLabel.classList.remove('btn-generating');
-      researchFileLabel.classList.add('border-2', 'border-dashed', 'border-zinc-700/80', 'bg-zinc-900/30', 'hover:border-turmeric', 'hover:text-turmeric');
-      researchFileLabelText.textContent = 'Choose a .pdf or .docx file…';
-      researchFileInput.value = '';
+      redraftBtn.disabled = false;
+      redraftBtn.classList.remove('btn-generating');
+      redraftBtn.textContent = 'Re-draft script →';
     }
+  }
+  document.getElementById('redraft-cta-btn').addEventListener('click', () => redraftForStyle(vsConfig.styleType));
+
+  // Script step has no other forward path once you're reviewing it (the
+  // Approve/Voice card lives in the right column, hidden on steps 1-2) — this
+  // is the explicit way forward besides the top stepper.
+  document.getElementById('continue-to-voice-btn').addEventListener('click', () => {
+    unlockAndGo(3);
+  });
+
+  /* ── Research file picker (feeds the one smart box; drafted on "Draft my script") ── */
+  const researchFileInput  = document.getElementById('research-file-input');
+  const researchFileStatus = attachStatus; // reuse the step-1 status line
+
+  researchFileInput.addEventListener('change', () => {
+    const file = researchFileInput.files && researchFileInput.files[0];
+    if (file) setPendingFile(file);
+    researchFileInput.value = '';
   });
 
   /* Restore active draft on page refresh */
   window.addEventListener('load', async () => {
     const savedId = localStorage.getItem('activeVideoJobId');
     if (!savedId) return;
+    // Capture the saved step now, before the restore flow's goToStep() overwrites it.
+    const savedStep = parseInt(localStorage.getItem('activeWizardStep') || '', 10);
 
     try {
       const res  = await fetch(`/api/jobs/draft/${savedId}`);
@@ -1096,7 +1308,7 @@
       avWorkspace.classList.remove('hidden');
       avWorkspace.classList.add('fade-in');
       switchTab('variant_1_suspense');
-      draftInputRow.classList.add('hidden');
+      reach(3); goToStep(2);
 
       researchFileStatus.textContent = `✓ Restored "${data.topic || 'Untitled'}" (${data.id.slice(0, 8)})`;
       researchFileStatus.className = 'mt-2 text-xs text-emerald-400';
@@ -1109,6 +1321,16 @@
       if (data.audioStatus === 'ready' && data.audioPath) {
         applyApproveButtonState(true);
         mountAudioPlayer(data.audioPath);
+      }
+      syncWizardFromDraft(data, savedStep);
+
+      // A previously finished render should reload into the player, not show the
+      // avatar placeholder — otherwise it looks like the video "disappeared".
+      if (data.renderStatus === 'done') {
+        try {
+          const rs = await (await fetch('/api/jobs/render-status/' + data.id)).json();
+          if (rs.renderPath) mountStudioPlayer(rs.renderPath);
+        } catch { /* non-fatal */ }
       }
     } catch {
       localStorage.removeItem('activeVideoJobId');
@@ -1375,6 +1597,9 @@
     approveBtn.addEventListener('click', handleApproveClick);
     const regenBtn = document.getElementById('btn-regenerate-audio');
     if (regenBtn) regenBtn.addEventListener('click', regenerateAudio);
+    // resetApproveUI() re-creates the button from cached HTML, which resets its disabled
+    // state — re-apply the voice gate so it doesn't come back wrongly enabled.
+    syncVoiceGate();
   }
   bindApproveBtn();
 
@@ -1416,6 +1641,8 @@
       // Cache-bust so the phone-mockup preview picks up the new face immediately.
       const previewImg = document.getElementById(host === 'A' ? 'preview-avatar-a' : 'preview-avatar-b');
       if (previewImg && data.url) previewImg.src = data.url + '?t=' + Date.now();
+      hostPhotoProvided[host] = true;
+      syncAvatarSampleNote();
     } catch (err) {
       setAvatarStatus(statusEl, `Error: ${err.message}`, false);
     }
@@ -1463,6 +1690,8 @@
 
       const previewImg = document.getElementById(host === 'A' ? 'preview-avatar-a' : 'preview-avatar-b');
       if (previewImg && data.url) previewImg.src = data.url + '?t=' + Date.now();
+      hostPhotoProvided[host] = true;
+      syncAvatarSampleNote();
     } catch (err) {
       setAvatarStatus(statusEl, `Error: ${err.message}`, false);
     }
@@ -1498,7 +1727,121 @@
   ];
 
   let activeThemeColors = ['#2A2312', '#FFBE0B']; // Combo 07 flagship default
-  let vsConfig = { styleType: 'cinematic', avatarId: null, themeColors: activeThemeColors };
+  let vsConfig = { styleType: 'typography', avatarId: null, themeColors: activeThemeColors, platform: 'general', artStyle: 'bold_marker' };
+
+  // ── Guided stepper ─────────────────────────────────────────────────────────
+  const STYLE_META = {
+    presenter:     { emoji: '🎤', label: 'Presenter' },
+    whiteboard:    { emoji: '✏️', label: 'Whiteboard' },
+    typography:    { emoji: '🔠', label: 'Typography' },
+    stock_footage: { emoji: '🎞️', label: 'Stock Footage' },
+  };
+  const WIZARD_STEPS = [
+    { n: 1, label: 'Type',   anchor: 'idea-input' },
+    { n: 2, label: 'Script', anchor: 'av-workspace' },
+    { n: 3, label: 'Voice',  anchor: 'voiceover-zone' },
+    { n: 4, label: 'Setup',  anchor: 'visual-staging-zone' },
+    { n: 5, label: 'Render', anchor: 'studio-review-section' },
+  ];
+  let maxStep = 1, currentStep = 1;
+  const stepperEl = document.getElementById('wizard-stepper');
+
+  // Show only the panels that belong to the current step. Every wizard-managed
+  // element carries data-steps="1,3" etc.
+  function applyStep() {
+    document.querySelectorAll('[data-steps]').forEach((el) => {
+      const steps = (el.getAttribute('data-steps') || '').split(',').map(s => s.trim());
+      el.classList.toggle('step-hidden', !steps.includes(String(currentStep)));
+    });
+    // Give the active step's column the full width (step 1 lives in the left
+    // column, steps 2-5 in the right) so panels aren't squished into a third.
+    const colLeft = document.getElementById('col-left');
+    const colRight = document.getElementById('col-right');
+    if (colLeft && colRight) {
+      const onLeft = currentStep <= 2; // Type(1) + Script(2) live in the left column
+      colLeft.classList.toggle('step-hidden', !onLeft);
+      colRight.classList.toggle('step-hidden', onLeft);
+      colLeft.classList.toggle('col-span-3', onLeft);
+      colLeft.classList.toggle('col-span-2', !onLeft);
+      colRight.classList.toggle('col-span-3', !onLeft);
+      colRight.classList.toggle('col-span-1', onLeft);
+    }
+  }
+  function renderStepper() {
+    stepperEl.innerHTML = WIZARD_STEPS.map((s) => {
+      const done = s.n < currentStep, active = s.n === currentStep, reachable = s.n <= maxStep;
+      const cls = active ? 'bg-turmeric text-black'
+        : done ? 'bg-emerald-950 text-emerald-400 border border-emerald-800 cursor-pointer'
+        : reachable ? 'bg-neutral-800 text-zinc-300 border border-zinc-700 cursor-pointer'
+        : 'bg-neutral-900 text-zinc-600 border border-zinc-800';
+      return `<span data-goto="${s.n}" class="px-3 py-1.5 rounded-full whitespace-nowrap ${cls}">${done ? '✓' : s.n} ${s.label}</span>`;
+    }).join('<span class="text-zinc-700">—</span>');
+    stepperEl.querySelectorAll('[data-goto]').forEach((el) => {
+      const n = Number(el.dataset.goto);
+      if (n <= maxStep) el.addEventListener('click', () => goToStep(n));
+    });
+  }
+  function goToStep(n) {
+    if (n < 1 || n > maxStep) return;
+    currentStep = n;
+    try { localStorage.setItem('activeWizardStep', String(n)); } catch {}   // remember exact step for refresh
+    renderStepper(); applyStep(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function reach(n) { maxStep = Math.max(maxStep, n); renderStepper(); }        // unlock a step, stay put
+  function unlockAndGo(n) { reach(n); goToStep(n); }                            // unlock and advance to it
+  function resetWizard() {
+    maxStep = 1; currentStep = 1;
+    try { localStorage.removeItem('activeWizardStep'); } catch {}
+    renderStepper(); applyStep();
+  }
+  // Restore the furthest-reached step from a loaded draft's state.
+  function syncWizardFromDraft(d, preferredStep) {
+    if (d && d.visualConfig && d.visualConfig.styleType) selectStyleCard(d.visualConfig.styleType);
+    if (d && d.visualConfig && d.visualConfig.platform) {
+      vsConfig.platform = d.visualConfig.platform;
+      if (platformSelect) platformSelect.value = d.visualConfig.platform;
+    }
+    if (d && d.visualConfig && d.visualConfig.artStyle) {
+      vsConfig.artStyle = d.visualConfig.artStyle;
+      if (artstyleSelect) artstyleSelect.value = d.visualConfig.artStyle;
+    }
+    let furthest = 1;                                                          // Type
+    if (d && d.variants && Object.keys(d.variants).length) furthest = 2;       // Script
+    if (d && d.audioStatus === 'ready') furthest = 4;                          // Setup (voice done)
+    if (d && d.styleSetupComplete) furthest = 4;
+    if (d && ['ready_to_render', 'rendering', 'done'].includes(d.renderStatus)) furthest = 5;
+    const hasScript = d && d.variants && Object.keys(d.variants).length;
+    maxStep = Math.max(maxStep, furthest, hasScript ? 3 : 1);                  // Voice(3) reachable once a script exists
+    if (maxStep >= 4) vsZone.classList.remove('hidden');                       // setup panel available for jump-back
+    // "Exactly where I was": return to the saved step if it's still valid, else the furthest reached.
+    const target = (preferredStep >= 1 && preferredStep <= maxStep) ? preferredStep : furthest;
+    goToStep(target);
+  }
+
+  // Tag each card / sub-panel with the step(s) it belongs to (by a known child
+  // id, so we don't depend on brittle markup matching).
+  function tagCard(childId, steps) {
+    const card = document.getElementById(childId)?.closest('section');
+    if (card) card.setAttribute('data-steps', steps);
+  }
+  function tagEl(id, steps) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute('data-steps', steps);
+  }
+  tagCard('idea-input', '1');             // Idea box + look picker (Card A)
+  tagCard('av-workspace', '2');           // Script blueprint (Card B)
+  tagCard('voice-selector', '3');         // Voice clone vault
+  tagCard('patch-input', '5');            // Timeline patching
+  tagCard('job-grid', '');                // Legacy jobs — hidden in the wizard
+  tagCard('studio-review-section', '3,4,5'); // Live monitor card (steps 3-5)
+  tagEl('studio-review-section', '3,4,5');    // preview stays visible in the monitor
+  tagEl('voiceover-zone', '3');
+  tagEl('visual-staging-zone', '4');
+  const themeParent = document.getElementById('theme-presets-container')?.parentElement;
+  if (themeParent) themeParent.setAttribute('data-steps', '4');
+
+  renderStepper();
+  applyStep();
 
   function renderThemePresets() {
     themPresetsContainer.innerHTML = '';
@@ -1533,25 +1876,217 @@
   // Render the theme bar immediately — it's a persistent Card D module, not gated behind audio lock
   renderThemePresets();
 
+  const presenterSetup   = document.getElementById('presenter-setup');
+  const stylePlanPreview = document.getElementById('style-plan-preview');
+  const styleRecoBadge   = document.getElementById('style-reco-badge');
+
+  // Fetched once so the dashboard doesn't hand-duplicate the server's style
+  // registry (allowed render options, whether a style needs voice cloning /
+  // supports lip-sync).
+  let styleSpecs = null;
+  fetch('/api/style-specs').then(r => r.json()).then(d => { styleSpecs = d; applyStyleGating(vsConfig.styleType); }).catch(() => {});
+
+  function applyStyleGating(style) {
+    if (!styleSpecs || !styleSpecs[style]) return;
+    const spec = styleSpecs[style];
+
+    const sizeSel = document.getElementById('video-layout-size');
+    const presetSel = document.getElementById('video-render-preset');
+    Array.from(sizeSel.options).forEach(o => { o.hidden = !spec.allowedCanvasSizes.includes(o.value); });
+    if (!spec.allowedCanvasSizes.includes(sizeSel.value)) sizeSel.value = spec.allowedCanvasSizes[0];
+    Array.from(presetSel.options).forEach(o => { o.hidden = !spec.allowedQualityPresets.includes(o.value); });
+    if (!spec.allowedQualityPresets.includes(presetSel.value)) presetSel.value = spec.allowedQualityPresets[spec.allowedQualityPresets.length - 1];
+
+    // Presenter uses HeyGen's own voice — ElevenLabs cloning here is unused.
+    const vaultCard = document.getElementById('voice-selector')?.closest('section');
+    const vaultNote = document.getElementById('voice-vault-unused-note');
+    if (vaultCard) vaultCard.classList.toggle('opacity-50', !spec.needsVoiceCloning);
+    if (vaultNote) vaultNote.classList.toggle('hidden', spec.needsVoiceCloning);
+
+    // Lip-sync only applies to Stock Footage's on-screen host. Keep the button
+    // VISIBLE on other styles but disabled with a clear reason — hiding it made
+    // users think the feature didn't exist ("I never saw it doing anything").
+    const lipsyncBtn = document.getElementById('btn-animate-lipsync');
+    if (lipsyncBtn) {
+      if (spec.supportsLipSync) {
+        lipsyncBtn.disabled = false;
+        lipsyncBtn.title = 'Generate a lip-synced talking-head video of your host speaking the narration (needs a host photo + a generated voiceover).';
+        lipsyncBtn.classList.remove('opacity-40', 'cursor-not-allowed');
+      } else {
+        lipsyncBtn.disabled = true;
+        lipsyncBtn.title = `Lip-sync only applies to the Stock Footage style's on-screen host — ${spec.label} draws its own visuals, so there's no face to animate.`;
+        lipsyncBtn.classList.add('opacity-40', 'cursor-not-allowed');
+      }
+      lipsyncBtn.classList.remove('hidden');
+    }
+
+    // ── Host-avatar UI, gated on what the style ACTUALLY renders ──
+    // Only Stock Footage consumes an uploaded host photo (lip-synced PiP overlay). Presenter
+    // renders a HeyGen avatar from an avatarId; whiteboard/typography have no on-screen host.
+    // Previously all of this showed unconditionally, so users uploaded photos that were never
+    // used and saw two stock faces in the preview for styles that render no face at all.
+    const usesHostPhotos = Boolean(spec.supportsLipSync);
+    const isDual = spec.narratorMode === 'dual';
+
+    const avatarsBlock = document.getElementById('host-avatars-block');
+    if (avatarsBlock) avatarsBlock.classList.toggle('hidden', !usesHostPhotos);
+    const hostBSlot = document.getElementById('host-b-slot');
+    if (hostBSlot) hostBSlot.classList.toggle('hidden', !isDual);
+
+    // Wire up the previously-dead #avatar-disabled-note (declared in HTML + JS, never toggled).
+    if (avatarNote) {
+      avatarNote.textContent = usesHostPhotos
+        ? ''
+        : `${spec.label} doesn't use uploaded host photos — ${NO_AVATAR_REASON[style] || 'it renders its own visuals.'}`;
+      avatarNote.classList.toggle('hidden', usesHostPhotos);
+    }
+
+    // Phone-frame preview: real avatar mock only where a host is actually rendered.
+    const previewAvatars = document.getElementById('preview-avatars');
+    const previewNone    = document.getElementById('preview-no-avatar');
+    const previewSlotB   = document.getElementById('preview-slot-b');
+    // Queried fresh (not the outer `studioPlayer` const, declared further down) so this stays
+    // safe regardless of when applyStyleGating first runs relative to that declaration.
+    const playerEl       = document.getElementById('studio-player');
+    const renderDone     = playerEl && !playerEl.classList.contains('hidden');
+    if (previewSlotB) previewSlotB.classList.toggle('hidden', !isDual);
+    if (previewAvatars && previewNone && !renderDone) {
+      // Only `hidden` is toggled — `flex` stays on the element permanently. Tailwind emits
+      // `.hidden` after `.flex` in the display group, so a class list containing both always
+      // resolves to display:none; toggling just `hidden` keeps the intent unambiguous.
+      previewAvatars.classList.toggle('hidden', !usesHostPhotos);
+      previewNone.classList.toggle('hidden', usesHostPhotos);
+      const noneText = document.getElementById('preview-no-avatar-text');
+      const noneIcon = document.getElementById('preview-no-avatar-icon');
+      if (noneText) noneText.textContent = `${spec.label} — ${NO_AVATAR_REASON[style] || 'renders its own visuals.'}`;
+      if (noneIcon) noneIcon.textContent = NO_AVATAR_ICON[style] || '🎬';
+    }
+    syncAvatarSampleNote();
+  }
+
+  const NO_AVATAR_REASON = {
+    presenter:  'a HeyGen avatar speaks the script (set it in Style Setup).',
+    whiteboard: 'illustrations are drawn on a whiteboard, with no on-screen host.',
+    typography: 'animated kinetic text fills the frame, with no on-screen host.',
+  };
+  const NO_AVATAR_ICON = { presenter: '🎤', whiteboard: '✏️', typography: '🔠' };
+
+  // The stock host_A/host_B images are placeholders shipped with the app, not generated content.
+  // Label them as samples until a real photo is uploaded/mapped, so they're never mistaken for
+  // something the pipeline produced.
+  const hostPhotoProvided = { A: false, B: false };
+  function syncAvatarSampleNote() {
+    const note = document.getElementById('preview-sample-note');
+    if (!note) return;
+    const anyReal = hostPhotoProvided.A || hostPhotoProvided.B;
+    note.classList.toggle('hidden', anyReal);
+  }
+
+  // Changing the look after a script already exists must never silently
+  // leave a mismatched-narrator-mode script attached (the whiteboard/dual-
+  // host bug) — show a clear re-draft prompt right where the pick was made,
+  // not just as a warning several steps later at render time.
+  function updateRedraftBanner(style) {
+    const banner = document.getElementById('redraft-banner');
+    const bannerText = document.getElementById('redraft-banner-text');
+    if (!banner || !bannerText) return;
+    const hasScript = draftData && draftData.variants && Object.keys(draftData.variants).length > 0;
+    if (!hasScript) { banner.classList.add('hidden'); return; }
+    const expected = expectedNarratorMode(style);
+    const actual = scriptNarratorMode();
+    if (expected === actual) { banner.classList.add('hidden'); return; }
+    const label = STYLE_META[style]?.label || style;
+    const describe = (m) => m === 'dual' ? 'a two-host dialogue' : 'a single narrator';
+    bannerText.textContent = 'Your current script is ' + describe(actual) + ', but ' + label + ' needs ' + describe(expected) + '.';
+    banner.classList.remove('hidden');
+  }
+
+  function selectStyleCard(style) {
+    if (!STYLE_META[style]) return;
+    document.querySelectorAll('.style-card').forEach(c => c.classList.toggle('selected', c.dataset.style === style));
+    vsConfig.styleType = style;
+    if (lookPicker) lookPicker.classList.remove('hidden');   // an existing/restored draft shows the picker on step 1
+    presenterSetup.classList.toggle('hidden', style !== 'presenter');
+    const artStyleWrap = document.getElementById('whiteboard-artstyle');
+    if (artStyleWrap) artStyleWrap.classList.toggle('hidden', style !== 'whiteboard');
+    stylePlanPreview.classList.add('hidden');
+    stylePlanPreview.innerHTML = '';
+    const label = (STYLE_META[style]?.emoji || '') + ' ' + (STYLE_META[style]?.label || style);
+    const lbl = document.getElementById('setup-style-label');
+    if (lbl) lbl.textContent = 'Style: ' + label;
+    const badge = document.getElementById('video-type-badge');
+    if (badge) badge.textContent = label;
+    updateRedraftBanner(style);
+    applyStyleGating(style);
+  }
+
+  document.querySelectorAll('.style-card').forEach(card => {
+    card.addEventListener('click', () => selectStyleCard(card.dataset.style));
+  });
+
+  // (Step-1 type suggestion now runs from the "Continue →" button — see startDraft flow above.)
+
+  // Agent recommends a style (user can still override by clicking another card).
+  async function fetchStyleRecommendation() {
+    if (!draftId) return;
+    try {
+      const res = await fetch('/api/jobs/recommend-style', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.styleId) return;
+      selectStyleCard(data.styleId);
+      styleRecoBadge.textContent = '★ recommended: ' + (STYLE_META[data.styleId]?.label || data.styleId);
+      styleRecoBadge.title = data.rationale || '';
+      styleRecoBadge.classList.remove('hidden');
+    } catch { /* non-fatal */ }
+  }
+
+  // Presenter setup: look up HeyGen avatar/voice ids.
+  document.getElementById('heygen-catalog-btn').addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const originalLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Loading… (HeyGen\'s avatar catalog can take ~60s)';
+    stylePlanPreview.classList.remove('hidden');
+    stylePlanPreview.textContent = 'Fetching avatars & voices from HeyGen — this list is large, please wait…';
+    try {
+      const res = await fetch('/api/avatars/heygen/catalog');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'catalog failed');
+      const a = (data.avatars || []).slice(0, 8).map(x => `${x.name}: ${x.avatar_id}`).join('\n');
+      const v = (data.voices || []).slice(0, 8).map(x => `${x.name}: ${x.voice_id}`).join('\n');
+      stylePlanPreview.textContent = 'AVATARS\n' + (a || '—') + '\n\nVOICES\n' + (v || '—');
+    } catch (e) {
+      stylePlanPreview.textContent = 'Catalog error: ' + e.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  });
+
+  function showStylePlanPreview(style, plan) {
+    if (!plan) return;
+    let txt = '';
+    if (style === 'whiteboard' && plan.scenes) {
+      txt = plan.scenes.map(s => `#${s.sceneId}: ` + (s.cards || []).map(c => `${c.keyword} “${c.text}”`).join('   ')).join('\n');
+    } else if (style === 'stock_footage' && plan.scenes) {
+      txt = plan.scenes.map(s => `#${s.sceneId}: ${s.keyword}`).join('\n');
+    } else if (style === 'typography' && plan.scenes) {
+      txt = plan.scenes.map(s => `#${s.sceneId}: ${(s.emphasis || []).join(', ') || '—'}`).join('\n');
+    } else if (style === 'presenter') {
+      txt = 'HeyGen presenter — using the selected/default avatar & voice.';
+    }
+    stylePlanPreview.textContent = txt;
+    stylePlanPreview.classList.remove('hidden');
+  }
+
   function revealVisualStaging() {
     vsZone.classList.remove('hidden');
     vsZone.classList.add('fade-in');
-    vsZone.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    unlockAndGo(4);
   }
-
-  // Style card selection
-  document.querySelectorAll('.style-card').forEach(card => {
-    card.addEventListener('click', () => {
-      document.querySelectorAll('.style-card').forEach(c => c.classList.remove('selected'));
-      card.classList.add('selected');
-      vsConfig.styleType = card.dataset.style;
-
-      const noAvatar = vsConfig.styleType === 'whiteboard' || vsConfig.styleType === 'explainer';
-      uploadHostA.disabled = noAvatar;
-      uploadHostB.disabled = noAvatar;
-      avatarNote.classList.toggle('hidden', !noAvatar);
-    });
-  });
 
   const studioReviewSection = document.getElementById('studio-review-section');
   const studioPlayer        = document.getElementById('studio-player');
@@ -1559,6 +2094,50 @@
   const patchSendBtn        = document.getElementById('patch-send-btn');
   const patchLog            = document.getElementById('patch-log');
   let renderPollTimer       = null;
+
+  /* ── Lessons Learned (agent memory) viewer ── */
+  const lessonsList = document.getElementById('lessons-list');
+  const lessonsRefreshBtn = document.getElementById('lessons-refresh-btn');
+  async function loadLessons() {
+    if (!lessonsList) return;
+    try {
+      const res = await fetch('/api/memory');
+      const data = await res.json();
+      const entries = (data && data.entries) || [];
+      if (!entries.length) {
+        lessonsList.innerHTML = '<p class="text-[11px] text-zinc-600">No lessons yet — they appear here as you revise scripts and patch scenes.</p>';
+        return;
+      }
+      lessonsList.innerHTML = entries.map((e) => {
+        const scopeBits = [];
+        if (e.scope && e.scope.styleTypes && e.scope.styleTypes.length) scopeBits.push(e.scope.styleTypes.join('/'));
+        if (e.scope && e.scope.agents && e.scope.agents.length) scopeBits.push(e.scope.agents.join('/'));
+        const scopeStr = scopeBits.length ? scopeBits.join(' · ') : 'all';
+        const archived = e.status === 'archived';
+        return `<div class="p-2 rounded-lg border ${archived ? 'border-zinc-800 opacity-50' : 'border-zinc-700/70'} bg-zinc-900/40">
+          <p class="text-[11px] leading-snug text-zinc-300">${escapeHtml(e.rule)}</p>
+          <div class="flex items-center gap-2 mt-1.5">
+            <span class="text-[9px] font-mono text-zinc-500">${scopeStr}</span>
+            <span class="text-[9px] font-mono text-zinc-600">· ${e.source}</span>
+            ${archived ? '<span class="text-[9px] text-zinc-600 ml-auto">archived</span>'
+              : `<button data-lesson-id="${e.id}" class="lesson-archive-btn ml-auto text-[9px] text-zinc-500 hover:text-red-400 underline">archive</button>`}
+          </div>
+        </div>`;
+      }).join('');
+      lessonsList.querySelectorAll('.lesson-archive-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try { await fetch('/api/memory/' + btn.dataset.lessonId + '/archive', { method: 'POST' }); await loadLessons(); }
+          catch { btn.disabled = false; }
+        });
+      });
+    } catch {
+      lessonsList.innerHTML = '<p class="text-[11px] text-red-400">Could not load lessons.</p>';
+    }
+  }
+  function escapeHtml(s) { const d = document.createElement('div'); d.textContent = String(s); return d.innerHTML; }
+  if (lessonsRefreshBtn) lessonsRefreshBtn.addEventListener('click', loadLessons);
+  loadLessons();
 
   function stopRenderPoll() {
     if (renderPollTimer !== null) { clearInterval(renderPollTimer); renderPollTimer = null; }
@@ -1626,9 +2205,16 @@
   }, true);
 
   function mountStudioPlayer(renderPath) {
-    studioPlayer.src = renderPath; // backend now returns a web-relative /output/... URL
+    // Cache-bust: a re-render overwrites final_render.mp4 at the SAME url, so
+    // without this the browser replays the stale cached video after a re-render.
+    const bust = (renderPath.indexOf('?') === -1 ? '?' : '&') + 't=' + Date.now();
+    studioPlayer.src = renderPath + bust; // backend returns a web-relative /output/... URL
     studioPlayer.classList.remove('hidden');
     document.getElementById('preview-avatars').classList.add('hidden');
+    // The no-avatar placeholder is the other possible pre-render state — hide it too, or it
+    // would sit above the finished video for whiteboard/typography/presenter renders.
+    const noneEl = document.getElementById('preview-no-avatar');
+    if (noneEl) noneEl.classList.add('hidden');
     document.getElementById('render-complete-badge').classList.remove('hidden');
     document.getElementById('live-preview-badge').classList.add('hidden');
     studioReviewSection.classList.add('fade-in');
@@ -1696,13 +2282,26 @@
           vsCta.innerHTML = `
             <p class="text-xs text-red-400 font-semibold text-center mb-2">✗ Render failed</p>
             <p id="render-error-detail" class="text-[11px] text-zinc-500 text-center mb-3 break-words"></p>
-            <button id="btn-retry-video" class="w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold p-3 rounded transition">🔁 Try Again</button>
+            <button id="btn-retry-video" class="btn-primary w-full bg-turmeric hover:bg-turmeric/90 text-black font-bold p-3 rounded-2xl">🔁 Try Again</button>
           `;
           document.getElementById('render-error-detail').textContent = data.renderError || 'Unknown error — check server logs.';
           document.getElementById('btn-retry-video').addEventListener('click', triggerRender);
         }
       } catch { /* transient */ }
     }, 2000);
+  }
+
+  // Narrator-mode guard: whiteboard/typography/presenter are single-narrator;
+  // stock_footage is the two-host dialogue. A script written for one mode
+  // rendered as the other looks mismatched (e.g. a two-host dialogue drawn on a
+  // whiteboard). Detect the active script's mode and compare to the style's.
+  function scriptNarratorMode() {
+    const v = draftData && draftData.variants && draftData.variants[activeVariant];
+    const scenes = (v && v.scenes) || [];
+    return scenes.some(s => s.speakerId === 'host_B') ? 'dual' : 'single';
+  }
+  function expectedNarratorMode(styleType) {
+    return styleType === 'stock_footage' ? 'dual' : 'single';
   }
 
   async function triggerRender() {
@@ -1713,6 +2312,22 @@
       return;
     }
 
+    // Block a style/script mismatch before spending a render on it.
+    const expected = expectedNarratorMode(vsConfig.styleType);
+    const actual   = scriptNarratorMode();
+    if (expected !== actual) {
+      const styleLabel = STYLE_META[vsConfig.styleType]?.label || vsConfig.styleType;
+      const msg = expected === 'single'
+        ? `This script is a TWO-HOST dialogue, but ${styleLabel} needs a SINGLE narrator.\n\nThe video will look mismatched (two speakers under a one-narrator style). To fix it, go to the Type step, pick ${styleLabel}, and re-draft the script.\n\nRender anyway?`
+        : `This script is a SINGLE-narrator monologue, but ${styleLabel} is built for a TWO-HOST dialogue.\n\nTo fix it, go to the Type step, pick ${styleLabel}, and re-draft the script.\n\nRender anyway?`;
+      if (!window.confirm(msg)) {
+        vsStatus.textContent = '⚠ Script narrator mode doesn’t match ' + styleLabel + ' — re-draft on the Type step.';
+        vsStatus.className = 'mt-3 text-xs text-amber-400';
+        vsStatus.classList.remove('hidden');
+        return;
+      }
+    }
+
     lockVisualsBtn.disabled = true;
     vsStatus.textContent = 'Locking visual configuration…';
     vsStatus.className = 'mt-3 text-xs text-zinc-500';
@@ -1721,9 +2336,10 @@
     const size    = document.getElementById('video-layout-size').value;
     const preset  = document.getElementById('video-render-preset').value;
     const remarks = document.getElementById('video-render-remarks').value;
+    const music   = document.getElementById('video-music-toggle').checked;
 
     try {
-      // Step 1: lock visual config
+      // Step 3: record the chosen style.
       const cfgRes  = await fetch('/api/jobs/configure-visuals', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1732,16 +2348,47 @@
           styleType:   vsConfig.styleType,
           avatarId:    vsConfig.avatarId,
           themeColors: activeThemeColors,
+          artStyle:    vsConfig.artStyle,
         }),
       });
       const cfgData = await cfgRes.json();
       if (!cfgRes.ok) throw new Error(cfgData.error || cfgRes.statusText);
 
-      // Step 2: kick off render
+      // Step 4a: build the per-style plan and preview it.
+      reach(4);
+      vsStatus.textContent = 'Building the ' + (STYLE_META[vsConfig.styleType]?.label || vsConfig.styleType) + ' plan…';
+      const planRes  = await fetch('/api/jobs/generate-style-plan', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ draftId }),
+      });
+      const planData = await planRes.json();
+      if (!planRes.ok) throw new Error(planData.error || planRes.statusText);
+      showStylePlanPreview(vsConfig.styleType, planData.plan);
+
+      // Step 4b: confirm the plan (presenter carries avatar/voice selection).
+      const confirmBody = { draftId };
+      if (vsConfig.styleType === 'presenter') {
+        confirmBody.plan = {
+          styleId:  'presenter',
+          avatarId: document.getElementById('heygen-avatar-id').value.trim() || undefined,
+          voiceId:  document.getElementById('heygen-voice-id').value.trim() || undefined,
+        };
+      }
+      const confRes  = await fetch('/api/jobs/confirm-style', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify(confirmBody),
+      });
+      const confData = await confRes.json();
+      if (!confRes.ok) throw new Error(confData.error || confRes.statusText);
+
+      // Step 5: kick off render.
+      unlockAndGo(5);
       const rndrRes  = await fetch('/api/jobs/render-video', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ draftId, size, preset, remarks }),
+        body:    JSON.stringify({ draftId, size, preset, remarks, music }),
       });
       const rndrData = await rndrRes.json();
       if (!rndrRes.ok) throw new Error(rndrData.error || rndrRes.statusText);
@@ -1822,30 +2469,7 @@
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitPatch(); }
   });
 
-  /* ── Submit ── */
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const topic = topicInput.value.trim();
-    if (!topic) return;
-
-    submitStatus.textContent = 'Submitting…';
-    submitStatus.classList.remove('hidden');
-
-    try {
-      const res  = await fetch('/api/jobs', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ topic }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
-      submitStatus.textContent = `Job created: ${data.id.slice(0, 8)}`;
-      topicInput.value = '';
-      poll();
-    } catch (err) {
-      submitStatus.textContent = `Error: ${err.message}`;
-    }
-  });
+  // (The topic form was replaced by the one smart box + look picker — see the Step 1 flow above.)
 })();
 </script>
 </body>

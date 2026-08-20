@@ -1,110 +1,118 @@
 # Video Gen
 
-AI-powered video generation pipeline. Give it a topic, a voice sample, and an output directory — it researches the topic, writes a script, clones your voice, generates narration audio, and renders a final 1080×1920 MP4.
+AI short-form (1080×1920) video generator. Upload research (or paste text), and it drafts
+dual-host scripts, clones/uses a voice, synthesises per-scene narration with word-level
+timestamps, and renders a final MP4 — all from a web dashboard.
 
 ## Pipeline
 
 ```
-Topic → Researcher → Orchestrator → Narrator → ElevenLabs TTS → VideoRenderer → final.mp4
+Research (PDF/DOCX/text) → Researcher (verified ResearchPack, Gemini) → Scriptwriter (3 dual-host variants, Gemini)
+  → per-scene ElevenLabs TTS (+ word timestamps)
+  → Playwright HTML stage recording → ffmpeg mux → final_render.mp4
 ```
 
-1. **Researcher** — uses Claude to extract facts, statistics, and context from the topic
-2. **Orchestrator** — classifies the content style ("Minimalist Tech Review", "High-Energy Shorts Style", or "Documentary Essay") and generates a scene-by-scene script
-3. **Narrator** — converts each scene into SSML-optimised voiceover copy with pace and emphasis metadata
-4. **ElevenLabs** — clones your voice via Instant Voice Cloning, then synthesises per-scene audio with word-level timestamps
-5. **VideoRenderer** — launches a headless Playwright browser at 1080×1920, renders the HTML scene with live subtitle highlighting synced to word timestamps, records the screen, then muxes the recording with the ElevenLabs audio track via ffmpeg
+1. **Researcher** (`agents/researcher/`) — runs a plan → act → verify → critique → repair lifecycle
+   over the uploaded research text, producing a verified `ResearchPack`: a primary angle + retention
+   hook, a role-tagged narrative spine (hook/context/tension/insight/proof/turn/cta beats), claims
+   grounded against the source text (anti-hallucination check), and platform-fit constraints. Failed
+   verification blocks the pipeline rather than passing through ungrounded content.
+2. **Scriptwriter** (`agents/scriptWriter.ts`) — Gemini generates three framework variants
+   (Parveen Kumar / Kallaway / AniThing) as a dual-host (host_A / host_B) conversational AV matrix,
+   built from the verified ResearchPack above (angle, spine, claims, guardrails), not just raw text.
+3. **ElevenLabs** — clones an uploaded voice (or uses a stock/per-host voice) and synthesises
+   one audio file per scene with character-level alignment.
+4. **AssetMatcher** (`agents/assetMatcher.ts`) — maps each scene to a local B-roll asset or a
+   generated placeholder.
+5. **VideoRenderer** (`services/videoRenderer.ts`) — renders each scene in a headless Chromium
+   stage (`web/index.html`) with karaoke subtitles synced to the word timestamps, records it,
+   muxes the ElevenLabs audio (+ optional BGM), then concatenates the scene chunks.
+6. **Sync.so** (optional) — lip-syncs an uploaded host photo to the voiceover.
+
+### Video styles
+
+The dashboard is a guided flow (Script → Voice → Style → Setup → Render). At the Style step an agent
+(`agents/styleDirector.ts`) recommends one of four styles; you confirm or override:
+
+| Style | Renders via | Needs |
+|---|---|---|
+| **presenter** | HeyGen (external) — a ready-made avatar speaks the whole script | `HEYGEN_API_KEY` (+ avatar/voice id) |
+| **whiteboard** | in-house `web/whiteboard.html` — icons + text drawn on a whiteboard | — |
+| **typography** | in-house `web/typography.html` — kinetic animated text | — |
+| **stock_footage** | in-house `web/index.html` + real Pexels clips behind subtitles | `PEXELS_API_KEY` |
+
+Three styles render through the local Playwright→ffmpeg pipeline; only `presenter` calls an external
+service. The chosen style is stored on the draft (`visualConfig.styleType`) and `render-video`
+dispatches on it.
+
+### MCP server
+
+`ts-node src/index.ts --mcp` starts an MCP (stdio) server that exposes the style-engine flow as agent
+tools — `video_gen_create_draft`, `video_gen_generate_voice`, `video_gen_recommend_style`,
+`video_gen_configure_style`, `video_gen_render`, plus `*_status` pollers — so an agent can drive the
+same pipeline a human does. It is a thin client over the running Video Gen server, so start the server
+first (`npm run dev`); override its address with `VIDEO_GEN_SERVER_URL`.
 
 ## Requirements
 
 - Node.js 18+
-- [ffmpeg](https://ffmpeg.org/download.html) installed and on `PATH` (or set `FFMPEG_PATH` in `.env`)
-- Anthropic API key
-- ElevenLabs API key
+- [ffmpeg](https://ffmpeg.org/download.html) + ffprobe on `PATH` (or set `FFMPEG_PATH` in `.env`)
+- Gemini API key, ElevenLabs API key; Sync.so key only for avatar lip-sync
 
 ## Setup
 
 ```bash
 npm install
 npx playwright install chromium
-cp .env.example .env
-# fill in ANTHROPIC_API_KEY and ELEVENLABS_API_KEY in .env
+cp .env.example .env   # fill in GEMINI_API_KEY and ELEVENLABS_API_KEY
 ```
 
 ## Usage
 
 ```bash
-npm run dev -- \
-  --topic "The rise of open-source AI" \
-  --voice ./samples/my-voice.mp3 \
-  --output ./output
+npm run dev            # starts the Express server + dashboard
+# open http://localhost:3000/dashboard.html
 ```
 
-With an avatar image:
+Mock mode (no live API calls; uses tone audio and placeholder assets):
 
 ```bash
-npm run dev -- \
-  --topic "The rise of open-source AI" \
-  --voice ./samples/my-voice.mp3 \
-  --output ./output \
-  --avatar ./assets/avatar.png
+npx ts-node src/server/index.ts --mock
 ```
 
-### All flags
-
-| Flag | Required | Default | Description |
-|---|---|---|---|
-| `--topic` | yes | — | Topic to research and generate a video about |
-| `--voice` | yes | — | Path to a local voice sample audio file (MP3/WAV, 5–30s) |
-| `--output` | yes | — | Directory to write audio, scenes, and final video |
-| `--voice-name` | no | `my-voice` | Label for the cloned ElevenLabs voice |
-| `--avatar` | no | none | Path to an image displayed full-bleed behind the subtitles |
-
-### Output structure
+## Output structure
 
 ```
-output/
-  audio/
-    scene_1.mp3
-    scene_2.mp3
-    ...
+output/<draftId>/
+  voiceover.mp3                # full concatenated voiceover
+  voiceover_scenes/
+    scene_0_<sceneId>.mp3      # per-scene audio the renderer reads
+    scene_0_<sceneId>.timestamps.json
   scenes/
-    scene_1.mp4
-    scene_2.mp4
-    ...
-  final.mp4
+    scene_<sceneId>.mp4        # per-scene rendered chunks
+  final_render.mp4
 ```
 
 ## Scripts
 
 ```bash
-npm run dev    # run via ts-node (development)
-npm run build  # compile to dist/
-npm start      # run compiled output
-```
-
-## Project structure
-
-```
-src/
-  agents/
-    researcher.ts      # topic research via Claude
-    orchestrator.ts    # style classification + script generation
-    narrator.ts        # scene-to-SSML narration
-  services/
-    elevenlabs.ts      # voice cloning + TTS audio with word timestamps
-    videoRenderer.ts   # Playwright canvas capture + ffmpeg mux
-  pipeline/
-    index.ts           # orchestrates the full end-to-end run
-  web/
-    index.html         # rendered scene UI (subtitles, avatar, highlighting)
-    style.css          # 1080×1920 typography and layout
-  index.ts             # CLI entry point
+npm run dev     # ts-node src/server/index.ts (dashboard)
+npm run build   # tsc -> dist/
+npm start       # node dist/index.js
+npm test        # timing-math unit tests
 ```
 
 ## Environment variables
 
 | Variable | Required | Description |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | yes | Claude API key |
-| `ELEVENLABS_API_KEY` | yes | ElevenLabs API key |
-| `FFMPEG_PATH` | no | Absolute path to ffmpeg binary if not on `PATH` |
+| `GEMINI_API_KEY` | yes | Gemini key for research/script/narration |
+| `ELEVENLABS_API_KEY` | yes | Voice cloning + TTS |
+| `ELEVENLABS_VOICE_A` / `ELEVENLABS_VOICE_B` | no | Per-host voice ids for dual-narrator routing |
+| `ELEVENLABS_VOICE_ID` | no | Fallback voice when a draft has none |
+| `HEYGEN_API_KEY` | for presenter | HeyGen presenter style |
+| `HEYGEN_AVATAR_ID` / `HEYGEN_VOICE_ID` | no | Default HeyGen avatar/voice when none picked |
+| `PEXELS_API_KEY` | for stock_footage | Pexels stock clips |
+| `SYNC_API_KEY` | no | Sync.so photo lip-sync button |
+| `HOST_A_NAME` / `HOST_B_NAME` | no | Host display names in generated scripts |
+| `FFMPEG_PATH` | no | Absolute path to ffmpeg if not on `PATH` |

@@ -6,9 +6,13 @@ import { config } from "dotenv";
 // process.env.* at import time, so config() must run first.
 config({ path: path.resolve(__dirname, "../.env") });
 
-import fs from "fs";
-import { runPipeline, PipelineInput, PipelineProgress } from "./pipeline";
-import { runMockPipeline } from "./pipeline/mock";
+process.on("unhandledRejection", (reason) => {
+  console.error("[CRITICAL] Unhandled Rejection:", reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[CRITICAL] Uncaught Exception:", error);
+});
+
 import { scaffoldLocalAssets } from "./test/setupAssets";
 import { JobQueueManager } from "./pipeline/queue";
 import { startServer } from "./server/index";
@@ -18,15 +22,14 @@ function usage(): never {
   console.error(`
 Usage: ts-node src/index.ts [options]
 
-Required:
-  --topic        <string>   Topic to research and generate a video about
-  --voice        <string>   Path to a local voice sample audio file (MP3/WAV)
-  --output       <string>   Directory to write audio and final video
-
-Optional:
-  --voice-name   <string>   Label for the cloned voice  (default: "my-voice")
-  --avatar       <string>   Path to an avatar image file
-  --mock                    Bypass all live API calls; use hardcoded fixture data
+Options:
+  --server                  Start the Express web server (default)
+  --mcp                     Start the Model Context Protocol (MCP) server
+  --voice        <string>   Path to a local voice sample audio file (default: "./samples/my-voice.mp3")
+  --output       <string>   Directory for job state/assets (default: "./output")
+  --voice-name   <string>   Label for cloned voice (default: "my-voice")
+  --mock                    Bypass live API calls using hardcoded fixture data
+  --queue-test              Run queue test (creates 3 concurrent jobs)
 `);
   process.exit(1);
 }
@@ -40,86 +43,19 @@ function hasFlag(args: string[], flag: string): boolean {
   return args.includes(flag);
 }
 
-function parseArgs(argv: string[]): { input: PipelineInput; mock: boolean } {
-  const args  = argv.slice(2);
-  const topic = getArg(args, "--topic");
-  const voice = getArg(args, "--voice");
-  const output = getArg(args, "--output");
-  const mock = hasFlag(args, "--mock");
-
-  if (!topic || !voice || !output) usage();
-
-  const resolvedVoice = path.resolve(voice!);
-  if (!mock && !fs.existsSync(resolvedVoice)) {
-    console.error(`Error: voice file not found: ${resolvedVoice}`);
-    process.exit(1);
-  }
-
-  return {
-    mock,
-    input: {
-      topic: topic!,
-      voiceSamplePath: resolvedVoice,
-      voiceName: getArg(args, "--voice-name") ?? "my-voice",
-      outputDir: path.resolve(output!),
-      rendererOptions: {
-        avatarPath: getArg(args, "--avatar"),
-      },
-    },
-  };
-}
-
-function onProgress(p: PipelineProgress): void {
-  const ts = new Date().toISOString().slice(11, 19);
-  console.log(`[${ts}] [${p.step.padEnd(11)}] ${p.message}`);
-}
-
-function assertEnv(...keys: string[]): void {
-  const missing = keys.filter((k) => !process.env[k]);
-  if (missing.length) {
-    console.error(`Missing required environment variables: ${missing.join(", ")}`);
-    process.exit(1);
-  }
-}
-
 async function main(): Promise<void> {
   const args      = process.argv.slice(2);
   const queueTest = hasFlag(args, "--queue-test");
-  const server    = hasFlag(args, "--server");
+  const server    = hasFlag(args, "--server") || (!hasFlag(args, "--mcp") && !queueTest);
   const mcp       = hasFlag(args, "--mcp");
 
-  // Server and MCP modes don't require --topic / --voice / --output
-  if (server || mcp) {
-    const voice  = getArg(args, "--voice")  ?? "./samples/my-voice.mp3";
-    const output = getArg(args, "--output") ?? "./output";
-    const mock   = hasFlag(args, "--mock");
-    if (mock) await scaffoldLocalAssets();
+  const voice  = getArg(args, "--voice")  ?? "./samples/my-voice.mp3";
+  const output = getArg(args, "--output") ?? "./output";
+  const mock   = hasFlag(args, "--mock");
 
-    if (mcp) {
-      startMcpServer({
-        voicePath:  path.resolve(voice),
-        outputBase: path.resolve(output),
-        mock,
-        voiceName:  getArg(args, "--voice-name") ?? "my-voice",
-      });
-    } else {
-      startServer({
-        voicePath:  path.resolve(voice),
-        outputBase: path.resolve(output),
-        mock,
-        voiceName:  getArg(args, "--voice-name") ?? "my-voice",
-      });
-    }
-    return;
+  if (mock) {
+    await scaffoldLocalAssets();
   }
-
-  const { input, mock } = parseArgs(process.argv);
-
-  if (!mock) {
-    assertEnv("GEMINI_API_KEY", "ELEVENLABS_API_KEY");
-  }
-
-  if (mock) await scaffoldLocalAssets();
 
   if (queueTest) {
     const TOPICS = [
@@ -129,10 +65,10 @@ async function main(): Promise<void> {
     ];
 
     const queue = new JobQueueManager({
-      voicePath:  input.voiceSamplePath,
-      outputBase: input.outputDir,
+      voicePath:  path.resolve(voice),
+      outputBase: path.resolve(output),
       mock,
-      voiceName:  input.voiceName,
+      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
     });
 
     console.log("\nQueue Test — enqueuing 3 jobs simultaneously\n");
@@ -161,24 +97,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(`\nVideo Gen — topic: "${input.topic}"${mock ? " [MOCK MODE]" : ""}\n`);
-
-  const result = mock
-    ? await runMockPipeline(input, onProgress)
-    : await runPipeline(input, onProgress);
-
-  console.log(`
-Done.
-  Style       : ${result.style}
-  Rationale   : ${result.rationale}
-  Scenes      : ${result.sceneCount}
-  Est. length : ${result.totalEstimatedSeconds}s
-  Output      : ${result.render.outputFile}
-  Duration    : ${result.render.durationSeconds.toFixed(1)}s
-`);
+  if (mcp) {
+    startMcpServer({
+      voicePath:  path.resolve(voice),
+      outputBase: path.resolve(output),
+      mock,
+      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
+    });
+  } else if (server) {
+    startServer({
+      voicePath:  path.resolve(voice),
+      outputBase: path.resolve(output),
+      mock,
+      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
+    });
+  }
 }
 
 main().catch((err: Error) => {
-  console.error(`\nPipeline failed: ${err.message}`);
+  console.error(`\nRuntime failed: ${err.message}`);
   process.exit(1);
 });
