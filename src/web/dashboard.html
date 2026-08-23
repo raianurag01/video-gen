@@ -950,7 +950,7 @@
       syncVoiceGate();
     } catch (err) {
       if (err.name === 'AbortError') {
-        setVoiceUploadStatus('❌ Connection timeout during voice processing. Please check your server logs.', 'text-red-400');
+        setVoiceUploadStatus('❌ Voice upload did not finish within the time limit. Check the server log for the reason.', 'text-red-400');
       } else {
         setVoiceUploadStatus(`Error: ${err.message}`, 'text-red-400');
       }
@@ -1527,7 +1527,7 @@
     voicePollTimer = setInterval(async () => {
       if (Date.now() - pollStartedAt > 60_000) {
         stopVoicePoll();
-        resetApproveUI('❌ Connection timeout during voice processing. Please check your server logs.');
+        resetApproveUI('❌ Voice generation did not finish within 60 seconds. Check the server log — the reason is printed there.');
         return;
       }
       try {
@@ -1542,6 +1542,11 @@
         } else if (data.audioStatus === 'ready') {
           stopVoicePoll();
           mountAudioPlayer(data.audioPath);
+        } else if (data.audioStatus === 'failed') {
+          // Stop on the real reason instead of waiting out the 60s limit and
+          // then blaming the connection.
+          stopVoicePoll();
+          resetApproveUI('❌ ' + (data.audioError || 'Voice generation failed — check the server log.'));
         }
       } catch { /* transient — keep polling */ }
     }, 2000);

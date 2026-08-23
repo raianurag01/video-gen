@@ -90,6 +90,33 @@ function concatSegmentsWithFfmpeg(segments: ConcatSegment[], outPath: string, ex
   spawnSync(FFMPEG, ["-y", ...inputArgs, "-filter_complex", filterComplex, "-map", outLabel, "-c:a", "libmp3lame", "-b:a", "128k", outPath], { stdio: "pipe" });
 }
 
+/**
+ * A voice failure in words the person reading it can act on.
+ *
+ * The provider's own message is usually the most useful thing available, but
+ * two cases are worth translating because the fix is not obvious from the raw
+ * text — and one of them cost a full testing session.
+ */
+export function describeVoiceError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const body = JSON.stringify((err as { body?: unknown })?.body ?? "");
+  const all = `${raw} ${body}`;
+
+  if (/cloned voices are not available|instant voice cloning/i.test(all)) {
+    return (
+      "ElevenLabs rejected the voice: instantly-cloned voices are not available on this plan. " +
+      "Set ELEVENLABS_VOICE_A and ELEVENLABS_VOICE_B to premade voice ids, or upgrade the plan."
+    );
+  }
+  if (/quota|credit|insufficient/i.test(all)) {
+    return "ElevenLabs quota exhausted for this billing period.";
+  }
+  if (/401|unauthor/i.test(all)) {
+    return `ElevenLabs rejected the request: ${raw}`;
+  }
+  return raw;
+}
+
 export function createVoiceRoutes(deps: RouteDependencies): Router {
   const router = Router();
 
@@ -283,7 +310,13 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
           deps.draftsDb.updateDraft(draftId, { audioStatus: "ready", audioPath });
         } catch (err) {
           console.error("ElevenLabs Error Trace:", err);
-          deps.draftsDb.updateDraft(draftId, { audioStatus: "idle", audioPath: null });
+          // Keep the reason. Discarding it and resetting to "idle" is what made
+          // a plan-permission error look like a network timeout.
+          deps.draftsDb.updateDraft(draftId, {
+            audioStatus: "failed",
+            audioPath: null,
+            audioError: describeVoiceError(err),
+          });
         }
       })();
 
@@ -303,7 +336,11 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
         res.status(404).json({ error: "draft not found" });
         return;
       }
-      res.json({ audioStatus: draft.audioStatus ?? "idle", audioPath: toOutputUrl(draft.audioPath) });
+      res.json({
+        audioStatus: draft.audioStatus ?? "idle",
+        audioPath: toOutputUrl(draft.audioPath),
+        audioError: draft.audioError ?? null,
+      });
     } catch (err) {
       next(err);
     }

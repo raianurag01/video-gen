@@ -115,7 +115,15 @@ export interface ScriptDraft {
   /** Which variant the user selected in the editor. Null falls back to insertion order. */
   activeVariantId: string | null;
   researchPack?: ResearchPack | null;
-  audioStatus: "idle" | "generating" | "ready";
+  /**
+   * "failed" is distinct from "idle" on purpose. Resetting a failed run to
+   * "idle" is indistinguishable from one that never started, so the dashboard
+   * polled a status that could never say no, waited out its own 60s limit, and
+   * reported "connection timeout" for what was actually an ElevenLabs 401.
+   */
+  audioStatus: "idle" | "generating" | "ready" | "failed";
+  /** Why the last voice run failed, verbatim. Null when it did not. */
+  audioError?: string | null;
   audioPath: string | null;
   visualConfig: VisualConfig;
   renderStatus: "draft" | "ready_to_render" | "rendering" | "done" | "failed";

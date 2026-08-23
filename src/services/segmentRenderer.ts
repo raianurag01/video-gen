@@ -174,10 +174,10 @@ export interface RenderImageOptions {
 /**
  * Turns a still into a chunk of the canonical spec.
  *
- * A silent audio track is generated unconditionally. An image has no audio of
- * its own, and a concat where some inputs carry an audio stream and others do
- * not desynchronises everything after the gap — the same trap
- * extractSourceSegment guards against for footage with no sound.
+ * Every chunk gets an audio track — the segment's narration when it has one, a
+ * generated silent track when it does not. Never no track at all: a concat
+ * where some inputs carry audio and others do not desynchronises everything
+ * after the gap, the same trap extractSourceSegment guards against.
  */
 export async function renderImageSegment(opts: RenderImageOptions): Promise<void> {
   const { segment, outputPath, preset, signal } = opts;
@@ -206,6 +206,17 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     }
   }
 
+  // Real narration when the shot has any, silence when it does not. `apad`
+  // matters: a clip a shade shorter than the segment would otherwise end the
+  // whole chunk early, because -shortest bounds on the shortest stream.
+  const narrationFile =
+    segment.audioPath && fs.existsSync(path.resolve(segment.audioPath))
+      ? path.resolve(segment.audioPath)
+      : null;
+  const narrationInput = narrationFile
+    ? ["-i", narrationFile]
+    : ["-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`];
+
   let videoFilter = buildImageFilter(segment.fit, preset, probeMedia(srcPath).exifOrientation);
   if (assPath) {
     // Escaped for the FILTERGRAPH, not for the shell. Inside a filter argument a
@@ -226,7 +237,7 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     "-loop", "1",
     "-t", duration.toFixed(3),
     "-i", srcPath,
-    "-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`,
+    ...narrationInput,
     "-vf", videoFilter,
     "-c:v", "libx264",
     "-preset", preset.ffmpegPreset,
@@ -235,6 +246,7 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     "-b:a", AUDIO_BITRATE,
     "-ar", String(AUDIO_RATE),
     "-ac", String(AUDIO_CHANNELS),
+    ...(narrationFile ? ["-af", "apad"] : []),
     "-map", "0:v:0",
     "-map", "1:a:0",
     "-shortest",

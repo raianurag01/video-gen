@@ -212,15 +212,26 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   // is the same order the plan's shots are in — a scene whose image failed was
   // dropped from both, so the two stay aligned.
   let captioned = 0;
+  let voiced = 0;
   plan.ops.forEach((op) => {
     if (op.op !== "insert" || op.segment.kind !== "image") return;
     const shotIndex = plan.shots.findIndex((sh) => sh.segmentId === op.segment.id);
     if (shotIndex < 0) return;
+
+    // The narration for this shot. Without it the chunk is rendered silent and
+    // the finished photo story has music but no voice.
+    const audio = opts.audioPaths?.[usableIdx[shotIndex]];
+    if (audio && fs.existsSync(audio)) {
+      (op.segment as { audioPath?: string }).audioPath = audio;
+      voiced++;
+    }
+
     const cap = captionFor(usableIdx[shotIndex]);
     if (!cap) return;
     (op.segment as { caption?: unknown }).caption = cap;
     captioned++;
   });
+  if (voiced > 0) report.push(`${voiced} shot(s) carry narration`);
   if (captioned > 0) {
     report.push(`${captioned} shot(s) captioned${opts.alignments?.some(Boolean) ? " with word-level timing" : ""}`);
   }

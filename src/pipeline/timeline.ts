@@ -84,6 +84,15 @@ export const ImageSegmentSchema = BaseSegment.extend({
    * are relative to THIS SEGMENT, since a chunk is rendered before anything is
    * concatenated and absolute film time would put every caption on clip one.
    */
+  /**
+   * Narration for this shot.
+   *
+   * Without it an image chunk is rendered against a generated SILENT track, so
+   * a photo story came out with no voice at all — the per-scene MP3s exist and
+   * were simply never muxed in. Music was, which made the result sound
+   * deliberate rather than broken.
+   */
+  audioPath: z.string().optional(),
   caption: z
     .object({
       text: z.string(),
