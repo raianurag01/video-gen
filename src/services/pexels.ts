@@ -213,14 +213,37 @@ Search keyword used: "${keyword}"
 Candidate photos (index: description):
 ${described}
 
-Pick the photo that actually SHOWS the subject of the scene intent. A photo that
-merely shares a word with the keyword, or that shows the right kind of object in
-an unmistakably wrong setting, does NOT count — it is better to reject the whole
-set than to use one of those.
+Scene intents are usually abstract claims, and no photograph shows a claim. So
+apply one test to each candidate:
+
+  Could this photograph have been taken AT the place, or OF the things, this
+  scene is about?
+
+Worked examples, all from real runs of this exact pipeline:
+
+  Scene: "food sales outpace PC rental as a gaming cafe's main profit engine"
+  Candidate: "instant noodles cup with chopsticks"
+  -> ACCEPT. The claim is abstract, but that food is sold in that venue.
+
+  Scene: "a customer checks in at an unstaffed kiosk inside a gaming cafe"
+  Candidate: "hand using an airport self-service kiosk, SWISS branding"
+  -> REJECT. Right object, unmistakably wrong place.
+
+  Scene: "the system logs out under-19s when curfew hours begin"
+  Candidate: "police officer standing by a patrol car at night"
+  -> REJECT. Shares the idea of enforcement, belongs to a different world.
+
+  Scene: "publishers deduct a licensing fee per hour played"
+  Candidate: "woman at home reviewing household bills with a calculator"
+  -> REJECT. Shares the word "bill", different domain entirely.
+
+Abstract, technical and business-process subjects frequently have NO honest
+stock photograph. NONE is the expected answer there, not a failure — a wrong
+picture is worse than none, and the caller has a better fallback.
 
 Reply with ONLY one of:
-- the index number (0-${photos.length - 1}) of a photo that genuinely shows the subject
-- the word NONE, if no candidate shows it
+- the index number (0-${photos.length - 1}) of a photo that passes the test
+- the word NONE
 
 Nothing else.`,
     });
