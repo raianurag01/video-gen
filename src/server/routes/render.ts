@@ -279,35 +279,6 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
     }
   }
 
-  async function renderRealVideo(draftId: string): Promise<void> {
-    const draft = deps.draftsDb.getDraft(draftId);
-    if (!draft) throw new Error(`Draft ${draftId} not found`);
-    const styleType = draft.visualConfig.styleType;
-
-    if (styleType === "presenter") {
-      await renderPresenterVideo(draftId);
-      return;
-    }
-
-    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, scenesDir, finalOutputPath } =
-      await buildRealRenderInputs(draftId);
-
-    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
-    console.log(`[VIDEO RENDER] draft ${draftId} — style=${styleType} stage=${path.basename(stagePath)} preset=${draft.renderConfig?.preset ?? "hq"} size=${draft.renderConfig?.size ?? "9:16"}`);
-
-    const controller = new AbortController();
-    activeRenders.set(draftId, controller);
-    try {
-      const renderer = new VideoRenderer({});
-      await renderer.renderFull(matchedScenes, audioPaths, scenesDir, finalOutputPath, narration, timestamps, controller.signal, stagePath, renderPreset, themeColors, resolveArtStyle(draft.visualConfig.artStyle));
-
-      await applyMusicMaster(draftId, finalOutputPath, styleType, controller.signal);
-    } finally {
-      activeRenders.delete(draftId);
-    }
-
-    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
-  }
 
   // Renders from the explicit timeline rather than variant.scenes[]. This is the
   // path that can express an actual edit — reordered segments, imported footage,
@@ -522,17 +493,11 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         musicEnabled: music !== false,
       });
 
-      // The dashboard still posts here, but the work now goes through the
-      // timeline. renderFromTimeline compiles one from the active variant when
-      // the draft has none, so a plain generate-and-render is unchanged from the
-      // user's side — while an edited draft renders its actual edit instead of
-      // silently falling back to variant.scenes[] in array order.
-      // LEGACY_RENDER=1 reinstates the old path for the comparison window.
-      const useLegacy = process.env.LEGACY_RENDER === "1";
-      const run = useLegacy ? renderRealVideo : renderFromTimeline;
-      if (useLegacy) console.warn("[VIDEO RENDER] LEGACY_RENDER=1 — using the pre-timeline path");
-
-      runUnderRenderLimit(draftId, () => run(draftId)).catch((err) => {
+      // The dashboard still posts here; the work goes through the timeline.
+      // renderFromTimeline compiles one from the active variant when the draft
+      // has none, so a plain generate-and-render is unchanged from the user's
+      // side, while an edited draft renders its actual edit.
+      runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
         console.error("[VIDEO RENDER CRASH]:", err);
         deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
       });

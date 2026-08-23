@@ -2,39 +2,22 @@ import fs from "fs";
 import path from "path";
 import { execSync } from "child_process";
 import { logger } from "./logger";
+import { FFMPEG, FFPROBE } from "./ffmpeg";
 
 export interface CapabilityFlags {
+  /**
+   * Whether this machine can render video at all.
+   *
+   * Until now this meant "After Effects is installed", checked by hunting for
+   * aerender.exe — a renderer that no longer exists in this codebase. Every
+   * boot logged two warnings about a missing AE install and a missing .aep
+   * template, and reported renderCapable:false on a machine that renders fine.
+   * It now means what it says: ffmpeg and ffprobe are runnable.
+   */
   renderCapable: boolean;
   fireflyEnabled: boolean;
 }
 
-/**
- * Resolve the aerender.exe path. Checks (in order):
- * 1. AE_RENDER_PATH env var
- * 2. Common install directories via glob
- * Returns null if not found.
- */
-export function resolveAeRenderPath(): string | null {
-  const explicit = process.env.AE_RENDER_PATH;
-  if (explicit && fs.existsSync(explicit)) return explicit;
-
-  if (process.platform === "win32") {
-    const base = "C:\\Program Files\\Adobe";
-    if (fs.existsSync(base)) {
-      try {
-        const dirs = fs.readdirSync(base)
-          .filter((d) => d.startsWith("Adobe After Effects"))
-          .sort()
-          .reverse(); // latest version first
-        for (const dir of dirs) {
-          const candidate = path.join(base, dir, "Support Files", "aerender.exe");
-          if (fs.existsSync(candidate)) return candidate;
-        }
-      } catch { /* scan failed */ }
-    }
-  }
-  return null;
-}
 
 /**
  * Get free disk space in bytes for the volume containing `dirPath`.
@@ -61,19 +44,39 @@ export function getDiskFreeBytes(dirPath: string): number {
 }
 
 /**
+ * Are ffmpeg and ffprobe both runnable?
+ *
+ * Checked by actually invoking them rather than by looking for a file: a path
+ * that exists but will not execute is the failure worth catching, and it is the
+ * one a filesystem check misses.
+ */
+export function checkFfmpeg(): { ok: boolean; version?: string } {
+  try {
+    const out = execSync(`"${FFMPEG}" -version`, { stdio: "pipe", timeout: 10_000 }).toString();
+    execSync(`"${FFPROBE}" -version`, { stdio: "pipe", timeout: 10_000 });
+    const firstLine = out.split(/\r?\n/)[0] ?? "";
+    return { ok: true, version: firstLine.replace(/^ffmpeg version /, "").split(" ")[0] };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
  * Run preflight checks and return capability flags.
  * Call before app.listen().
  */
 export function runPreflight(outputBase: string): CapabilityFlags {
   const flags: CapabilityFlags = { renderCapable: false, fireflyEnabled: false };
 
-  // 1. After Effects
-  const aePath = resolveAeRenderPath();
-  if (aePath) {
-    logger.info({ path: aePath }, "After Effects found");
+  // 1. ffmpeg — the actual renderer
+  const ff = checkFfmpeg();
+  if (ff.ok) {
+    logger.info({ version: ff.version }, "ffmpeg found");
     flags.renderCapable = true;
   } else {
-    logger.warn("After Effects not found — render jobs will use mock");
+    logger.error(
+      "ffmpeg or ffprobe not runnable — rendering will fail. Install ffmpeg, or set FFMPEG_PATH/FFPROBE_PATH."
+    );
   }
 
   // 2. Firefly credentials
@@ -82,17 +85,6 @@ export function runPreflight(outputBase: string): CapabilityFlags {
     flags.fireflyEnabled = true;
   } else {
     logger.warn("Firefly credentials missing — asset generation disabled");
-  }
-
-  // 3. Template file
-  const templatePath = process.env.AE_TEMPLATE_PATH
-    ? path.resolve(process.env.AE_TEMPLATE_PATH)
-    : path.resolve("assets/templates/video_template.aep");
-  if (fs.existsSync(templatePath)) {
-    logger.info({ path: templatePath }, "AE template found");
-  } else {
-    logger.warn({ path: templatePath }, "AE template not found — renders will fail");
-    flags.renderCapable = false;
   }
 
   // 4. Disk space

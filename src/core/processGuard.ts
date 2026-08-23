@@ -1,8 +1,7 @@
-import { execSync } from "child_process";
 import treeKill from "tree-kill";
 import { logger } from "./logger";
 
-/** PID of the currently running aerender process, if any. */
+/** PID of the currently running render process, if any. */
 let activeRenderPid: number | null = null;
 
 /**
@@ -29,26 +28,15 @@ export function killRenderProcess(pid: number | null): Promise<void> {
   });
 }
 
-/**
- * Kill any orphaned aerender.exe / AfterFX.com processes on Windows.
- * Best-effort — errors are swallowed.
- */
-function cleanupOrphanProcesses(): void {
-  if (process.platform !== "win32") return;
-  try {
-    const targets = ["aerender.exe", "AfterFX.com"];
-    for (const name of targets) {
-      try {
-        execSync(`taskkill /F /IM ${name} /T 2>nul`, { stdio: "ignore" });
-        logger.info({ process: name }, "Killed orphan process");
-      } catch {
-        // Process not running — fine
-      }
-    }
-  } catch {
-    // Non-fatal
-  }
-}
+// The orphan sweep that used to live here killed every aerender.exe and
+// AfterFX.com on the machine, by image name. It was removed with the After
+// Effects renderer, and deliberately NOT reimplemented for the processes that
+// replaced them.
+//
+// The obvious translation — taskkill /IM ffmpeg.exe — would kill the user's own
+// unrelated encodes, and /IM chrome.exe would close their browser. Killing by
+// image name was only ever tolerable because aerender is rare. Tracked PIDs are
+// killed by tree below, which is the part that was doing the real work anyway.
 
 /**
  * Register shutdown handlers. Call once at startup.
@@ -58,7 +46,6 @@ export function registerProcessGuard(): void {
     if (activeRenderPid) {
       try { treeKill(activeRenderPid, "SIGKILL"); } catch { /* best-effort */ }
     }
-    cleanupOrphanProcesses();
   };
 
   process.on("exit", cleanup);

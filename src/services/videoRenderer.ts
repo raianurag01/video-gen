@@ -110,7 +110,7 @@ const HTML_PATH = path.resolve(__dirname, "../web/index.html");
 
 const MIN_CHUNK_BYTES = 10 * 1024;
 
-// Scene-boundary crossfade timing for concatScenesWithTransitions().
+// Blend length for a scripted dissolve/wipe on the legacy scene path.
 const TRANSITION_DURATION = 0.5;  // seconds — scripted dissolve/wipe blend length
 const HARD_CUT_DURATION = 0.04;   // seconds — near-zero blend for cut/smash_cut/ping boundaries
 
@@ -269,33 +269,6 @@ export function buildTransitionFilter(
   return { filter: `${parts.join(";")};[${vLabel}]null[vout]`, totalSeconds: cum };
 }
 
-export function buildSplitEditFilter(
-  durations: number[],
-  audioOffsets: number[]
-): { filter: string; totalSeconds: number } {
-  const n = durations.length;
-  const parts: string[] = [];
-
-  parts.push(`${durations.map((_, i) => `[${i}:v]`).join("")}concat=n=${n}:v=1:a=0[vout]`);
-
-  let cum = 0;
-  const labels: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const offset = audioOffsets[i] ?? 0;
-    // A negative offset on the first segment would want audio before t=0, which
-    // does not exist — clamp instead of shifting the whole film.
-    const startMs = Math.max(0, Math.round((cum + offset) * 1000));
-    parts.push(`[${i}:a]adelay=${startMs}|${startMs},aformat=channel_layouts=stereo[sa${i}]`);
-    labels.push(`[sa${i}]`);
-    cum += durations[i] ?? 0;
-  }
-
-  parts.push(
-    `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[aout]`
-  );
-
-  return { filter: parts.join(";"), totalSeconds: cum };
-}
 
 export class VideoRenderer {
   private avatarPath: string;
@@ -304,45 +277,6 @@ export class VideoRenderer {
     this.avatarPath = options.avatarPath ?? "";
   }
 
-  async renderFull(
-    scenes: Scene[],
-    audioPaths: string[],
-    outputDir: string,
-    finalOutputPath: string,
-    narration: NarrationOutput,
-    timestamps: unknown,
-    signal?: AbortSignal,
-    stagePath?: string,
-    renderPreset?: RenderPreset,
-    themeColors?: string[],
-    artStyle?: string
-  ): Promise<RenderResult> {
-    if (scenes.length !== audioPaths.length) {
-      throw new Error("scenes and audioPaths must have the same length");
-    }
-
-    const resolvedDir = path.resolve(outputDir);
-    if (!fs.existsSync(resolvedDir)) fs.mkdirSync(resolvedDir, { recursive: true });
-
-    const scenePaths: string[] = [];
-
-    for (let i = 0; i < scenes.length; i++) {
-      if (signal?.aborted) throw new Error("Render aborted");
-      console.log(`[RENDER ENGINE HEARTBEAT]: Starting Scene ${i + 1}/${scenes.length}...`);
-      const sceneOut = path.join(resolvedDir, `scene_${scenes[i].sceneId}.mp4`);
-      await this.renderSceneChunk(scenes[i], audioPaths[i], sceneOut, narration, timestamps, scenes, signal, stagePath, renderPreset, themeColors, artStyle);
-      console.log(`[RENDER ENGINE HEARTBEAT]: Finished Scene ${i + 1}/${scenes.length}.`);
-      scenePaths.push(sceneOut);
-    }
-
-    if (signal?.aborted) throw new Error("Render aborted");
-
-    const result = await this.concatScenes(scenePaths, resolvedDir, finalOutputPath, signal, scenes.map(s => s.transitionIn), renderPreset);
-
-    await this.applySoundEffects(scenes, scenePaths, result.outputFile, signal);
-
-    return result;
-  }
 
   // Sound-design accents: whoosh at scripted attention-grab transitions, a soft
   // impact under zoom pushes — mixed onto the narration track before the
@@ -607,45 +541,6 @@ export class VideoRenderer {
   }
 
 
-  // ── Split edits (J-cuts and L-cuts) ───────────────────────────────────────
-  //
-  // Every machine-assembled edit cuts audio and picture at the same instant.
-  // Human editors almost never do: they let the next scene's audio arrive
-  // BEFORE its picture (a J-cut, which builds anticipation), or hold the
-  // previous speaker's audio OVER the next shot (an L-cut, which smooths a
-  // transition). Uniformly hard-synced cuts are the single loudest tell that
-  // nobody actually cut the thing.
-  //
-  // This builds one filter graph where video concatenates normally while each
-  // segment's audio is placed independently at `segmentStart + audioOffset`,
-  // then mixed. Overlap at the seams is the entire point, so amix runs with
-  // normalize=0 — normalising would duck every track wherever two overlap,
-  // which is precisely where a split edit lives.
-  private async concatWithAudioOffsets(
-    chunkPaths: string[],
-    audioOffsets: number[],
-    finalResolved: string,
-    preset: RenderPreset,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const durations = chunkPaths.map((p) => probeDuration(p));
-    const { filter, totalSeconds } = buildSplitEditFilter(durations, audioOffsets);
-
-    const args: string[] = [];
-    for (const p of chunkPaths) args.push("-i", p);
-    args.push(
-      "-y",
-      "-filter_complex", filter,
-      "-map", "[vout]", "-map", "[aout]",
-      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
-      "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "192k",
-      // Video length is authoritative: a trailing L-cut must not extend the film.
-      "-t", totalSeconds.toFixed(3),
-      finalResolved
-    );
-    return spawnFfmpeg(args, signal);
-  }
 
   // Builds a chained xfade (video) + acrossfade (audio) filter_complex graph
   // across every scene boundary. Boundaries scripted "dissolve"/"wipe" get a
@@ -697,58 +592,6 @@ export class VideoRenderer {
     return stderr;
   }
 
-  private async concatScenesWithTransitions(
-    scenePaths: string[],
-    transitionsIn: Array<Scene["transitionIn"]>,
-    finalResolved: string,
-    renderPreset: RenderPreset | undefined,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const preset = renderPreset ?? DEFAULT_RENDER_PRESET;
-    const durations = scenePaths.map(p => probeDuration(p));
-
-    const filterParts: string[] = [];
-    let videoLabel = "0:v";
-    let audioLabel = "0:a";
-    let cumDur = durations[0];
-
-    for (let i = 1; i < scenePaths.length; i++) {
-      const type = transitionsIn[i];
-      const isReal = type === "dissolve" || type === "wipe";
-      const rawDur = isReal ? TRANSITION_DURATION : HARD_CUT_DURATION;
-      // Never let a transition eat more than 40% of either adjacent clip —
-      // protects very short scene chunks from an xfade/acrossfade underrun.
-      const trDur = Math.max(0.02, Math.min(rawDur, cumDur * 0.4, durations[i] * 0.4));
-      const xfadeType = type === "wipe" ? "wiperight" : type === "dissolve" ? "dissolve" : "fade";
-      const offset = Math.max(0, cumDur - trDur);
-      const outV = `v${i}`;
-      const outA = `a${i}`;
-      filterParts.push(
-        `[${videoLabel}][${i}:v]xfade=transition=${xfadeType}:duration=${trDur.toFixed(3)}:offset=${offset.toFixed(3)}[${outV}]`
-      );
-      filterParts.push(`[${audioLabel}][${i}:a]acrossfade=d=${trDur.toFixed(3)}[${outA}]`);
-      videoLabel = outV;
-      audioLabel = outA;
-      cumDur = offset + durations[i];
-    }
-
-    const args: string[] = [];
-    for (const p of scenePaths) args.push("-i", p);
-    args.push(
-      "-y",
-      "-filter_complex", filterParts.join(";"),
-      "-map", `[${videoLabel}]`,
-      "-map", `[${audioLabel}]`,
-      // xfade upconverts chroma to yuv444p by default — force back to yuv420p
-      // (the format every browser's H.264 decoder actually supports) or the
-      // output plays in ffplay/VLC but is blank/unplayable in <video>.
-      "-pix_fmt", "yuv420p",
-      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
-      "-c:a", "aac", "-b:a", "192k",
-      finalResolved
-    );
-    return spawnFfmpeg(args, signal);
-  }
 
   // Composites the speaking host's pre-rendered lip-sync clip (Sync.so
   // output, scene.hostVideoPath) as a circular PiP over the scene's B-roll
