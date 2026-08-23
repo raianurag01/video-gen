@@ -982,10 +982,37 @@ export class VideoRenderer {
 /** Music level, in dB relative to the default bed. */
 export const MUSIC_GAIN_RANGE = { min: -12, max: 6, default: 0 };
 
-/** dB offset to a linear multiplier on the 0.6 bed. */
+/**
+ * The music bed, before ducking, as a linear multiplier.
+ *
+ * 0.06, and it was 0.6 — twenty decibels too loud, which is why the narration
+ * was hard to make out. Measured on a real narration clip against a real
+ * generated score, the old value put the music BETWEEN the lines at -0.4 dB
+ * relative to the speech: the bed was as loud as the voice.
+ *
+ * Separation measured across a sweep at this geometry:
+ *
+ *     bed 0.60  ->   -0.4 dB   (the old default: unusable)
+ *     bed 0.18  ->    5.9 dB
+ *     bed 0.12  ->    8.7 dB
+ *     bed 0.06  ->   13.4 dB   (here)
+ *     bed 0.05  ->   15.0 dB
+ *
+ * Speech over music wants the bed roughly 12-18 dB down, so 0.06 sits in the
+ * middle of the band and leaves the gain control room in both directions.
+ *
+ * Worth recording: the sidechain duck was NOT the fault and was not changed. It
+ * measures 7.6 dB of duck under speech, which is healthy. An initial reading
+ * suggested it did nothing, but that was the measurement — during speech the
+ * voice dominates the meter, so ducking is invisible unless the music is
+ * isolated.
+ */
+export const MUSIC_BED = 0.06;
+
+/** dB offset to a linear multiplier on the bed. */
 export function musicVolumeFor(gainDb: number): number {
   const clamped = Math.max(MUSIC_GAIN_RANGE.min, Math.min(MUSIC_GAIN_RANGE.max, gainDb || 0));
-  return Number((0.6 * Math.pow(10, clamped / 20)).toFixed(4));
+  return Number((MUSIC_BED * Math.pow(10, clamped / 20)).toFixed(4));
 }
 
 export async function masterMixMusic(

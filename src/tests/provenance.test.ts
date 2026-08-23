@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildManifest, creditLine, renderCredits, type AssetRecord } from "../pipeline/provenance";
-import { MUSIC_GAIN_RANGE, musicVolumeFor } from "../services/videoRenderer";
+import { MUSIC_BED, MUSIC_GAIN_RANGE, musicVolumeFor } from "../services/videoRenderer";
 
 const stock: AssetRecord = {
   role: "scene 1", file: "pexels_7862507.jpg",
@@ -93,14 +93,21 @@ test("credit lines", async (t) => {
 });
 
 test("music level", async (t) => {
-  await t.test("the default leaves the bed exactly where it was", () => {
-    assert.equal(musicVolumeFor(0), 0.6);
+  await t.test("the default is the measured bed", () => {
+    assert.equal(musicVolumeFor(0), MUSIC_BED);
+  });
+
+  // The old default was 0.6, which measured at -0.4 dB separation against a
+  // real narration clip — the music was as loud as the voice.
+  await t.test("the bed sits where speech-over-music wants it", () => {
+    assert.ok(MUSIC_BED <= 0.1, `${MUSIC_BED} is loud enough to fight the narration`);
+    assert.ok(MUSIC_BED >= 0.03, `${MUSIC_BED} is so quiet the score is pointless`);
   });
 
   // Decibels are logarithmic: -6 dB is about half, +6 about double.
   await t.test("the scale is decibels, not a linear percentage", () => {
-    assert.ok(Math.abs(musicVolumeFor(-6) - 0.3) < 0.02, String(musicVolumeFor(-6)));
-    assert.ok(Math.abs(musicVolumeFor(6) - 1.2) < 0.05, String(musicVolumeFor(6)));
+    assert.ok(Math.abs(musicVolumeFor(-6) - MUSIC_BED / 2) < 0.005, String(musicVolumeFor(-6)));
+    assert.ok(Math.abs(musicVolumeFor(6) - MUSIC_BED * 2) < 0.01, String(musicVolumeFor(6)));
   });
 
   // A score loud enough to fight the voice is never what anyone wanted, so the
@@ -111,8 +118,8 @@ test("music level", async (t) => {
   });
 
   await t.test("a missing or nonsense value falls back to the default", () => {
-    assert.equal(musicVolumeFor(undefined as unknown as number), 0.6);
-    assert.equal(musicVolumeFor(NaN), 0.6);
+    assert.equal(musicVolumeFor(undefined as unknown as number), MUSIC_BED);
+    assert.equal(musicVolumeFor(NaN), MUSIC_BED);
   });
 
   await t.test("louder is always louder", () => {
