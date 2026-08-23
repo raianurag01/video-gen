@@ -172,12 +172,27 @@ function pickPhotoUrl(src: Record<string, string> | undefined): string | null {
   return src.large2x || src.large || src.original || src.medium || null;
 }
 
+/** Ranker verdict. -1 means "none of these are right" — see rankPhotos. */
+const NO_ACCEPTABLE_PHOTO = -1;
+
 /**
- * Ranks candidates on their real `alt` descriptions.
+ * Ranks candidates on their real `alt` descriptions, and may reject all of them.
  *
- * Returns 0 (Pexels' own top hit) on any failure — the same conservative
- * fallback fetchStockClip uses, since a failed rank should degrade to "probably
- * fine" rather than to no image at all.
+ * The rejection path is the important half, and it was missing. Forced to
+ * return an index, the ranker picks the best of a bad set — observed live, the
+ * keyword "self service kiosk" returned fifteen airport check-in machines and
+ * the ranker dutifully chose one, putting SWISS airline branding into a video
+ * about gaming cafes. It was not wrong about which was best; there simply is no
+ * gaming-cafe kiosk in the library.
+ *
+ * No amount of ranking rescues a keyword whose subject does not exist in stock,
+ * so the model is given an explicit way to say so and the caller falls back to
+ * generation. The bar is deliberately stated as subject match rather than
+ * "close enough", because "close enough" is what produced the airport kiosk.
+ *
+ * Returns 0 (Pexels' own top hit) on a transport or parse FAILURE, which is
+ * different from a rejection: a broken call should degrade to "probably fine",
+ * not silently escalate every scene into paid image generation.
  */
 async function rankPhotos(
   photos: PexelsPhoto[],
@@ -198,9 +213,20 @@ Search keyword used: "${keyword}"
 Candidate photos (index: description):
 ${described}
 
-Reply with ONLY the single index number (0-${photos.length - 1}) of the photo whose content best matches the scene intent. Just the number, nothing else.`,
+Pick the photo that actually SHOWS the subject of the scene intent. A photo that
+merely shares a word with the keyword, or that shows the right kind of object in
+an unmistakably wrong setting, does NOT count — it is better to reject the whole
+set than to use one of those.
+
+Reply with ONLY one of:
+- the index number (0-${photos.length - 1}) of a photo that genuinely shows the subject
+- the word NONE, if no candidate shows it
+
+Nothing else.`,
     });
-    const n = parseInt((response.text ?? "").replace(/[^0-9]/g, "").slice(0, 2), 10);
+    const raw = (response.text ?? "").trim();
+    if (/none/i.test(raw)) return NO_ACCEPTABLE_PHOTO;
+    const n = parseInt(raw.replace(/[^0-9]/g, "").slice(0, 2), 10);
     return Number.isInteger(n) && n >= 0 && n < photos.length ? n : 0;
   } catch {
     return 0;
@@ -247,6 +273,15 @@ export async function fetchStockPhoto(
     const idx = opts?.sceneContext
       ? await rankPhotos(candidates, keyword, opts.sceneContext)
       : 0;
+
+    // The ranker looked at every candidate and none of them show the subject.
+    // Returning null hands the scene to generation, which is the correct and
+    // much cheaper outcome than shipping a confidently wrong photograph.
+    if (idx === NO_ACCEPTABLE_PHOTO) {
+      console.log(`[PEXELS PHOTO] "${keyword}" -> rejected all ${candidates.length} candidates`);
+      return null;
+    }
+
     const chosen = candidates[idx] ?? candidates[0];
     const link = pickPhotoUrl(chosen.src);
     if (!link) return null;

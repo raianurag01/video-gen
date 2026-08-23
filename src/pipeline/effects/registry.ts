@@ -76,12 +76,55 @@ function tent(T: string, at: number, duration: number): string {
  * change size per frame, and `scale` needs a constant. It counts OUTPUT frames
  * (`on`), so time is `on/fps`.
  */
-function zoompanExpr(zExpr: string, ctx: EffectCtx): string {
+function zoompanExpr(zExpr: string, ctx: EffectCtx, pan?: PanExpr): string {
+  const x = pan?.x ?? `iw/2-(iw/zoom/2)`;
+  const y = pan?.y ?? `ih/2-(ih/zoom/2)`;
   return (
     `zoompan=z='${zExpr}'` +
-    `:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'` +
+    `:x='${x}':y='${y}'` +
     `:d=1:s=${ctx.width}x${ctx.height}:fps=${ctx.fps}`
   );
+}
+
+interface PanExpr { x: string; y: string; }
+
+export type PanDirection = "none" | "left" | "right" | "up" | "down";
+
+/**
+ * Drift expressions for a pan across the zoomed-in crop window.
+ *
+ * `iw-iw/zoom` is the furthest the crop's origin may sit at the CURRENT frame's
+ * zoom, so every offset below is expressed as a fraction of that live range.
+ * The window therefore stays inside the frame at every frame with no clamping —
+ * including at zoom=1, where the range collapses to zero and the pan
+ * degenerates harmlessly to centred.
+ *
+ * That collapse is the thing to understand rather than work around: pan range
+ * is a function of how far in you are, so a move starting at fromScale=1.0 has
+ * literally nowhere to go on its first frame. A visible pan needs headroom, and
+ * supplying it is the planner's job. Here it simply produces no motion instead
+ * of an invalid crop.
+ *
+ * The travel is centred on the middle of the frame, so a pan reveals equally on
+ * both sides rather than starting hard against one edge.
+ *
+ * `amount` scales the traversal. Crossing the full available range in a few
+ * seconds is a whip-pan; a third of it is the documentary drift we want.
+ */
+function panExpr(direction: PanDirection, amount: number, prog: string): PanExpr | undefined {
+  if (direction === "none") return undefined;
+  const a = Math.max(0, Math.min(1, amount)).toFixed(3);
+  const xr = `(iw-iw/zoom)`;
+  const yr = `(ih-ih/zoom)`;
+  const mid = (r: string) => `${r}/2`;
+  const off = (r: string, sign: number) =>
+    `${mid(r)}${sign >= 0 ? "+" : "-"}${r}/2*${a}*(2*${prog}-1)`;
+  switch (direction) {
+    case "right": return { x: off(xr, 1), y: mid(yr) };
+    case "left":  return { x: off(xr, -1), y: mid(yr) };
+    case "down":  return { x: mid(xr), y: off(yr, 1) };
+    case "up":    return { x: mid(xr), y: off(yr, -1) };
+  }
 }
 
 // Small helper so each definition stays readable.
@@ -101,6 +144,14 @@ const KenBurnsParams = z.object({
   fromScale: z.number().min(1).max(3).default(1.0),
   toScale: z.number().min(1).max(3).default(1.12),
   direction: z.enum(["in", "out"]).default("in"),
+  /**
+   * Lateral drift. Without this every move is a dead-centre push, and a
+   * sequence of them all look alike no matter how in/out is alternated — which
+   * is exactly what "a script assembled this" looks like.
+   */
+  pan: z.enum(["none", "left", "right", "up", "down"]).default("none"),
+  /** Fraction of the available travel to cross. 1.0 is a whip-pan. */
+  panAmount: z.number().min(0).max(1).default(0.35),
 });
 
 // ── Colour / look (ffmpeg lane) ─────────────────────────────────────────────
@@ -190,7 +241,9 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
     params: KenBurnsParams,
     defaultDuration: 4,
     zIndex: 0,
-    describe: (p) => `slow ${p.direction} from ${p.fromScale}x to ${p.toScale}x`,
+    describe: (p) =>
+      `slow ${p.direction} from ${p.fromScale}x to ${p.toScale}x` +
+      (p.pan === "none" ? "" : `, drifting ${p.pan}`),
     ffmpeg: (p, ctx) => {
       const T = `(on/${ctx.fps})`;
       const from = p.direction === "out" ? p.toScale : p.fromScale;
@@ -199,7 +252,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
       // Linear drift across the window, holding the end value afterwards.
       const prog = `min(1,max(0,(${T}-${ctx.at.toFixed(3)})/${span.toFixed(3)}))`;
       const z = `${from.toFixed(4)}+(${(to - from).toFixed(4)})*${prog}`;
-      return zoompanExpr(z, ctx);
+      return zoompanExpr(z, ctx, panExpr(p.pan, p.panAmount, prog));
     },
   }),
   def({

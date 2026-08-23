@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { spawnSync } from "child_process";
-import { FFPROBE, spawnFfmpeg } from "../core/ffmpeg";
+import { FFMPEG, FFPROBE, spawnFfmpeg } from "../core/ffmpeg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Media ingest: probe, proxy, thumbnails, scene detection.
@@ -427,5 +427,71 @@ export async function detectContentBox(
     y: Math.max(0, y - (y % 2)),
     width: Math.min(info.width - x, w - (w % 2)),
     height: Math.min(info.height - y, h - (h % 2)),
+  };
+}
+
+/**
+ * Measures the colour statistics a shot match needs, via ffmpeg `signalstats`.
+ *
+ * One frame is enough for a still and is what makes this cheap; for footage it
+ * samples the first frame at `atSeconds`, which is a deliberate simplification —
+ * matching a clip properly would average across it, but a shot match on the
+ * opening frame is what the cut actually shows first.
+ *
+ * `YDIF`/`YLOW`/`YHIGH` are not used for spread because a single hot pixel sets
+ * YHIGH. The 10th-to-90th percentile band is what the eye reads as contrast, so
+ * that is what is measured.
+ */
+export function probeShotStats(
+  filePath: string,
+  atSeconds = 0
+): { yavg: number; yspread: number; uavg: number; vavg: number; uspread: number; vspread: number } {
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) throw new Error(`media not found: ${resolved}`);
+
+  // `-ss` is omitted entirely at t=0, not passed as "-ss 0". Seeking into a
+  // single-frame input consumes the only frame there is: `-ss 0 -i photo.jpg`
+  // emits no frames and therefore no statistics at all, which showed up as
+  // every photograph in a set measuring the identical fallback value.
+  const seek = atSeconds > 0 ? ["-ss", String(atSeconds)] : [];
+
+  const res = spawnSync(
+    FFMPEG,
+    [
+      "-v", "error",
+      ...seek,
+      "-i", resolved,
+      "-frames:v", "1",
+      "-vf", "signalstats,metadata=mode=print:file=-",
+      "-f", "null", "-",
+    ],
+    { stdio: "pipe", maxBuffer: 8 * 1024 * 1024 }
+  );
+
+  const text = `${res.stdout?.toString() ?? ""}${res.stderr?.toString() ?? ""}`;
+  const read = (key: string): number | null => {
+    const m = new RegExp(`lavfi\.signalstats\.${key}=([-0-9.]+)`).exec(text);
+    return m ? Number(m[1]) : null;
+  };
+
+  const yavg = read("YAVG");
+  if (yavg === null) {
+    // A neutral reading rather than a throw: an unmeasurable shot should drop
+    // out of the match (its correction computes to ~zero) rather than fail the
+    // whole render over a grade.
+    return { yavg: 128, yspread: 64, uavg: 128, vavg: 128, uspread: 0, vspread: 0 };
+  }
+
+  // The 10th-to-90th percentile band on each plane. LOW/HIGH rather than
+  // MIN/MAX because a single hot pixel sets MAX, and the band is what the eye
+  // actually reads as contrast (luma) and colourfulness (chroma).
+  const band = (k: string) => Math.max(0, (read(`${k}HIGH`) ?? 128) - (read(`${k}LOW`) ?? 128));
+  return {
+    yavg,
+    yspread: Math.max(1, band("Y")),
+    uavg: read("UAVG") ?? 128,
+    vavg: read("VAVG") ?? 128,
+    uspread: band("U"),
+    vspread: band("V"),
   };
 }
