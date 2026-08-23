@@ -8,6 +8,7 @@ import { buildPhotoStory, type Beat, type SourceImage, type Timing } from "../pi
 import { wordsFromCharacterAlignment, type CaptionWord } from "../pipeline/captions";
 import { planShotMatchOps, type ShotStats } from "../pipeline/shotMatch";
 import type { Op } from "../pipeline/timeline";
+import type { AssetRecord } from "../pipeline/provenance";
 import { distillBuildLessons, type BuildObservation } from "../pipeline/lessons";
 import { recordLessonsOnce } from "../pipeline/agentMemory";
 import { maxZoomFor } from "../pipeline/photoStory";
@@ -55,6 +56,11 @@ export interface BuildResult {
   counts: { stock: number; generated: number; failed: number; graded: number };
   /** Rules written to agent memory by this build. Usually empty. */
   lessons: string[];
+  /**
+   * Where every picture came from. The pipeline already knew all of this and
+   * printed it to a progress line before throwing it away.
+   */
+  assets: AssetRecord[];
 }
 
 /**
@@ -92,6 +98,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   const report: string[] = [];
   const warnings: string[] = [];
   const counts = { stock: 0, generated: 0, failed: 0, graded: 0 };
+  const assets: AssetRecord[] = [];
   // What this build noticed a MODEL get wrong. Deterministic outcomes — the
   // sensitivity gate, a cache hit — are not observations; they are the code
   // working, and recording them would be writing down our own configuration.
@@ -130,6 +137,15 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
         file = photo.localPath;
         how = `stock — "${photo.alt.slice(0, 50)}" by ${photo.photographer}`;
         counts.stock++;
+        assets.push({
+          role: `scene ${scene.sceneId}`,
+          file: path.basename(photo.localPath),
+          origin: {
+            kind: "stock", provider: "pexels", id: photo.id,
+            photographer: photo.photographer, sourceUrl: photo.sourceUrl,
+            description: photo.alt,
+          },
+        });
       } else {
         // The ranker rejected every candidate, which is a routing decision and
         // not an error: nothing in the library shows this subject, so generate.
@@ -143,6 +159,14 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
       if (file) {
         how = how || "generated";
         counts.generated++;
+        assets.push({
+          role: `scene ${scene.sceneId}`,
+          file: path.basename(file),
+          origin: {
+            kind: "generated", provider: "gemini",
+            model: "gemini-2.5-flash-image", prompt: scene.text.slice(0, 200),
+          },
+        });
       }
     }
 
@@ -171,7 +195,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   const usable = images.filter((i): i is SourceImage => i !== null);
   const usableIdx = images.map((i, k) => (i ? k : -1)).filter((k) => k >= 0);
   if (usable.length === 0) {
-    return { ops: [], report, warnings: [...warnings, "no usable images"], totalSeconds: 0, counts, lessons: [] };
+    return { ops: [], report, warnings: [...warnings, "no usable images"], totalSeconds: 0, counts, lessons: [], assets };
   }
 
   // Timing: real audio when it exists, fixed otherwise.
@@ -263,5 +287,6 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     totalSeconds: plan.totalSeconds,
     counts,
     lessons: lessons.map((l) => l.rule),
+    assets,
   };
 }

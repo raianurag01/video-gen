@@ -388,6 +388,10 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         visualConfig: { ...draft.visualConfig, imageSource },
       });
 
+      // Carried on the draft so the render's master pass can add the score to
+      // the same list rather than starting a second one.
+      deps.draftsDb.updateDraft(draftId, { assetManifest: built.assets });
+
       res.json({
         timeline: next,
         durationSeconds: Number(timelineDuration(next).toFixed(3)),

@@ -529,6 +529,20 @@
                   <span class="text-xs text-zinc-300">🎵 Compose background music (AI, matched to this video)</span>
                 </label>
                 <p class="text-[10px] text-zinc-600 mt-1">A bespoke instrumental, ducked under the narration &amp; mastered. Adds a little render time.</p>
+                <div id="music-opts" class="mt-3 pl-6">
+                  <label for="music-mood" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-1">Mood <span class="text-zinc-600 normal-case font-normal tracking-normal">(optional)</span></label>
+                  <input id="music-mood" type="text" placeholder="e.g. tense and sparse, or warm and hopeful"
+                    class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2 text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:ring-2 focus:ring-turmeric" />
+                  <p class="text-[10px] text-zinc-600 mt-1">Left blank, the style director writes the brief from your topic and script.</p>
+                  <label for="music-gain" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mt-3 mb-1">Level</label>
+                  <select id="music-gain"
+                    class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric">
+                    <option value="-6">Subtle — well under the voice</option>
+                    <option value="0" selected>Balanced (default)</option>
+                    <option value="4">Forward — for a video with little or no speech</option>
+                  </select>
+                  <p class="text-[10px] text-zinc-600 mt-1">The score always ducks under the narration; this sets how loud it sits between the lines.</p>
+                </div>
 
                 <div id="photo-story-block" class="hidden mt-4 pt-4 border-t border-zinc-800">
                   <p class="text-xs text-zinc-300">🖼️ Photo story</p>
@@ -2538,7 +2552,11 @@
       const rndrRes  = await fetch('/api/jobs/render-video', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ draftId, size, preset, remarks, music }),
+        body:    JSON.stringify({
+          draftId, size, preset, remarks, music,
+          musicBrief: (document.getElementById('music-mood')?.value || '').trim() || undefined,
+          musicGainDb: Number(document.getElementById('music-gain')?.value || 0),
+        }),
       });
       const rndrData = await rndrRes.json();
       if (!rndrRes.ok) throw new Error(rndrData.error || rndrRes.statusText);

@@ -979,11 +979,21 @@ export class VideoRenderer {
 // mastered to broadcast loudness (~-14 LUFS), and faded in/out. Video is
 // stream-copied; only the audio is re-encoded. Writes to a temp file then
 // renames over the input, so the final path is unchanged for callers.
+/** Music level, in dB relative to the default bed. */
+export const MUSIC_GAIN_RANGE = { min: -12, max: 6, default: 0 };
+
+/** dB offset to a linear multiplier on the 0.6 bed. */
+export function musicVolumeFor(gainDb: number): number {
+  const clamped = Math.max(MUSIC_GAIN_RANGE.min, Math.min(MUSIC_GAIN_RANGE.max, gainDb || 0));
+  return Number((0.6 * Math.pow(10, clamped / 20)).toFixed(4));
+}
+
 export async function masterMixMusic(
   videoPath: string,
   musicPath: string,
   durationSeconds: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  gainDb = 0
 ): Promise<void> {
   const resolvedVideo = path.resolve(videoPath);
   const resolvedMusic = path.resolve(musicPath);
@@ -1000,7 +1010,7 @@ export async function masterMixMusic(
   // for professional ducking (Premiere Essential Sound fade guidance) — the
   // original 350ms recovered from a duck slightly faster than that.
   const filter =
-    `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=0.6[mraw];` +
+    `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=${musicVolumeFor(gainDb)}[mraw];` +
     `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=600[mduck];` +
     `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0,` +
     `loudnorm=I=-14:TP=-1.5:LRA=11,` +

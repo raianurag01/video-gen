@@ -134,6 +134,14 @@ export interface ScriptDraft {
   stylePlan: StylePlan | null;
   renderConfig: { size: CanvasSize; preset: QualityPreset } | null;
   musicBrief: string | null;
+  /**
+   * Music level in dB relative to the default bed. Negative is quieter.
+   * Bounded rather than free, because a score loud enough to fight the voice is
+   * never what anyone actually wanted.
+   */
+  musicGainDb?: number;
+  /** Where every asset in this draft came from. Written at render time. */
+  assetManifest?: unknown;
   musicEnabled: boolean;
   /** Explicit edit timeline. Null until the draft is compiled into one. */
   timeline: Timeline | null;
@@ -270,7 +278,11 @@ export class DraftsDB {
       const row = db.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as any;
       if (!row) return undefined;
       const extra = JSON.parse(row.data);
+      // Spread `extra` FIRST so any field stored in the JSON blob survives,
+      // including ones added after this function was written. The real columns
+      // below then take precedence, because they are the authoritative copy.
       const d: ScriptDraft = {
+        ...(extra as Partial<ScriptDraft>),
         id: row.id,
         createdAt: row.createdAt,
         topic: row.topic,
@@ -303,18 +315,23 @@ export class DraftsDB {
     if (!existing) return undefined;
 
     const merged = { ...existing, ...patch };
-    const extra = {
-      visualConfig: merged.visualConfig,
-      variants: merged.variants,
-      activeVariantId: merged.activeVariantId ?? null,
-      researchPack: merged.researchPack ?? null,
-      stylePlan: merged.stylePlan,
-      renderConfig: merged.renderConfig,
-      musicBrief: merged.musicBrief,
-      musicEnabled: merged.musicEnabled,
-      timeline: merged.timeline ?? null,
-      timelineHistory: merged.timelineHistory ?? [],
-    };
+
+    // Everything that is NOT a real column goes into the JSON blob, derived by
+    // exclusion rather than by an allowlist.
+    //
+    // It was an allowlist, and that silently lost data: adding a field to
+    // ScriptDraft did nothing until someone also remembered to add it here, and
+    // forgetting produced no error — the write simply dropped it. Three fields
+    // were lost that way before this was found. Listing the COLUMNS instead
+    // means a new field is persisted by default, which is the safe direction.
+    const {
+      id: _id, createdAt: _createdAt, topic: _topic,
+      audioStatus: _audioStatus, audioPath: _audioPath,
+      renderStatus: _renderStatus, renderError: _renderError,
+      voiceId: _voiceId, customVoiceId: _customVoiceId,
+      styleSetupComplete: _styleSetupComplete,
+      ...extra
+    } = merged;
 
     try {
       db.prepare(`

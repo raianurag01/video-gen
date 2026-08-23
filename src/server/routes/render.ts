@@ -29,6 +29,7 @@ import { planTimelineRender } from "../../pipeline/timelineCompiler";
 import { timelineDuration, type Timeline } from "../../pipeline/timeline";
 import { compileTimelineFromDraft } from "./timeline";
 import { EXPORT_PRESETS } from "../../pipeline/exportSpec";
+import { buildManifest, renderCredits, type AssetRecord } from "../../pipeline/provenance";
 import { exportMaster } from "../../services/exporter";
 import { createHash } from "crypto";
 import { Readable } from "node:stream";
@@ -260,6 +261,55 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   // rebuilds final_render.mp4 by re-concatenating chunks, which throws away the
   // mastered audio from the previous pass, so it has to run again or the edit
   // silently ships a video with no music.
+  /**
+   * Appends one asset to the draft's manifest.
+   *
+   * Accumulated on the draft rather than assembled at the end, because the
+   * pieces are produced at different moments — pictures during the photo-story
+   * build, the score during the master pass — and whichever ran last would
+   * otherwise overwrite the others.
+   */
+  function recordAsset(draftId: string, record: AssetRecord): void {
+    const draft = deps.draftsDb.getDraft(draftId);
+    if (!draft) return;
+    const existing = Array.isArray(draft.assetManifest) ? (draft.assetManifest as AssetRecord[]) : [];
+    // Same role and file twice means a re-render, not a second asset.
+    const deduped = existing.filter((a) => !(a.role === record.role && a.file === record.file));
+    deps.draftsDb.updateDraft(draftId, { assetManifest: [...deduped, record] });
+  }
+
+  /**
+   * Writes assets.json and CREDITS.txt beside the finished video.
+   *
+   * Both, deliberately: the JSON is for anything that wants to read it back,
+   * and the text file is what a person actually pastes into a description box.
+   */
+  function writeManifest(draftId: string): void {
+    try {
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) return;
+      const assets = Array.isArray(draft.assetManifest) ? (draft.assetManifest as AssetRecord[]) : [];
+
+      if (draft.voiceId) {
+        assets.push({
+          role: "narration",
+          file: "voiceover_scenes/",
+          origin: { kind: "narration", provider: "elevenlabs", voiceId: draft.voiceId },
+        });
+      }
+
+      const manifest = buildManifest(draftId, draft.topic, assets);
+      const dir = path.resolve(deps.outputBase, draftId);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "assets.json"), JSON.stringify(manifest, null, 2), "utf8");
+      fs.writeFileSync(path.join(dir, "CREDITS.txt"), renderCredits(manifest), "utf8");
+      console.log(`[VIDEO RENDER] draft ${draftId} — wrote assets.json and CREDITS.txt`);
+    } catch (err) {
+      // Never fail a finished render over a bookkeeping file.
+      console.error("[VIDEO RENDER] manifest write failed:", (err as Error).message);
+    }
+  }
+
   async function applyMusicMaster(draftId: string, finalOutputPath: string, styleType: StyleType, signal?: AbortSignal): Promise<void> {
     const draft = deps.draftsDb.getDraft(draftId);
     if (!draft || draft.musicEnabled === false) return;
@@ -271,8 +321,13 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType) : null);
       const musicPath = brief ? await composeScore(brief, Math.round(durationSeconds * 1000)) : null;
       if (musicPath) {
-        await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal);
+        await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
         deps.draftsDb.updateDraft(draftId, { musicBrief: brief });
+        recordAsset(draftId, {
+          role: "score",
+          file: path.basename(musicPath),
+          origin: { kind: "music", provider: "elevenlabs", brief: brief ?? "" },
+        });
         console.log(`[VIDEO RENDER] draft ${draftId} — background score mixed in`);
       } else {
         console.log(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
@@ -396,6 +451,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       activeRenders.delete(draftId);
     }
 
+    writeManifest(draftId);
     deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
     console.log(`[TIMELINE RENDER] draft ${draftId} — done (${timelineDuration(timeline).toFixed(2)}s)`);
   }
@@ -440,12 +496,14 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   // POST /api/jobs/render-video
   router.post("/jobs/render-video", (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { draftId, size, preset, remarks, music } = req.body as {
+      const { draftId, size, preset, remarks, music, musicBrief, musicGainDb } = req.body as {
         draftId?: string;
         size?: CanvasSize;
         preset?: QualityPreset;
         remarks?: string;
         music?: boolean;
+        musicBrief?: string;
+        musicGainDb?: number;
       };
       if (!draftId) {
         res.status(400).json({ error: "draftId is required" });
@@ -494,6 +552,10 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         renderError: null,
         renderConfig: { size: resolvedSize, preset: resolvedPreset },
         musicEnabled: music !== false,
+        // An empty mood means "write one for me", so it must not overwrite a
+        // brief a previous render already worked out.
+        ...(musicBrief && musicBrief.trim() ? { musicBrief: musicBrief.trim() } : {}),
+        musicGainDb: Number.isFinite(musicGainDb) ? Number(musicGainDb) : 0,
       });
 
       // The dashboard still posts here; the work goes through the timeline.
