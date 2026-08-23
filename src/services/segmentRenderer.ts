@@ -4,6 +4,7 @@ import { spawnFfmpeg } from "../core/ffmpeg";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
 import type { RenderPresetKey } from "../pipeline/timelineCompiler";
 import { exifTransposeFilter, probeMedia } from "./mediaProbe";
+import { buildAss, captionStyleFor } from "../pipeline/captions";
 import { getEffectDef, type EffectCtx } from "../pipeline/effects/registry";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -192,6 +193,32 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
   const outDir = path.dirname(outputPath);
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
+  // Burned-in caption, when the segment carries one. Written next to the chunk
+  // and removed afterwards: it is derived from the segment, so keeping it would
+  // be a second copy of the same truth that could drift from it.
+  let assPath: string | null = null;
+  const caption = segment.caption;
+  if (caption && caption.text.trim()) {
+    const ass = buildAss(caption, duration, captionStyleFor(preset.width, preset.height));
+    if (ass) {
+      assPath = `${outputPath}.ass`;
+      fs.writeFileSync(assPath, ass, "utf8");
+    }
+  }
+
+  let videoFilter = buildImageFilter(segment.fit, preset, probeMedia(srcPath).exifOrientation);
+  if (assPath) {
+    // Escaped for the FILTERGRAPH, not for the shell. Inside a filter argument a
+    // Windows backslash and a drive colon both parse as syntax, so an un-escaped
+    // absolute path silently becomes an unparseable filter rather than a missing
+    // file — which is the harder failure to read.
+    const escaped = assPath
+      .split("\\").join("/")
+      .split(":").join("\\:")
+      .split("'").join("\\'");
+    videoFilter += `,subtitles='${escaped}'`;
+  }
+
   const args: string[] = [
     "-y",
     // -loop 1 turns the still into an endless video stream; -t bounds it. Both
@@ -200,7 +227,7 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     "-t", duration.toFixed(3),
     "-i", srcPath,
     "-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`,
-    "-vf", buildImageFilter(segment.fit, preset, probeMedia(srcPath).exifOrientation),
+    "-vf", videoFilter,
     "-c:v", "libx264",
     "-preset", preset.ffmpegPreset,
     "-crf", String(preset.crf),
@@ -214,7 +241,11 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     outputPath,
   ];
 
-  await spawnFfmpeg(args, signal);
+  try {
+    await spawnFfmpeg(args, signal);
+  } finally {
+    if (assPath) { try { fs.unlinkSync(assPath); } catch { /* scratch */ } }
+  }
 
   if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
     throw new Error(`image segment '${segment.id}' produced an empty chunk`);

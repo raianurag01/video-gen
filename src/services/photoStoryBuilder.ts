@@ -5,6 +5,7 @@ import { generateSceneImage } from "./imageGen";
 import { probeMedia, probeShotStats } from "./mediaProbe";
 import { planSceneSourcing, sourcingSummary, type ImageSource } from "../pipeline/imageSourcing";
 import { buildPhotoStory, type Beat, type SourceImage, type Timing } from "../pipeline/photoStory";
+import { wordsFromCharacterAlignment, type CaptionWord } from "../pipeline/captions";
 import { planShotMatchOps, type ShotStats } from "../pipeline/shotMatch";
 import type { Op } from "../pipeline/timeline";
 import { distillBuildLessons, type BuildObservation } from "../pipeline/lessons";
@@ -20,6 +21,8 @@ import { maxZoomFor } from "../pipeline/photoStory";
 
 export interface SceneBrief {
   sceneId: number;
+  /** Spoken line for this scene, burned in as a caption. */
+  caption?: string;
   /** Short concrete search phrase, from the script's `visual.asset`. */
   keyword: string;
   /** Everything known about the scene — visual intent plus narration. */
@@ -37,6 +40,8 @@ export interface BuildOptions {
   loop: false | "seamless";
   /** Per-scene narration audio, in scene order. Absent entries fall back to fixed timing. */
   audioPaths?: Array<string | undefined>;
+  /** Per-scene ElevenLabs character alignment, for word-level caption timing. */
+  alignments?: Array<{ characters: string[]; starts: number[]; ends: number[] } | undefined>;
   secondsPerImage?: number;
   seed?: number;
 }
@@ -180,6 +185,18 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
       : `timing fixed at ${opts.secondsPerImage ?? 3}s per image`
   );
 
+  // Captions, attached to the segments the plan produced. Word timings when the
+  // TTS returned an alignment; otherwise the line simply holds for the shot,
+  // which is still far better than the nothing this path used to render.
+  const captionFor = (k: number): { text: string; words?: CaptionWord[] } | undefined => {
+    const scene = opts.scenes[k];
+    const text = (scene?.caption ?? "").trim();
+    if (!text) return undefined;
+    const a = opts.alignments?.[k];
+    if (!a || a.characters.length === 0) return { text };
+    return { text, words: wordsFromCharacterAlignment(a.characters, a.starts, a.ends) };
+  };
+
   const plan = buildPhotoStory({
     images: usable,
     canvas: opts.canvas,
@@ -189,6 +206,24 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     seed: opts.seed,
   });
   warnings.push(...plan.warnings);
+
+  // The planner is pure and knows nothing about narration, so captions are
+  // attached to the segments it produced. Index k walks the USABLE images, which
+  // is the same order the plan's shots are in — a scene whose image failed was
+  // dropped from both, so the two stay aligned.
+  let captioned = 0;
+  plan.ops.forEach((op) => {
+    if (op.op !== "insert" || op.segment.kind !== "image") return;
+    const shotIndex = plan.shots.findIndex((sh) => sh.segmentId === op.segment.id);
+    if (shotIndex < 0) return;
+    const cap = captionFor(usableIdx[shotIndex]);
+    if (!cap) return;
+    (op.segment as { caption?: unknown }).caption = cap;
+    captioned++;
+  });
+  if (captioned > 0) {
+    report.push(`${captioned} shot(s) captioned${opts.alignments?.some(Boolean) ? " with word-level timing" : ""}`);
+  }
 
   // Shot match last, over the images the plan actually kept, so the grade is
   // computed against the set that will really be cut together.

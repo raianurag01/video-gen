@@ -323,6 +323,9 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         // A null keyword means the beat has no photographable subject, and the
         // empty string routes it straight to generation.
         keyword: sceneKeyword(s.visual.asset, s.visual.action, hostNames) ?? "",
+        // The spoken line, burned in. Most of Instagram and Facebook watch
+        // muted, so an uncaptioned photo story is a photo story nobody reads.
+        caption: s.audio?.text ?? "",
         // Both halves. The sensitive term, and the real subject, routinely
         // appear in only one of them.
         text: `${s.visual.action ?? ""} ${s.audio?.text ?? ""}`.trim(),
@@ -338,6 +341,24 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
           })
         : undefined;
 
+      // Word timings, when the voice step has run. ElevenLabs aligns per
+      // CHARACTER; captions.ts groups those into words.
+      const alignments = target.audio
+        ? variant.scenes.map((s, idx) => {
+            const p = path.join(sceneAudioDir, `scene_${idx}_${s.sceneId}.timestamps.json`);
+            if (!fs.existsSync(p)) return undefined;
+            try {
+              const j = JSON.parse(fs.readFileSync(p, "utf8"));
+              const characters: string[] = j.characters ?? [];
+              const starts: number[] = j.character_start_times_seconds ?? [];
+              const ends: number[] = j.character_end_times_seconds ?? [];
+              return characters.length ? { characters, starts, ends } : undefined;
+            } catch {
+              return undefined;
+            }
+          })
+        : undefined;
+
       const built = await buildPhotoStoryForDraft({
         scenes,
         documentText: [
@@ -350,6 +371,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         safeAreaInset: target.safeAreaInset,
         loop: target.loop,
         audioPaths,
+        alignments,
         secondsPerImage: body.secondsPerImage,
         seed: body.seed,
       });

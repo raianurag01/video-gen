@@ -22,7 +22,12 @@ import { getEffectDef } from "./effects/registry";
  * wrong (encoder settings, stage markup, normalization filters). Every cache key
  * folds this in, so bumping it invalidates the whole cache at once.
  */
-export const PIPELINE_VERSION = "1";
+// 2: captions burned into image chunks, and untimed captions paced across the
+//    shot instead of shown all at once. Both change pixels without changing any
+//    field the key already covers — the first render after the pacing fix
+//    silently reused chunks with the old five-line block baked in, which is
+//    precisely the failure this constant exists to prevent.
+export const PIPELINE_VERSION = "2";
 
 export interface RenderPresetKey {
   width: number;

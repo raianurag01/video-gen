@@ -76,6 +76,22 @@ export const ImageSegmentSchema = BaseSegment.extend({
   /** Pixel dimensions of the file, when probed. Bounds how far a push can go. */
   srcWidth: z.number().int().min(1).optional(),
   srcHeight: z.number().int().min(1).optional(),
+  /**
+   * Burned-in caption for this shot.
+   *
+   * On the segment rather than passed to the renderer, because it is content:
+   * it changes what is on screen, so it must change the cache key. Word times
+   * are relative to THIS SEGMENT, since a chunk is rendered before anything is
+   * concatenated and absolute film time would put every caption on clip one.
+   */
+  caption: z
+    .object({
+      text: z.string(),
+      words: z
+        .array(z.object({ text: z.string(), start: z.number(), end: z.number() }))
+        .optional(),
+    })
+    .optional(),
 });
 
 export const SegmentSchema = z.discriminatedUnion("kind", [
