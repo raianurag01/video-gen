@@ -14,9 +14,14 @@ test("frame lock is mandatory whenever a source clip is composited", async (t) =
     assert.strictEqual(shouldFrameLock({ envFlag: "", hasSourceComposite: true }), true);
   });
 
-  await t.test("generated-only scenes still honour the opt-in flag", () => {
+  await t.test("generated-only scenes frame-lock by default", () => {
+    assert.strictEqual(shouldFrameLock({ envFlag: undefined, hasSourceComposite: false }), true);
     assert.strictEqual(shouldFrameLock({ envFlag: "1", hasSourceComposite: false }), true);
-    assert.strictEqual(shouldFrameLock({ envFlag: undefined, hasSourceComposite: false }), false);
+  });
+
+  // The only remaining way back to recordVideo, kept for a side-by-side
+  // comparison window and scheduled for removal with the legacy path.
+  await t.test("STAGE_FRAME_LOCK=0 opts a generated-only scene back out", () => {
     assert.strictEqual(shouldFrameLock({ envFlag: "0", hasSourceComposite: false }), false);
   });
 });

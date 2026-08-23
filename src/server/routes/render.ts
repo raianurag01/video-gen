@@ -492,7 +492,17 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         musicEnabled: music !== false,
       });
 
-      runUnderRenderLimit(draftId, () => renderRealVideo(draftId)).catch((err) => {
+      // The dashboard still posts here, but the work now goes through the
+      // timeline. renderFromTimeline compiles one from the active variant when
+      // the draft has none, so a plain generate-and-render is unchanged from the
+      // user's side — while an edited draft renders its actual edit instead of
+      // silently falling back to variant.scenes[] in array order.
+      // LEGACY_RENDER=1 reinstates the old path for the comparison window.
+      const useLegacy = process.env.LEGACY_RENDER === "1";
+      const run = useLegacy ? renderRealVideo : renderFromTimeline;
+      if (useLegacy) console.warn("[VIDEO RENDER] LEGACY_RENDER=1 — using the pre-timeline path");
+
+      runUnderRenderLimit(draftId, () => run(draftId)).catch((err) => {
         console.error("[VIDEO RENDER CRASH]:", err);
         deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
       });

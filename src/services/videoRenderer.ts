@@ -58,9 +58,16 @@ export const DEFAULT_RENDER_PRESET: RenderPreset = RENDER_PRESETS["9:16"].hq;
  * its first frame while the overlays animate correctly over the top. That looks
  * like a real edit and passes duration and size checks, which is exactly why it
  * has to be decided here rather than left to an env var someone forgets to set.
+ *
+ * Default is now ON. recordVideo captures at whatever rate it manages (measured
+ * at 25fps for a 30fps request) and starts the clock at page load rather than at
+ * `canplaythrough`, which is the audio/video drift at its root. Frame-lock is
+ * deterministic, faster than real time, and verified byte-identical across runs
+ * on all three stages. `STAGE_FRAME_LOCK=0` reinstates the old path for a
+ * side-by-side comparison; it is scheduled for removal.
  */
 export function shouldFrameLock(opts: { envFlag?: string; hasSourceComposite: boolean }): boolean {
-  return opts.envFlag === "1" || opts.hasSourceComposite;
+  return opts.envFlag !== "0" || opts.hasSourceComposite;
 }
 
 export function resolveRenderPreset(size?: CanvasSize, preset?: QualityPreset): RenderPreset {

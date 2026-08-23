@@ -8,7 +8,6 @@ import { hasEnoughDiskSpace } from "./diskManager";
 import { CheckpointManager } from "./checkpoint";
 import { SpendTracker } from "./spendTracker";
 import { generateImage } from "../core/firefly";
-import { renderWithAfterEffects, type RenderAssets } from "./render";
 import type { CapabilityFlags } from "../core/healthCheck";
 
 interface PipelineInput {
@@ -57,8 +56,9 @@ async function runPipelineMock(
 }
 
 /**
- * Real pipeline using Firefly + After Effects.
- * Supports checkpointing for idempotent retries.
+ * Topic-queue pipeline. Scaffolding only: the early steps are timers, and the
+ * render branch now throws because the After Effects renderer it called is gone.
+ * Kept for its Firefly asset + checkpoint wiring, which the draft flow may reuse.
  */
 async function runPipelineReal(
   input: PipelineInput,
@@ -94,7 +94,7 @@ async function runPipelineReal(
 
   // ── Firefly Asset Generation ──
   const assetsDir = path.join(input.outputDir, "assets");
-  const renderAssets: RenderAssets = {};
+  const renderAssets: Record<string, string> = {};
 
   if (flags.fireflyEnabled) {
     onProgress?.({ step: "generate_assets", message: "Generating visual assets with Firefly" });
@@ -139,38 +139,21 @@ async function runPipelineReal(
     log.info("Firefly disabled — skipping asset generation");
   }
 
-  // ── After Effects Render ──
-  if (flags.renderCapable) {
-    onProgress?.({ step: "render", message: "Rendering with After Effects" });
-
-    if (input.signal?.aborted) throw new Error("Job cancelled by user");
-
-    // Add text assets
-    renderAssets["title_text"] = input.topic;
-
-    // Add audio if exists (placeholder path — real audio from earlier steps)
-    const audioPath = path.join(input.outputDir, "narration.mp3");
-    if (fs.existsSync(audioPath)) {
-      renderAssets["narration_audio"] = audioPath;
-    }
-
-    const result = await renderWithAfterEffects(
-      renderAssets,
-      input.outputDir,
-      jobId,
-      input.signal
-    );
-
-    return { render: { outputFile: result.outputFile } };
-  } else {
-    // Fallback to mock render
-    onProgress?.({ step: "render", message: "Rendering scenes (mock — AE not available)" });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    const outputFile = path.join(input.outputDir, "final.mp4");
-    fs.writeFileSync(outputFile, "mock video content", "utf8");
-    return { render: { outputFile } };
-  }
+  // ── Render ──
+  //
+  // The After Effects / nexrender path this branch used to call was removed with
+  // the move to the timeline renderer. Everything above is still placeholder
+  // scaffolding (the "early pipeline steps" are timers, not agent calls), so
+  // rather than write a fake MP4 and report success, this fails loudly and
+  // points at the path that actually renders video.
+  onProgress?.({ step: "render", message: "Rendering" });
+  if (input.signal?.aborted) throw new Error("Job cancelled by user");
+  void flags.renderCapable;
+  throw new Error(
+    "The topic-queue render path was removed with the After Effects renderer. " +
+    "Use the draft flow (POST /api/jobs/draft-script -> generate-voice -> render-video), " +
+    "which renders through the timeline."
+  );
 }
 
 export type VideoJob = {
