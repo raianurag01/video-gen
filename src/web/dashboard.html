@@ -400,6 +400,12 @@
             <div id="studio-review-section" class="mb-6">
               <div class="flex items-center gap-2 mb-3">
                 <span id="render-complete-badge" class="hidden text-[10px] font-mono text-emerald-400 bg-emerald-950 border border-emerald-800 px-2 py-0.5 rounded-full">Render Complete ✓</span>
+                <div id="export-panel" class="hidden w-full mt-4 pt-4 border-t border-zinc-800">
+                  <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Export</p>
+                  <div id="export-choices" class="space-y-1.5 mb-3"></div>
+                  <button id="export-run" class="w-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 transition">Create files</button>
+                  <div id="export-results" class="hidden mt-3 space-y-1.5 text-[10px]"></div>
+                </div>
                 <span id="live-preview-badge" class="text-[10px] font-mono text-zinc-500 bg-zinc-900 border border-zinc-700 px-2 py-0.5 rounded-full">Live Preview</span>
                 <button id="btn-animate-lipsync" class="ml-auto text-[10px] font-mono text-zinc-400 hover:text-turmeric border border-zinc-700 px-2 py-0.5 rounded-full transition-colors">🎭 Animate (Lip Sync)</button>
               </div>
@@ -2270,6 +2276,7 @@
     const noneEl = document.getElementById('preview-no-avatar');
     if (noneEl) noneEl.classList.add('hidden');
     document.getElementById('render-complete-badge').classList.remove('hidden');
+    showExportPanel();
     document.getElementById('live-preview-badge').classList.add('hidden');
     studioReviewSection.classList.add('fade-in');
     studioReviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2307,6 +2314,56 @@
       lipsyncStatus.classList.remove('hidden');
     } finally {
       lipsyncBtn.disabled = false;
+    }
+  });
+
+  let exportPresetsLoaded = false;
+  async function showExportPanel() {
+    const panel = document.getElementById('export-panel');
+    if (!panel) return;
+    panel.classList.remove('hidden');
+    if (exportPresetsLoaded) return;
+    try {
+      const { presets } = await (await fetch('/api/jobs/export-presets')).json();
+      document.getElementById('export-choices').innerHTML = presets.map((p, i) => `
+        <label class="flex items-start gap-2 cursor-pointer select-none">
+          <input type="checkbox" value="${p.id}" ${i === 0 ? 'checked' : ''} class="export-pick mt-0.5 accent-turmeric w-3.5 h-3.5" />
+          <span>
+            <span class="block text-[11px] text-zinc-300">${p.label}</span>
+            <span class="block text-[10px] text-zinc-600">${p.blurb}</span>
+          </span>
+        </label>`).join('');
+      exportPresetsLoaded = true;
+    } catch { /* the panel is optional — a failure here must not break the render view */ }
+  }
+
+  document.getElementById('export-run')?.addEventListener('click', async () => {
+    const btn = document.getElementById('export-run');
+    const out = document.getElementById('export-results');
+    const picks = [...document.querySelectorAll('.export-pick:checked')].map((c) => c.value);
+    if (!draftId || picks.length === 0) return;
+    btn.disabled = true;
+    btn.textContent = 'Encoding…';
+    out.classList.remove('hidden');
+    out.innerHTML = '<div class="text-zinc-500">Working…</div>';
+    try {
+      const res = await fetch(`/api/jobs/export/${draftId}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ presets: picks }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      out.innerHTML = data.files.map((f) => `
+        <div class="border border-zinc-800 rounded-lg px-2.5 py-2">
+          <a href="${f.url}" download class="text-turmeric hover:underline">${f.label}</a>
+          <span class="text-zinc-600"> · ${f.width}x${f.height} · ${f.sizeMB}MB</span>
+          ${(f.notes || []).map((n) => `<div class="text-amber-400 mt-0.5">${n.replace(/</g, '&lt;')}</div>`).join('')}
+        </div>`).join('');
+    } catch (err) {
+      out.innerHTML = `<div class="text-red-400">${err.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Create files';
     }
   });
 

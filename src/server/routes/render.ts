@@ -28,6 +28,8 @@ import { distillAndStore } from "../../pipeline/agentMemory";
 import { planTimelineRender } from "../../pipeline/timelineCompiler";
 import { timelineDuration, type Timeline } from "../../pipeline/timeline";
 import { compileTimelineFromDraft } from "./timeline";
+import { EXPORT_PRESETS } from "../../pipeline/exportSpec";
+import { exportMaster } from "../../services/exporter";
 import { createHash } from "crypto";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
@@ -578,6 +580,47 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       });
 
       res.status(202).json({ success: true, renderStatus: "rendering" });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /api/jobs/export-presets — what the export panel can offer
+  router.get("/jobs/export-presets", (_req: Request, res: Response) => {
+    res.json({ presets: EXPORT_PRESETS.map(({ id, label, blurb }) => ({ id, label, blurb })) });
+  });
+
+  // POST /api/jobs/export/:draftId — turn the finished master into deliverables
+  //
+  // Synchronous rather than queued: these are transcodes of an existing file,
+  // measured in seconds, and making the caller poll for something that finishes
+  // before the poll interval elapses is worse than making them wait.
+  router.post("/jobs/export/:draftId", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+
+      const master = path.resolve(deps.outputBase, draftId, "final_render.mp4");
+      if (!fs.existsSync(master)) {
+        res.status(409).json({ error: "no finished render to export — render the draft first" });
+        return;
+      }
+
+      const { presets } = (req.body ?? {}) as { presets?: string[] };
+      const ids = Array.isArray(presets) && presets.length ? presets : ["master_mp4"];
+
+      const files = await exportMaster(master, path.resolve(deps.outputBase, draftId, "exports"), ids);
+      res.json({
+        files: files.map((f) => ({
+          ...f,
+          // Absolute paths do not belong in an API response; the static handler
+          // serves everything under outputBase.
+          file: undefined,
+          url: toOutputUrl(f.file),
+          sizeMB: Number((f.sizeBytes / 1048576).toFixed(2)),
+        })),
+      });
     } catch (err) {
       next(err);
     }
