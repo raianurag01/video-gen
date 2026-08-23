@@ -48,6 +48,9 @@ const STAGE_BY_STYLE: Record<StyleType, string | null> = {
   whiteboard:    "whiteboard.html",
   typography:    "typography.html",
   stock_footage: "index.html",
+  // No stage. A photo story is composed entirely in ffmpeg, which is why it is
+  // the one style that is genuinely resolution-independent.
+  photo_story: null,
 };
 
 const DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";

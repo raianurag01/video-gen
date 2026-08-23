@@ -114,3 +114,32 @@ test("which repairs run unattended", async (t) => {
     assert.match(planRepairs([f("wrong_subject", 0.95)])[0].reason, /wrong_subject seen/);
   });
 });
+
+import { subjectOnly } from "../agents/videoCritic";
+
+test("stripping staging from a scene's intent", async (t) => {
+  // Run against a dual-host script the critic blocked all eight frames, every
+  // one for "wrong_subject", with observations like "Kamal is not visible" —
+  // the scripted intent describes HOSTS ON CAMERA and a photo story has none.
+  await t.test("host names and performance direction go", () => {
+    assert.equal(
+      subjectOnly("Kamal explains, gesturing at a rising food and beverage graph", ["Kamal", "Anurag"]),
+      "at a rising food and beverage graph"
+    );
+  });
+
+  await t.test("the actual subject survives untouched", () => {
+    const intent = "A packed esports arena at night";
+    assert.equal(subjectOnly(intent, ["Kamal", "Anurag"]), intent);
+  });
+
+  // Host names arrive from the environment. A regex metacharacter in one would
+  // either throw or match the wrong thing, which is why no regex is built.
+  await t.test("a host name with punctuation cannot break it", () => {
+    assert.doesNotThrow(() => subjectOnly("A quiet room", ["A.(*", "["]));
+  });
+
+  await t.test("an empty intent stays empty rather than becoming noise", () => {
+    assert.equal(subjectOnly("", ["Kamal"]), "");
+  });
+});

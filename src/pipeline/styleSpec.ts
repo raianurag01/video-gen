@@ -134,6 +134,41 @@ export const STYLE_SPECS: Record<StyleType, StyleSpec> = {
     },
   },
 
+  // A rendering technique, and therefore a styleType — the same category as
+  // whiteboard or typography, unlike a delivery FORMAT such as GIF which stays
+  // orthogonal. Being a styleType is also what gets it a script prompt: style is
+  // chosen before the script is written, and a photo story needs a different
+  // script from a presenter piece. It was a render-step checkbox first, which
+  // put the decision after the words it changes.
+  photo_story: {
+    id: "photo_story",
+    label: "Photo Story",
+    narratorMode: "single",
+    promptGuidance: () => `Photo-story format — one PHOTOGRAPH per scene, with a slow camera move over it (applies on top of the framework rules above):
+- There is NO on-screen presenter and no cast. Never describe a host, a person reacting, a gesture, or anyone speaking to camera. Every scene's "speakerId" MUST be "host_A" and every "voicePreset" MUST be "guide_energetic".
+- EVERY scene must be illustratable by a SINGLE STILL PHOTOGRAPH. This is the hard constraint of this format and the most common way a script for it fails.
+- Therefore visual.action MUST describe a photographable subject: a real place, object, person-as-anonymous-subject, or scene that a camera could capture in one frame. Write it in present tense with concrete nouns, e.g. "A row of gaming PCs glowing in a dark cafe".
+- NEVER ask for something a photograph cannot be: no animated graphics, no UI or dashboards, no charts building, no counters ticking, no diagrams, no split screens, no text overlays, no "montage" and no "timelapse". If a beat can only be shown as motion graphics, REWRITE THE BEAT around a physical subject that stands for the same idea.
+- visual.asset MUST be two to four plain lowercase words naming that subject as a photographer would search for it — "gaming cafe interior", "instant noodles cup", "server room cabinets". Never a host name. Never production words like overlay, animation, graphic, UI, screen, shot or render.
+- Abstract ideas still need a physical stand-in. A scene about licensing fees is illustrated by a payment terminal, not by an invoice graphic. Choose the object that a photographer would actually shoot.
+- Prefer FEWER, LONGER scenes than the other styles: each photograph is on screen for the whole of its line, and a two-second still feels like a flicker.`,
+    recommendationRubric: "photo_story: real photographs with slow camera moves, no presenter and no animation. Best for topics with concrete physical subjects, and for silent looping backgrounds.",
+    // Longer holds per image, so fewer of them for the same runtime.
+    sceneCountRange: [5, 12],
+    // The only style that is genuinely resolution-independent: it composes in
+    // ffmpeg rather than in a stage page hand-tuned to 1080x1920.
+    allowedCanvasSizes: ["9:16", "16:9"],
+    allowedQualityPresets: ["fast", "hq"],
+    needsVoiceCloning: true,
+    supportsLipSync: false,
+    musicPersonality: "a warm, unhurried instrumental bed — soft pads and light percussion that sits under narration without pulling focus from the images",
+    validatePlan() {
+      // Nothing to validate ahead of time: the pictures are sourced by the
+      // photo-story build, which reports what it found rather than pre-planning.
+      return { valid: true };
+    },
+  },
+
   stock_footage: {
     id: "stock_footage",
     label: "Stock Footage",

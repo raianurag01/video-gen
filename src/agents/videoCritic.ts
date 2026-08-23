@@ -58,7 +58,38 @@ export interface VideoCritiqueReport extends CritiqueResult {
 
 /** Which shot was on screen at time t. */
 function shotAt(shots: ShotContext[], t: number): ShotContext | undefined {
-  return shots.find((s) => t >= s.startSeconds - 0.05 && t < s.endSeconds + 0.05);
+  // The LAST shot that has started by t.
+  //
+  // This was a window test with a 0.05s tolerance on both ends, which made
+  // adjacent windows overlap by a tenth of a second — and .find() returns the
+  // first match, so every frame sampled at the top of a shot was judged against
+  // the PREVIOUS shot's intent. Live, that reported the kitchen photograph as
+  // failing to be a tray of food, and the gaming-cafe photograph as failing to
+  // be server racks: two of four blocking findings were the bug, not the video.
+  //
+  // Searching backwards needs no end tolerance at all, so no two shots can
+  // claim the same instant.
+  for (let i = shots.length - 1; i >= 0; i--) {
+    if (t >= shots[i].startSeconds - 0.001) return shots[i];
+  }
+  return shots[0];
+}
+
+/**
+ * One finding per shot per kind, keeping the most confident.
+ *
+ * A shot held for three seconds contributes several sampled frames, so without
+ * this the same problem is reported once per frame — three identical lines
+ * about the same picture, which reads as three problems.
+ */
+function dedupe(findings: Finding[]): Finding[] {
+  const best = new Map<string, Finding>();
+  for (const f of findings) {
+    const key = `${f.segmentId ?? f.atSeconds}|${f.kind}`;
+    const prev = best.get(key);
+    if (!prev || f.confidence > prev.confidence) best.set(key, f);
+  }
+  return [...best.values()];
 }
 
 const KINDS: FindingKind[] = [
@@ -120,9 +151,12 @@ plainly visible — this review runs on every render, so inventing minor faults
 makes it useless and it will be ignored.
 
 The only problems worth reporting:
-- wrong_subject: the picture does not show what the shot is meant to be about.
-  This is the most important one. A picture that is merely stylistically odd is
-  NOT wrong_subject; a picture of a different thing entirely is.
+- wrong_subject: the picture shows a different THING from what the shot is meant
+  to be about. This is the most important one, and also the easiest to overuse.
+  Judge the subject, not the adjectives: if the shot wants "server racks with
+  blinking lights" and the picture shows server racks without obvious lights,
+  that is the right subject and NOT a finding. Report it only when the picture
+  is of something else.
 - subject_cropped: a person or the main object is cut off by the frame edge in a
   way that looks like a mistake.
 - low_resolution: visibly soft, blocky or upscaled.
@@ -221,7 +255,7 @@ export async function critiqueVideo(
   }
 
   return {
-    ...assess(raw),
+    ...assess(dedupe(raw)),
     framesExamined: frames.length,
     estimatedTokens: frames.reduce((s, f) => s + f.estimatedTokens, 0),
     naiveEstimatedTokens: extracted.naiveEstimatedTokens,

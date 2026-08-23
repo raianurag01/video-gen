@@ -3,7 +3,7 @@ import { z } from "zod";
 export const PlatformSchema = z.enum(["tiktok_reels", "youtube_shorts", "linkedin", "general"]);
 export type Platform = z.infer<typeof PlatformSchema>;
 
-export const StyleTypeSchema = z.enum(["presenter", "whiteboard", "typography", "stock_footage"]);
+export const StyleTypeSchema = z.enum(["presenter", "whiteboard", "typography", "stock_footage", "photo_story"]);
 export type StyleType = z.infer<typeof StyleTypeSchema>;
 
 export interface ResearcherInput {

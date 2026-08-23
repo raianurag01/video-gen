@@ -40,7 +40,7 @@ db.exec(`
   );
 `);
 
-export type StyleType = "presenter" | "whiteboard" | "typography" | "stock_footage";
+export type StyleType = "presenter" | "whiteboard" | "typography" | "stock_footage" | "photo_story";
 export type StylePlan = Record<string, unknown>;
 
 export interface VisualConfig {

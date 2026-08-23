@@ -275,6 +275,11 @@
                 <p class="text-xs font-bold text-zinc-200 mt-2">🎞️ Stock Footage</p>
                 <p class="text-[10px] text-zinc-500">Cinematic, story-driven topics</p>
               </div>
+              <div class="style-card border-2 border-zinc-700 rounded-xl p-3" data-style="photo_story">
+                <div class="style-preview sp-footage"><span class="sp-play">🖼️</span><div class="sp-caption"></div></div>
+                <p class="text-xs font-bold text-zinc-200 mt-2">🖼️ Photo Story</p>
+                <p class="text-[10px] text-zinc-500">Real photographs, slow camera moves, no presenter</p>
+              </div>
             </div>
             <div class="mt-4">
               <label for="platform-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Target platform</label>
@@ -524,13 +529,10 @@
                 </label>
                 <p class="text-[10px] text-zinc-600 mt-1">A bespoke instrumental, ducked under the narration &amp; mastered. Adds a little render time.</p>
 
-                <div class="mt-4 pt-4 border-t border-zinc-800">
-                  <label class="flex items-center gap-2 cursor-pointer select-none">
-                    <input id="photo-story-toggle" type="checkbox" class="accent-turmeric w-4 h-4" />
-                    <span class="text-xs text-zinc-300">🖼️ Build as a photo story</span>
-                  </label>
-                  <p class="text-[10px] text-zinc-600 mt-1">One photograph per scene, each given a slow camera move, timed to the narration and colour-matched across the set.</p>
-                  <div id="photo-story-opts" class="hidden mt-3">
+                <div id="photo-story-block" class="hidden mt-4 pt-4 border-t border-zinc-800">
+                  <p class="text-xs text-zinc-300">🖼️ Photo story</p>
+                  <p class="text-[10px] text-zinc-600 mt-1">One photograph per scene, each given a slow camera move, timed to the narration and colour-matched across the set. Chosen at the Style step, because the script is written differently for it.</p>
+                  <div id="photo-story-opts" class="mt-3">
                     <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Where the pictures come from</p>
                     <select id="photo-story-source"
                       class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition">
@@ -1215,9 +1217,13 @@
   const platformSelect = document.getElementById('platform-select');
   platformSelect.addEventListener('change', () => { vsConfig.platform = platformSelect.value; });
 
-  const psToggle = document.getElementById('photo-story-toggle');
-  const psOpts = document.getElementById('photo-story-opts');
-  if (psToggle) psToggle.addEventListener('change', () => psOpts.classList.toggle('hidden', !psToggle.checked));
+  // Shown when the chosen style IS a photo story. It used to be a checkbox
+  // here, which put the decision after the script it changes — the same
+  // ordering mistake the delivery target was moved to avoid.
+  function syncPhotoStoryBlock() {
+    const block = document.getElementById('photo-story-block');
+    if (block) block.classList.toggle('hidden', vsConfig.styleType !== 'photo_story');
+  }
 
   const deliverySelect = document.getElementById('delivery-select');
   const deliveryNote = document.getElementById('delivery-note');
@@ -1790,6 +1796,7 @@
     whiteboard:    { emoji: '✏️', label: 'Whiteboard' },
     typography:    { emoji: '🔠', label: 'Typography' },
     stock_footage: { emoji: '🎞️', label: 'Stock Footage' },
+    photo_story:   { emoji: '🖼️', label: 'Photo Story' },
   };
   const WIZARD_STEPS = [
     { n: 1, label: 'Type',   anchor: 'idea-input' },
@@ -1855,6 +1862,7 @@
     if (d && d.visualConfig && d.visualConfig.platform) {
       vsConfig.platform = d.visualConfig.platform;
       if (platformSelect) platformSelect.value = d.visualConfig.platform;
+      syncPhotoStoryBlock();
     }
     if (d && d.visualConfig && d.visualConfig.deliveryPreset) {
       vsConfig.deliveryPreset = d.visualConfig.deliveryPreset;
@@ -2069,6 +2077,7 @@
     presenterSetup.classList.toggle('hidden', style !== 'presenter');
     const artStyleWrap = document.getElementById('whiteboard-artstyle');
     if (artStyleWrap) artStyleWrap.classList.toggle('hidden', style !== 'whiteboard');
+    syncPhotoStoryBlock();
     stylePlanPreview.classList.add('hidden');
     stylePlanPreview.innerHTML = '';
     const label = (STYLE_META[style]?.emoji || '') + ' ' + (STYLE_META[style]?.label || style);
@@ -2497,7 +2506,7 @@
       // Step 4c: build the photo story, if asked. This REPLACES the timeline,
       // so it has to happen before the render is queued — render-video reads
       // whatever timeline the draft holds at the moment it starts.
-      const psOn = document.getElementById('photo-story-toggle')?.checked;
+      const psOn = vsConfig.styleType === 'photo_story';
       if (psOn) {
         vsStatus.textContent = 'Sourcing images and planning the story…';
         vsStatus.classList.remove('hidden');
