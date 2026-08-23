@@ -30,7 +30,13 @@ export type ObservationKind =
   /** A generated image came back too small to survive a camera move. */
   | "undersized_generation"
   /** Image generation returned nothing at all. */
-  | "generation_failed";
+  | "generation_failed"
+  /**
+   * The critic LOOKED at a shot and the picture was not what the scene asked
+   * for. Distinct from stock_rejected, which is a search coming up empty: this
+   * is a picture that was accepted, rendered, and is wrong.
+   */
+  | "critic_wrong_subject";
 
 export interface BuildObservation {
   kind: ObservationKind;
@@ -62,6 +68,10 @@ export const THRESHOLDS: Record<ObservationKind, number> = {
   unsearchable_asset_label: 1,
   undersized_generation: 2,
   generation_failed: 2,
+  // Three, matching stock_rejected. One wrong picture is a sourcing miss; a
+  // third of a film being wrong means the script asked for things no picture
+  // could ever have shown.
+  critic_wrong_subject: 3,
 };
 
 function unique(xs: string[]): string[] {
@@ -113,6 +123,26 @@ export function distillBuildLessons(observations: BuildObservation[]): LessonDra
         `${rejected.length} keyword(s) matched nothing usable in the stock library: ` +
         `${sample(rejected.map((o) => o.subject))}.`,
       confidence: 0.8,
+      specificity: "general",
+    });
+  }
+
+  // Seen, not inferred. This is the only lesson in the system that comes from
+  // looking at the finished video, and it is the one that catches what every
+  // proxy signal missed — a run where all seven scenes sourced cleanly, every
+  // number reported success, and five of the pictures were of the wrong thing.
+  const wrong = by("critic_wrong_subject");
+  if (wrong.length >= THRESHOLDS.critic_wrong_subject) {
+    lessons.push({
+      agent: "scriptWriter",
+      rule:
+        "Describe visuals that a camera could photograph. Motion graphics, animated UI, " +
+        "on-screen metrics and diagrammatic overlays cannot be sourced or generated as a still, " +
+        "so a scene written around one will always end up illustrated by something else.",
+      feedbackText:
+        `A review of the finished render found ${wrong.length} shot(s) showing the wrong subject: ` +
+        `${sample(wrong.map((o) => o.subject))}.`,
+      confidence: 0.9,
       specificity: "general",
     });
   }

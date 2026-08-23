@@ -14,6 +14,11 @@ import { getDeliveryTarget } from "../../pipeline/deliverySpec";
 import { resolveImageSource } from "../../pipeline/imageSourcing";
 import { buildPhotoStoryForDraft, type SceneBrief } from "../../services/photoStoryBuilder";
 import { sceneKeyword } from "../../pipeline/photoStory";
+import { critiqueVideo, subjectOnly, type ShotContext } from "../../agents/videoCritic";
+import { planRepairs, summarise } from "../../pipeline/critique";
+import { distillBuildLessons } from "../../pipeline/lessons";
+import { recordLessonsOnce } from "../../pipeline/agentMemory";
+import { segmentDuration } from "../../pipeline/timeline";
 import {
   applyOps,
   insertAtOps,
@@ -371,6 +376,92 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       });
     } catch (err) {
       handleOpError(err, res, next);
+    }
+  });
+
+  // POST /api/timeline/:draftId/critique
+  //
+  // Looks at the rendered file and reports what is wrong with it. Everything
+  // upstream judges by proxy — alt text, luma averages, pixel dimensions — and
+  // all of it reported success on a render containing a Pikachu figure sold as
+  // a gaming-cafe storefront. This is the only thing in the pipeline that sees.
+  //
+  // Reports; does not repair. Proposed repairs come back alongside the findings
+  // for a caller to accept, the same shape the rhythm pass already uses.
+  router.post("/:draftId/critique", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+
+      const rendered = path.resolve(deps.outputBase, draftId, "final_render.mp4");
+      if (!fs.existsSync(rendered)) {
+        res.status(409).json({ error: "nothing rendered yet — render the draft before critiquing it" });
+        return;
+      }
+
+      const timeline = loadTimeline(draftId);
+      if (!timeline || timeline.segments.length === 0) {
+        res.status(409).json({ error: "draft has no timeline" });
+        return;
+      }
+
+      // What each shot was SUPPOSED to be about. Without this the critic can
+      // only judge whether a picture is competent, not whether it is the right
+      // picture — and being the right picture is the failure that matters.
+      const variant = getActiveVariant(draft);
+      const hostNames = [process.env.HOST_A_NAME, process.env.HOST_B_NAME].filter(Boolean) as string[];
+      const intentByScene = new Map<number, string>(
+        (variant?.scenes ?? []).map((sc) => [
+          sc.sceneId,
+          subjectOnly(`${sc.visual.action ?? ""} ${sc.audio?.text ?? ""}`.trim(), hostNames),
+        ])
+      );
+
+      let cursor = 0;
+      const shots: ShotContext[] = timeline.segments.map((seg, i) => {
+        const dur = segmentDuration(seg);
+        const start = cursor;
+        cursor += dur;
+        const intent =
+          seg.kind === "generated"
+            ? intentByScene.get(seg.sceneId) ?? ""
+            : intentByScene.get([...intentByScene.keys()][i]) ?? "";
+        return { segmentId: seg.id, startSeconds: start, endSeconds: cursor, intent };
+      });
+
+      const { maxFrames } = (req.body ?? {}) as { maxFrames?: number };
+      // A timeline of stills has no presenters, whatever the script's staging
+      // said. Without this the critic blocks every frame for a missing host.
+      const noPresenters = timeline.segments.every((seg) => seg.kind !== "generated");
+      const report = await critiqueVideo(rendered, shots, { maxFrames, noPresenters });
+
+      // See, then learn. The critic is the only thing in the pipeline that looks
+      // at the result, so it is the only source of a lesson grounded in what was
+      // actually produced rather than in what a proxy signal predicted.
+      const learned = recordLessonsOnce(
+        distillBuildLessons(
+          report.findings
+            .filter((f) => f.kind === "wrong_subject")
+            .map((f) => ({ kind: "critic_wrong_subject" as const, subject: f.observation.slice(0, 80) }))
+        )
+      );
+
+      res.json({
+        verdict: report.verdict,
+        summary: summarise(report),
+        lessons: learned.map((l) => l.rule),
+        findings: report.findings,
+        proposedRepairs: planRepairs(report.findings),
+        discardedLowConfidence: report.discardedLowConfidence,
+        cost: {
+          framesExamined: report.framesExamined,
+          estimatedTokens: report.estimatedTokens,
+          naiveEstimatedTokens: report.naiveEstimatedTokens,
+        },
+      });
+    } catch (err) {
+      next(err);
     }
   });
 
