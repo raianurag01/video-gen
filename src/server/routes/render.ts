@@ -319,8 +319,25 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       throw new Error(`Draft ${draftId} has no timeline to render`);
     }
 
-    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, finalOutputPath } =
-      await buildRealRenderInputs(draftId);
+    // Narration is only required by GENERATED segments — those are stage scenes
+    // whose length and karaoke subtitles both come from a per-scene MP3. A
+    // timeline made entirely of images or imported footage needs none, and
+    // demanding it failed every photo story with "regenerate the voiceover"
+    // for audio that was never going to exist.
+    const needsNarration = timeline.segments.some((seg) => seg.kind === "generated");
+
+    const inputs = needsNarration
+      ? await buildRealRenderInputs(draftId)
+      : {
+          matchedScenes: [] as any[],
+          audioPaths: [] as string[],
+          narration: { style: "", lines: [], totalEstimatedSeconds: 0 },
+          timestamps: undefined as unknown,
+          stagePath: "",
+          themeColors: draft.visualConfig.themeColors,
+          finalOutputPath: path.resolve(deps.outputBase, draftId, "final_render.mp4"),
+        };
+    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, finalOutputPath } = inputs;
     const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
     const artStyle = resolveArtStyle(draft.visualConfig.artStyle);
 
@@ -388,12 +405,16 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         },
       });
 
-      await renderer.applySoundEffects(
-        timeline.segments.map((seg) => seg.kind === "generated" ? sceneById.get(seg.sceneId) ?? {} : {}),
-        plan.map((u) => u.chunkPath),
-        finalOutputPath,
-        controller.signal
-      );
+      // Sound design is derived from scripted scene transitions, so it has
+      // nothing to say about a timeline with no generated scenes in it.
+      if (needsNarration) {
+        await renderer.applySoundEffects(
+          timeline.segments.map((seg) => seg.kind === "generated" ? sceneById.get(seg.sceneId) ?? {} : {}),
+          plan.map((u) => u.chunkPath),
+          finalOutputPath,
+          controller.signal
+        );
+      }
       await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType, controller.signal);
     } finally {
       activeRenders.delete(draftId);

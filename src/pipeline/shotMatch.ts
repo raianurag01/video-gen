@@ -201,11 +201,18 @@ export function planShotMatch(stats: ShotStats[], strength = 0.65): ShotMatchRes
 export function planShotMatchOps(
   stats: ShotStats[],
   strength?: number
-): Array<{ op: "addEffect"; effect: { target: string; type: "grade"; at: number; params: GradeParams } }> {
+): Array<{
+  op: "addEffect";
+  // Spread into an index-signature record rather than GradeParams: the Op union
+  // types `params` as Record<string, unknown>, and an interface without an
+  // index signature is not assignable to it. Doing the widening here keeps
+  // every caller free of a cast.
+  effect: { target: string; type: "grade"; at: number; params: Record<string, unknown> };
+}> {
   return planShotMatch(stats, strength)
     .filter((r) => r.needed)
     .map((r) => ({
       op: "addEffect" as const,
-      effect: { target: r.segmentId, type: "grade" as const, at: 0, params: r.params },
+      effect: { target: r.segmentId, type: "grade" as const, at: 0, params: { ...r.params } },
     }));
 }

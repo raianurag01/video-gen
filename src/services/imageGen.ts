@@ -88,3 +88,75 @@ export async function generateLineArt(
     return null;
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Photographic generation, for the photo-story path.
+//
+// generateLineArt above is deliberately a whiteboard doodle. A photo story
+// needs the opposite: something that sits beside real stock photography without
+// announcing itself, because the two are cut together in the same sequence.
+//
+// This is where the sensitivity gate sends every scene it will not let near
+// stock — abstract business processes, and anything religious, medical, legal
+// or political where a mis-tagged stock photo would be worse than none.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PHOTO_STYLE =
+  "Photorealistic editorial photograph. Natural lighting, shallow depth of field, " +
+  "realistic materials and textures, documentary framing. " +
+  "Leave the centre of the frame uncluttered and keep the subject away from the edges, " +
+  "because this image will be cropped and slowly zoomed. " +
+  "No text, no words, no letters, no logos, no watermarks anywhere in the image.";
+
+/**
+ * A photographic image for one scene, cached by prompt hash.
+ *
+ * `aspect` steers composition rather than output size — the renderer fits and
+ * pads whatever comes back — but asking for the wrong shape wastes most of the
+ * frame, and a photo story cropping a landscape generation into a 9:16 frame
+ * throws away two thirds of it.
+ *
+ * Returns null on any failure so the caller can fall back rather than fail the
+ * whole render for one missing picture.
+ */
+export async function generateSceneImage(
+  sceneDescription: string,
+  opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string }
+): Promise<string | null> {
+  const shape =
+    opts?.aspect === "landscape" ? "Wide landscape orientation, 16:9."
+    : opts?.aspect === "square" ? "Square orientation, 1:1."
+    : "Tall portrait orientation, 9:16.";
+  const prompt = `${sceneDescription.trim()}. ${shape} ${PHOTO_STYLE}${
+    opts?.extraGuidance ? ` ${opts.extraGuidance}` : ""
+  }`;
+  const hash = crypto.createHash("sha1").update(prompt).digest("hex").slice(0, 16);
+  const cacheFile = path.join(CACHE_DIR, `photo_${hash}.png`);
+  if (fs.existsSync(cacheFile)) return cacheFile;
+
+  try {
+    const res = await client().models.generateContent({ model: IMAGE_MODEL, contents: prompt });
+    const parts = res.candidates?.[0]?.content?.parts ?? [];
+    for (const p of parts) {
+      const data = (p as { inlineData?: { data?: string } }).inlineData?.data;
+      if (!data) continue;
+      if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
+      fs.writeFileSync(cacheFile, Buffer.from(data, "base64"));
+      try {
+        const { financialLedger } = require("../core/financialLedger");
+        financialLedger.record({
+          agentName: "imageGen",
+          provider: "gemini",
+          action: "generate_scene_photo",
+          modelOrAction: IMAGE_MODEL,
+          unitsUsed: 1,
+          unitType: "images",
+        });
+      } catch {}
+      return cacheFile;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

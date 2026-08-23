@@ -517,6 +517,25 @@
                   <span class="text-xs text-zinc-300">🎵 Compose background music (AI, matched to this video)</span>
                 </label>
                 <p class="text-[10px] text-zinc-600 mt-1">A bespoke instrumental, ducked under the narration &amp; mastered. Adds a little render time.</p>
+
+                <div class="mt-4 pt-4 border-t border-zinc-800">
+                  <label class="flex items-center gap-2 cursor-pointer select-none">
+                    <input id="photo-story-toggle" type="checkbox" class="accent-turmeric w-4 h-4" />
+                    <span class="text-xs text-zinc-300">🖼️ Build as a photo story</span>
+                  </label>
+                  <p class="text-[10px] text-zinc-600 mt-1">One photograph per scene, each given a slow camera move, timed to the narration and colour-matched across the set.</p>
+                  <div id="photo-story-opts" class="hidden mt-3">
+                    <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Where the pictures come from</p>
+                    <select id="photo-story-source"
+                      class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric appearance-none cursor-pointer transition">
+                      <option value="mixed">Mixed — stock where it fits, generated where it does not</option>
+                      <option value="pexels">Stock photography only</option>
+                      <option value="generated">Generated only</option>
+                    </select>
+                    <p class="text-[10px] text-zinc-600 mt-1">Religious, medical, legal and political subjects are always generated: stock libraries rank on uploader-written tags, so a confidently wrong picture is the likely result there.</p>
+                    <div id="photo-story-report" class="hidden mt-3 text-[10px] text-zinc-400 space-y-0.5 max-h-40 overflow-y-auto"></div>
+                  </div>
+                </div>
               </div>
 
               <div class="mb-5">
@@ -1189,6 +1208,10 @@
 
   const platformSelect = document.getElementById('platform-select');
   platformSelect.addEventListener('change', () => { vsConfig.platform = platformSelect.value; });
+
+  const psToggle = document.getElementById('photo-story-toggle');
+  const psOpts = document.getElementById('photo-story-opts');
+  if (psToggle) psToggle.addEventListener('change', () => psOpts.classList.toggle('hidden', !psToggle.checked));
 
   const deliverySelect = document.getElementById('delivery-select');
   const deliveryNote = document.getElementById('delivery-note');
@@ -2413,6 +2436,30 @@
       });
       const confData = await confRes.json();
       if (!confRes.ok) throw new Error(confData.error || confRes.statusText);
+
+      // Step 4c: build the photo story, if asked. This REPLACES the timeline,
+      // so it has to happen before the render is queued — render-video reads
+      // whatever timeline the draft holds at the moment it starts.
+      const psOn = document.getElementById('photo-story-toggle')?.checked;
+      if (psOn) {
+        vsStatus.textContent = 'Sourcing images and planning the story…';
+        vsStatus.classList.remove('hidden');
+        const psRes = await fetch(`/api/timeline/${draftId}/photo-story`, {
+          method:  'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ imageSource: document.getElementById('photo-story-source').value }),
+        });
+        const psData = await psRes.json();
+        if (!psRes.ok) throw new Error(psData.error || psRes.statusText);
+        const box = document.getElementById('photo-story-report');
+        if (box) {
+          box.innerHTML = ''
+            + `<div class="text-zinc-300">${psData.segmentCount} shots, ${psData.durationSeconds}s</div>`
+            + (psData.report || []).map((l) => `<div>${l.replace(/</g, '&lt;')}</div>`).join('')
+            + (psData.warnings || []).map((l) => `<div class="text-amber-400">${l.replace(/</g, '&lt;')}</div>`).join('');
+          box.classList.remove('hidden');
+        }
+      }
 
       // Step 5: kick off render.
       unlockAndGo(5);

@@ -102,7 +102,7 @@ export function startServer(opts: {
   app.use("/api/memory", createMemoryRoutes());
   app.use("/api/avatars", createAvatarsRoutes({ draftsDb }));
   app.use("/api/analytics", createAnalyticsRoutes());
-  app.use("/api/timeline", createTimelineRoutes({ draftsDb }));
+  app.use("/api/timeline", createTimelineRoutes({ draftsDb, outputBase: opts.outputBase }));
   app.use("/api/media", createMediaRoutes());
   app.use("/files", createFilesRoutes({ outputBase: opts.outputBase }));
 

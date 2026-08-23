@@ -333,3 +333,59 @@ function gapAfter(input: PhotoStoryInput, i: number): number {
   if (!here || !next) return 0;
   return Math.max(0, next.start - here.end);
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Turning a script's visual beat into something a stock library can search.
+//
+// The scriptwriter's `visual.asset` is an asset LABEL, not a query. Real values
+// observed from a live draft: "data_graph_f&b_spike", "gpu_cloud_network_animation",
+// "gaming_cafe_storefront_overlay". Fed to Pexels raw they half-work by accident,
+// because the API tokenises on punctuation — but "overlay", "animation" and
+// "spike" are production vocabulary, not things a photograph can show, and they
+// drag the search away from the subject.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Words describing how a shot is MADE rather than what it shows. */
+const PRODUCTION_WORDS = new Set([
+  "overlay", "animation", "animated", "graphic", "graphics", "ui", "hud", "lower",
+  "third", "transition", "cut", "shot", "closeup", "close", "up", "wide", "zoom",
+  "pan", "montage", "broll", "b", "roll", "insert", "cutaway", "titlecard", "title",
+  "card", "screen", "screenshot", "mockup", "render", "vfx", "fx", "text", "caption",
+]);
+
+/**
+ * A natural-language search phrase for one scene.
+ *
+ * Returns null when nothing usable survives — a host-reaction beat, or a label
+ * made entirely of production vocabulary. Null means "this scene has no
+ * photographable subject", which is a routing answer, not a failure: the caller
+ * sends it to generation rather than searching for a word salad.
+ */
+export function sceneKeyword(
+  visualAsset: string | undefined,
+  visualAction: string | undefined,
+  hostNames: string[] = []
+): string | null {
+  const hosts = new Set(hostNames.filter(Boolean).map((h) => h.toLowerCase()));
+
+  const clean = (raw: string): string[] =>
+    raw
+      .replace(/[_\-/]+/g, " ")
+      .replace(/[^\p{L}\p{N}\s&]/gu, " ")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 1 && !PRODUCTION_WORDS.has(w) && !hosts.has(w));
+
+  // The label first — it is the shortest, most concrete statement of subject.
+  let words = clean(visualAsset ?? "");
+
+  // A label that was ONLY a host reaction or only production vocabulary leaves
+  // nothing. Fall back to the prose description, which usually still names
+  // something real.
+  if (words.length === 0) words = clean(visualAction ?? "").slice(0, 4);
+  if (words.length === 0) return null;
+
+  // Stock search degrades with length; three or four concrete words is the
+  // sweet spot and matches what the keyword extractor already aims for.
+  return words.slice(0, 4).join(" ");
+}

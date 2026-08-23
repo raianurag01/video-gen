@@ -7,7 +7,13 @@ import {
   planRangeRemoval,
   describeTimeline,
 } from "../../pipeline/editPasses";
+import fs from "fs";
+import path from "path";
 import type { Platform } from "../../pipeline/platformSpec";
+import { getDeliveryTarget } from "../../pipeline/deliverySpec";
+import { resolveImageSource } from "../../pipeline/imageSourcing";
+import { buildPhotoStoryForDraft, type SceneBrief } from "../../services/photoStoryBuilder";
+import { sceneKeyword } from "../../pipeline/photoStory";
 import {
   applyOps,
   insertAtOps,
@@ -23,6 +29,7 @@ import {
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
+  outputBase: string;
 }
 
 const OpsBody = z.object({ ops: z.array(OpSchema).min(1) });
@@ -271,6 +278,99 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       respond(res, rebuilt);
     } catch (err) {
       next(err);
+    }
+  });
+
+  // POST /api/timeline/:draftId/photo-story
+  //
+  // Replaces the draft's timeline with a planned photo story: sources a picture
+  // per scene, times them against the narration that actually exists, plans the
+  // camera moves and transitions, and colour-matches the set.
+  //
+  // Destructive by design — it REPLACES rather than appends, because running it
+  // twice should give one story and not two stacked ones. The previous timeline
+  // goes onto the undo stack like any other edit.
+  router.post("/:draftId/photo-story", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+
+      const variant = getActiveVariant(draft);
+      if (!variant || variant.scenes.length === 0) {
+        res.status(409).json({ error: "draft has no active script to build a story from" });
+        return;
+      }
+
+      const body = req.body as { imageSource?: string; seed?: number; secondsPerImage?: number };
+      const imageSource = resolveImageSource(body.imageSource ?? draft.visualConfig.imageSource);
+      const target = getDeliveryTarget(draft.visualConfig.deliveryPreset);
+
+      // Host names come out of the environment the scriptwriter reads, so a
+      // beat labelled "anurag_surprised" can be recognised as a presenter
+      // reaction rather than searched for as a subject.
+      const hostNames = [process.env.HOST_A_NAME, process.env.HOST_B_NAME].filter(Boolean) as string[];
+
+      const scenes: SceneBrief[] = variant.scenes.map((s) => ({
+        sceneId: s.sceneId,
+        // NOT `visual.asset` raw. That is an asset LABEL, not a query — live
+        // drafts produce "data_graph_f&b_spike" and "gpu_cloud_network_overlay".
+        // A null keyword means the beat has no photographable subject, and the
+        // empty string routes it straight to generation.
+        keyword: sceneKeyword(s.visual.asset, s.visual.action, hostNames) ?? "",
+        // Both halves. The sensitive term, and the real subject, routinely
+        // appear in only one of them.
+        text: `${s.visual.action ?? ""} ${s.audio?.text ?? ""}`.trim(),
+      }));
+
+      // Per-scene narration, when the voice step has run. Absent for a silent
+      // delivery, which correctly falls through to fixed timing.
+      const sceneAudioDir = path.resolve(deps.outputBase, draftId, "voiceover_scenes");
+      const audioPaths = target.audio
+        ? variant.scenes.map((s, idx) => {
+            const p = path.join(sceneAudioDir, `scene_${idx}_${s.sceneId}.mp3`);
+            return fs.existsSync(p) ? p : undefined;
+          })
+        : undefined;
+
+      const built = await buildPhotoStoryForDraft({
+        scenes,
+        documentText: [
+          draft.topic,
+          ...variant.scenes.map((s) => `${s.visual.action} ${s.audio?.text ?? ""}`),
+        ].join("\n"),
+        imageSource,
+        outputDir: path.resolve(deps.outputBase, draftId, "story_images"),
+        canvas: target.master,
+        safeAreaInset: target.safeAreaInset,
+        loop: target.loop,
+        audioPaths,
+        secondsPerImage: body.secondsPerImage,
+        seed: body.seed,
+      });
+
+      if (built.ops.length === 0) {
+        res.status(422).json({ error: "no usable images", report: built.report, warnings: built.warnings });
+        return;
+      }
+
+      const previous = loadTimeline(draftId) ?? EMPTY_TIMELINE;
+      const next = applyOps(EMPTY_TIMELINE, built.ops);
+      commit(draftId, previous, next);
+      deps.draftsDb.updateDraft(draftId, {
+        visualConfig: { ...draft.visualConfig, imageSource },
+      });
+
+      res.json({
+        timeline: next,
+        durationSeconds: Number(timelineDuration(next).toFixed(3)),
+        segmentCount: next.segments.length,
+        report: built.report,
+        warnings: built.warnings,
+        counts: built.counts,
+      });
+    } catch (err) {
+      handleOpError(err, res, next);
     }
   });
 

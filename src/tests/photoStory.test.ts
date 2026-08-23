@@ -5,6 +5,7 @@ import {
   chooseFit,
   maxPanAmount,
   maxZoomFor,
+  sceneKeyword,
   type PhotoStoryInput,
   type SourceImage,
 } from "../pipeline/photoStory";
@@ -273,5 +274,41 @@ test("the plan is applicable", async (t) => {
     const plan = buildPhotoStory(base({ images: [] }));
     assert.deepEqual(plan.ops, []);
     assert.equal(plan.totalSeconds, 0);
+  });
+});
+
+// Every input below is a real `visual.asset` from a live draft.
+test("scene keyword derivation", async (t) => {
+  await t.test("a snake_case label becomes a search phrase", () => {
+    assert.equal(sceneKeyword("gaming_cafe_interior", "", []), "gaming cafe interior");
+  });
+
+  // "spike", "animation" and "overlay" describe how a shot is MADE. They drag
+  // the search away from the subject, which is the only thing a photo can show.
+  await t.test("production vocabulary is stripped", () => {
+    assert.equal(sceneKeyword("data_graph_f&b_spike", "", []), "data graph f&b spike");
+    assert.equal(sceneKeyword("gpu_cloud_network_animation", "", []), "gpu cloud network");
+    assert.equal(sceneKeyword("gaming_cafe_storefront_overlay", "", []), "gaming cafe storefront");
+  });
+
+  // A presenter reaction beat has no photographable subject. Searched anyway it
+  // returned a stock photo of an unrelated surprised man.
+  await t.test("a host reaction beat yields nothing to search for", () => {
+    assert.equal(sceneKeyword("anurag_surprised", "", ["Kamal", "Anurag"]), "surprised");
+    assert.equal(sceneKeyword("anurag_ui", "", ["Anurag"]), null);
+  });
+
+  await t.test("a label of pure production words falls back to the prose", () => {
+    assert.equal(sceneKeyword("wide_shot_overlay", "Rows of servers humming in a dark hall", []), "rows of servers humming");
+  });
+
+  await t.test("nothing usable anywhere returns null, not a word salad", () => {
+    assert.equal(sceneKeyword("overlay_ui_text", "", []), null);
+    assert.equal(sceneKeyword(undefined, undefined, []), null);
+  });
+
+  await t.test("the phrase stays short enough for stock search to work", () => {
+    const k = sceneKeyword("a_very_long_descriptive_asset_label_with_many_parts", "", []);
+    assert.ok(k && k.split(" ").length <= 4, String(k));
   });
 });

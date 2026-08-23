@@ -5,6 +5,7 @@ import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
 import type { DeliveryPresetId } from "./deliverySpec";
+import type { ImageSource } from "./imageSourcing";
 import type { WhiteboardArtStyle } from "./artStyleSpec";
 
 const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
@@ -55,6 +56,13 @@ export interface VisualConfig {
    * narrated short those drafts already were.
    */
   deliveryPreset?: DeliveryPresetId;
+  /**
+   * Where a photo story's pictures come from. "mixed" is the default because a
+   * real research document is rarely all one thing: the pilot gaming-cafe
+   * document is roughly half stock-friendly and half abstract, and forcing
+   * either source across the whole video gets one half wrong.
+   */
+  imageSource?: ImageSource;
 }
 
 const DEFAULT_VISUAL_CONFIG: VisualConfig = {
@@ -64,6 +72,7 @@ const DEFAULT_VISUAL_CONFIG: VisualConfig = {
   platform: "general",
   artStyle: "bold_marker",
   deliveryPreset: "short_video",
+  imageSource: "mixed",
 };
 
 const LEGACY_STYLE_MAP: Record<string, StyleType> = {
