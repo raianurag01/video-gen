@@ -20,6 +20,14 @@ export interface MediaInfo {
   hasAudio: boolean;
   videoCodec: string | null;
   audioCodec: string | null;
+  /**
+   * Duration of the VIDEO stream specifically, which is not always the
+   * container's. A silent track generated at full length over a truncated
+   * picture reports a perfectly healthy `durationSeconds` while the video is a
+   * fraction of it — a real failure that passed every check until this existed.
+   * 0 when there is no video stream or the container does not say.
+   */
+  videoDurationSeconds: number;
   /** Container rotation metadata — a phone clip can be portrait despite a landscape frame. */
   rotationDegrees: number;
   sizeBytes: number;
@@ -106,6 +114,7 @@ export function probeMedia(filePath: string): MediaInfo {
     width: Number(video?.width ?? 0),
     height: Number(video?.height ?? 0),
     fps: parseFrameRate(video?.avg_frame_rate ?? video?.r_frame_rate),
+    videoDurationSeconds: Number(video?.duration ?? 0) || 0,
     hasAudio: !!audio,
     videoCodec: video?.codec_name ?? null,
     audioCodec: audio?.codec_name ?? null,

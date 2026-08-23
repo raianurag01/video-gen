@@ -88,3 +88,19 @@ export function spawnFfmpegPiped(args: string[], signal?: AbortSignal): {
     },
   };
 }
+
+/**
+ * Duration of a file's VIDEO stream, which is not always the container's.
+ * Returns 0 when there is no video stream or ffprobe cannot say.
+ */
+export function probeVideoStreamDuration(filePath: string): number {
+  try {
+    const res = spawnSync(FFPROBE, [
+      "-v", "error", "-select_streams", "v:0",
+      "-show_entries", "stream=duration", "-of", "csv=p=0", filePath,
+    ], { stdio: "pipe" });
+    return Number(res.stdout?.toString().trim()) || 0;
+  } catch {
+    return 0;
+  }
+}

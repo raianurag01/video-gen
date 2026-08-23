@@ -5,7 +5,7 @@ import { z } from "zod";
 import { validateVideoLayout } from "../test/layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
-import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration } from "../core/ffmpeg";
+import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
 import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
@@ -172,7 +172,8 @@ function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
 export function buildTransitionFilter(
   durations: number[],
   transitions: Array<{ type: string; duration: number } | null>,
-  audioOffsets: number[]
+  audioOffsets: number[],
+  fps = 30
 ): { filter: string; totalSeconds: number } {
   const n = durations.length;
   const parts: string[] = [];
@@ -190,29 +191,64 @@ export function buildTransitionFilter(
     type === "wipe" ? "wiperight" : type === "fade_black" ? "fadeblack" : "dissolve";
 
   // ── Video ────────────────────────────────────────────────────────────────
-  let vLabel = "0:v";
+  //
+  // Every input is re-based before it reaches xfade. This is not defensive
+  // boilerplate — without it the chain silently loses content. zoompan (which
+  // is how ken_burns is rendered) emits frames whose presentation timestamps do
+  // not start at zero on a common timebase, and xfade fed such a stream drops
+  // everything before the offset: two 2.3s and 2.6s chunks produced 79 frames
+  // where 146 were expected. settb pins a shared timebase, setpts re-bases each
+  // stream to zero, and fps guarantees the frame counts the offsets assume.
+  for (let i = 0; i < n; i++) {
+    parts.push(`[${i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps=${fps}[nv${i}]`);
+  }
+
+  let vLabel = "nv0";
   let cum = durations[0] ?? 0;
   const starts: number[] = [0];
 
   for (let i = 1; i < n; i++) {
     const ov = overlapAt(i - 1);
-    starts.push(cum - ov);
+    // The blend actually applied — a cut still costs one frame, and recording 0
+    // here would let the audio start a frame later than its picture on every
+    // cut, a drift that accumulates through the video.
+    const applied = ov <= 0.0005 ? 1 / fps : ov;
+    starts.push(cum - applied);
     if (ov <= 0.0005) {
-      // A hard cut still has to be an xfade of some kind, because the chain is
-      // one graph. A single frame is the shortest honest blend and reads as a
-      // cut; a zero-duration xfade is rejected by ffmpeg.
-      const tiny = 1 / 1000;
+      // A hard cut is a CONCAT, not a very short crossfade.
+      //
+      // The first attempt faked it as a 1ms xfade so the chain could be uniform.
+      // At 30fps that is three hundredths of a frame, and ffmpeg collapsed the
+      // whole chain: a six-segment render reported 17.22s in the container while
+      // the video stream held 109 frames — 3.6 seconds. Worse, the duration came
+      // from the silent audio track, so every duration check passed.
+      //
+      // Pairwise concat takes two inputs and yields one, exactly like xfade, so
+      // the chain stays uniform without inventing a blend that is shorter than a
+      // frame.
+      // ONE FRAME, not one millisecond and not a concat.
+      //
+      // 1ms was the first attempt: at 30fps that is three hundredths of a frame,
+      // and ffmpeg collapsed the whole chain — a six-segment render reported
+      // 17.22s in the container while the video stream held 109 frames. Worse,
+      // the duration came from the silent audio track, so every check passed.
+      //
+      // Pairwise `concat` was the second attempt and ffmpeg rejects it mid-chain
+      // (invalid argument) once xfade has changed the stream's timebase. A
+      // single-frame fade keeps the chain uniformly xfade, is above the
+      // sub-frame limit that broke the first attempt, and is invisible.
+      const frame = 1 / fps;
       const out = `v${i}`;
       parts.push(
-        `[${vLabel}][${i}:v]xfade=transition=fade:duration=${tiny.toFixed(3)}:offset=${Math.max(0, cum - tiny).toFixed(3)}[${out}]`
+        `[${vLabel}][nv${i}]xfade=transition=fade:duration=${frame.toFixed(4)}:offset=${Math.max(0, cum - frame).toFixed(4)}[${out}]`
       );
       vLabel = out;
-      cum = cum - tiny + durations[i];
+      cum = cum - frame + durations[i];
     } else {
       const out = `v${i}`;
       const t = transitions[i - 1]!;
       parts.push(
-        `[${vLabel}][${i}:v]xfade=transition=${xfadeName(t.type)}:duration=${ov.toFixed(3)}:offset=${(cum - ov).toFixed(3)}[${out}]`
+        `[${vLabel}][nv${i}]xfade=transition=${xfadeName(t.type)}:duration=${ov.toFixed(3)}:offset=${(cum - ov).toFixed(3)}[${out}]`
       );
       vLabel = out;
       cum = cum - ov + durations[i];
@@ -628,7 +664,7 @@ export class VideoRenderer {
     signal?: AbortSignal
   ): Promise<string> {
     const durations = scenePaths.map((p) => probeDuration(p));
-    const { filter } = buildTransitionFilter(durations, seams, audioOffsets);
+    const { filter, totalSeconds: expectedSeconds } = buildTransitionFilter(durations, seams, audioOffsets, preset.fps);
 
     const args: string[] = [];
     for (const p of scenePaths) args.push("-i", p);
@@ -644,7 +680,21 @@ export class VideoRenderer {
       "-c:a", "aac", "-b:a", "192k",
       finalResolved
     );
-    return spawnFfmpeg(args, signal);
+    const stderr = await spawnFfmpeg(args, signal);
+
+    // Assert on the VIDEO stream, not the container. A silent audio track
+    // generated at full length over a truncated picture reports a perfectly
+    // healthy container duration — which is exactly how a six-segment render
+    // shipped 3.6 seconds of video inside a 17.2 second file, passing every
+    // check on the way out.
+    const actual = probeVideoStreamDuration(finalResolved);
+    if (actual > 0 && Math.abs(actual - expectedSeconds) > 0.5) {
+      throw new Error(
+        `transition graph produced ${actual.toFixed(2)}s of video, expected ${expectedSeconds.toFixed(2)}s ` +
+        `— the filter chain dropped content`
+      );
+    }
+    return stderr;
   }
 
   private async concatScenesWithTransitions(

@@ -3,6 +3,7 @@ import path from "path";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
+import { probeMedia } from "./mediaProbe";
 
 const PEXELS_SEARCH = "https://api.pexels.com/videos/search";
 const PEXELS_PHOTO_SEARCH = "https://api.pexels.com/v1/search";
@@ -160,16 +161,22 @@ interface PexelsPhoto {
 }
 
 /**
- * Largest rendition that is not the uncompressed original.
+ * Which rendition to download.
  *
- * `original` can be a 40MB TIFF-grade JPEG; `large2x` is ~1920px on the long
- * edge, which still comfortably survives the 1.3-1.4x push the planner may
- * apply at 1080p. Downloading the original would cost minutes for no visible
- * gain.
+ * `original`, deliberately. The first guess here was `large2x` on the reasoning
+ * that it is "~1920px on the long edge" — it is not. Pexels fits large2x inside
+ * a 1880x1300 box, so a portrait photograph comes back 867x1300 however large
+ * the original was. Every photo the pipeline pulled was therefore too small for
+ * a 1080x1920 frame, and the planner correctly refused to move the camera on
+ * any of them.
+ *
+ * Originals are a few MB of JPEG, not the tens of MB the earlier comment
+ * feared, and the headroom is the whole point: a still that cannot be pushed
+ * cannot be given a Ken Burns move at all.
  */
 function pickPhotoUrl(src: Record<string, string> | undefined): string | null {
   if (!src) return null;
-  return src.large2x || src.large || src.original || src.medium || null;
+  return src.original || src.large2x || src.large || src.medium || null;
 }
 
 /** Ranker verdict. -1 means "none of these are right" — see rankPhotos. */
@@ -323,12 +330,21 @@ export async function fetchStockPhoto(
       if (!fs.existsSync(dest) || fs.statSync(dest).size === 0) return null;
     }
 
-    console.log(`[PEXELS PHOTO] "${keyword}" -> #${chosen.id} "${chosen.alt?.slice(0, 60) ?? ""}"`);
+    // Measured off the FILE, not taken from the API. Those disagree whenever a
+    // scaled rendition is downloaded, and reporting the original's dimensions
+    // for a smaller file tells the planner it has headroom it does not have —
+    // which is exactly how six 867x1300 downloads were mistaken for 4000px
+    // sources.
+    const actual = probeMedia(dest);
+    console.log(
+      `[PEXELS PHOTO] "${keyword}" -> #${chosen.id} ${actual.width}x${actual.height} ` +
+      `"${chosen.alt?.slice(0, 60) ?? ""}"`
+    );
     return {
       id: chosen.id,
       localPath: dest,
-      width: chosen.width,
-      height: chosen.height,
+      width: actual.width || chosen.width,
+      height: actual.height || chosen.height,
       alt: chosen.alt ?? "",
       photographer: chosen.photographer ?? "",
       sourceUrl: chosen.url,
