@@ -100,6 +100,11 @@
 
   const fxLayer = StageEffects.createLayer(document.getElementById('fx-layer'), data.effects || []);
 
+  // Scale the 1080x1920 design to whatever viewport the renderer opened. Before
+  // this, the "fast" preset's 720x1280 viewport rendered the layout 1.5x
+  // oversized and clipped.
+  StageCore.fitStage(document.getElementById("stage"));
+
   const stage = StageCore.init({
     onFrame: function (t, s) {
       fxLayer.frame(t, s.progress);

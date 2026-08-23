@@ -296,8 +296,75 @@
     return stage;
   }
 
+
+  // ── Fitting the stage to the real viewport ─────────────────────────────────
+  //
+  // All three stage pages are hand-authored at 1080x1920 — html, body and
+  // #stage all declare it, and roughly a hundred absolute pixel values sit
+  // underneath. That was fine while the only preset was 1080x1920, and wrong
+  // for every other one: the "fast" preview preset opens a 720x1280 viewport,
+  // so a layout built for 1080 wide was rendering 1.5x oversized and clipped.
+  //
+  // Rewriting a hundred values into relative units across three pages would be
+  // a large, risky edit that changes every layout. Scaling the finished stage
+  // is one transform and changes none of them. The design keeps its reference
+  // size and the browser does the arithmetic.
+  //
+  // A DIFFERENT ASPECT is a genuinely different problem, and this does not
+  // pretend to solve it: a 9:16 layout scaled into a 16:9 frame is correct in
+  // proportion but sits between empty side margins, because nothing here knows
+  // how a design should reflow. The margins are painted with the stage's own
+  // background so it reads as a deliberate frame rather than as a broken page,
+  // and a real widescreen layout is still design work per stage.
+  var REFERENCE = { width: 1080, height: 1920 };
+
+  function fitStage(el, reference) {
+    if (!el) return null;
+    var ref = reference || REFERENCE;
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    // Contain, never cover: overflowing would crop content that the layout
+    // validator has already confirmed sits inside the safe zone.
+    var scale = Math.min(vw / ref.width, vh / ref.height);
+
+    el.style.width = ref.width + "px";
+    el.style.height = ref.height + "px";
+    el.style.transformOrigin = "top left";
+    el.style.transform =
+      "translate(" + ((vw - ref.width * scale) / 2) + "px," +
+      ((vh - ref.height * scale) / 2) + "px) scale(" + scale + ")";
+
+    // The page itself must fill the viewport, or the stage background only
+    // covers the scaled box and the rest of the frame renders white.
+    document.documentElement.style.width = vw + "px";
+    document.documentElement.style.height = vh + "px";
+    document.body.style.width = vw + "px";
+    document.body.style.height = vh + "px";
+    document.body.style.overflow = "hidden";
+    document.body.style.margin = "0";
+
+    // Letterbox in black.
+    //
+    // Matching the stage's own background was tried first and does not work:
+    // #stage is transparent, and the colour a viewer sees comes from a child
+    // gradient, so sampling the root picked up the page's theme accent and
+    // produced bright yellow bars that read as a broken page.
+    //
+    // Black is what every video player does for an aspect mismatch, so it reads
+    // as deliberate letterboxing rather than as a fault. It is also honest:
+    // scaling cannot invent a widescreen layout, and pretending otherwise by
+    // tinting the bars would disguise that this still needs design work per
+    // stage. The photo-story path remains the real answer for 16:9.
+    document.body.style.background = "#000";
+    document.documentElement.style.background = "#000";
+
+    return scale;
+  }
+
   global.StageCore = {
     init: init,
+    fitStage: fitStage,
+    REFERENCE: REFERENCE,
     makeRng: makeRng,
     parseWordTimings: parseWordTimings,
     buildTimedWords: buildTimedWords,
