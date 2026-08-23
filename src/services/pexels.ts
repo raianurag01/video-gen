@@ -5,6 +5,7 @@ import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 
 const PEXELS_SEARCH = "https://api.pexels.com/videos/search";
+const PEXELS_PHOTO_SEARCH = "https://api.pexels.com/v1/search";
 
 // Lazy Gemini client (reads GEMINI_API_KEY after dotenv) — same lazy pattern
 // imageGen.ts uses. Used only to rank stock-clip candidates by relevance.
@@ -118,6 +119,164 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : null;
   } catch (err) {
     console.error("[PEXELS FETCH ERROR]:", (err as Error).message);
+    return null;
+  }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Photos.
+//
+// Same API key, different endpoint — and a better one to rank against. A Pexels
+// VIDEO carries no description at all, which is why fetchStockClip above has to
+// reverse-engineer a phrase out of the page URL slug. A Pexels PHOTO carries a
+// real `alt`, so relevance ranking here reads what the image actually shows
+// instead of guessing from a URL.
+//
+// Stills also suit the photo-story planner better than clips: a stock clip
+// arrives with someone else's camera move, pacing and cut points baked in, and
+// the planner exists precisely to make those decisions itself.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface StockPhoto {
+  /** Pexels photo id. The dedupe key — two scenes must never land the same one. */
+  id: number;
+  localPath: string;
+  width: number;
+  height: number;
+  alt: string;
+  photographer: string;
+  sourceUrl: string;
+}
+
+interface PexelsPhoto {
+  id: number;
+  width: number;
+  height: number;
+  url: string;
+  alt?: string;
+  photographer?: string;
+  src?: Record<string, string>;
+}
+
+/**
+ * Largest rendition that is not the uncompressed original.
+ *
+ * `original` can be a 40MB TIFF-grade JPEG; `large2x` is ~1920px on the long
+ * edge, which still comfortably survives the 1.3-1.4x push the planner may
+ * apply at 1080p. Downloading the original would cost minutes for no visible
+ * gain.
+ */
+function pickPhotoUrl(src: Record<string, string> | undefined): string | null {
+  if (!src) return null;
+  return src.large2x || src.large || src.original || src.medium || null;
+}
+
+/**
+ * Ranks candidates on their real `alt` descriptions.
+ *
+ * Returns 0 (Pexels' own top hit) on any failure — the same conservative
+ * fallback fetchStockClip uses, since a failed rank should degrade to "probably
+ * fine" rather than to no image at all.
+ */
+async function rankPhotos(
+  photos: PexelsPhoto[],
+  keyword: string,
+  sceneContext: string
+): Promise<number> {
+  if (photos.length <= 1) return 0;
+  const described = photos
+    .map((p, i) => `${i}: ${p.alt?.trim() || "(no description)"}`)
+    .join("\n");
+  try {
+    const response = await genai().models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: `A short-form video scene needs a still photograph.
+Scene intent: "${sceneContext}"
+Search keyword used: "${keyword}"
+
+Candidate photos (index: description):
+${described}
+
+Reply with ONLY the single index number (0-${photos.length - 1}) of the photo whose content best matches the scene intent. Just the number, nothing else.`,
+    });
+    const n = parseInt((response.text ?? "").replace(/[^0-9]/g, "").slice(0, 2), 10);
+    return Number.isInteger(n) && n >= 0 && n < photos.length ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Searches Pexels for a still matching `keyword` and downloads it.
+ *
+ * `excludeIds` is not optional in spirit. The keyword extractor is asked to keep
+ * keywords unique across scenes, but that is a soft instruction to a model —
+ * two scenes about the same subject will produce the same query and land the
+ * same photograph, and a photo-story that shows one picture twice reads as
+ * broken. Callers must thread the ids they have already taken.
+ *
+ * Returns null on any failure so callers can fall back to generation.
+ */
+export async function fetchStockPhoto(
+  keyword: string,
+  destDir: string,
+  opts?: { sceneContext?: string; excludeIds?: Set<number>; orientation?: "portrait" | "landscape" | "square" }
+): Promise<StockPhoto | null> {
+  const apiKey = process.env.PEXELS_API_KEY;
+  if (!apiKey) return null;
+
+  const exclude = opts?.excludeIds ?? new Set<number>();
+  if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
+
+  try {
+    // Over-fetch: some candidates will already be taken by earlier scenes, and
+    // asking for exactly one guarantees a collision on the second scene that
+    // shares a subject.
+    const orientation = opts?.orientation ?? "portrait";
+    const url = `${PEXELS_PHOTO_SEARCH}?query=${encodeURIComponent(keyword)}&per_page=15&orientation=${orientation}`;
+    const res = await fetch(url, { headers: { Authorization: apiKey } });
+    if (!res.ok) {
+      console.error("[PEXELS PHOTO SEARCH ERROR]:", res.status, await res.text());
+      return null;
+    }
+    const data = (await res.json()) as { photos?: PexelsPhoto[] };
+    const candidates = (data.photos ?? []).filter((p) => !exclude.has(p.id));
+    if (candidates.length === 0) return null;
+
+    const idx = opts?.sceneContext
+      ? await rankPhotos(candidates, keyword, opts.sceneContext)
+      : 0;
+    const chosen = candidates[idx] ?? candidates[0];
+    const link = pickPhotoUrl(chosen.src);
+    if (!link) return null;
+
+    // Named by photo id, not by keyword: the id is what makes the file unique
+    // and what the dedupe set is keyed on, and two different keywords can
+    // legitimately resolve to the same photograph.
+    const dest = path.join(destDir, `pexels_${chosen.id}.jpg`);
+    if (!fs.existsSync(dest) || fs.statSync(dest).size === 0) {
+      const dl = await fetch(link);
+      if (!dl.ok || !dl.body) return null;
+      await streamPipeline(
+        Readable.fromWeb(dl.body as import("node:stream/web").ReadableStream<Uint8Array>),
+        fs.createWriteStream(dest)
+      );
+      if (!fs.existsSync(dest) || fs.statSync(dest).size === 0) return null;
+    }
+
+    console.log(`[PEXELS PHOTO] "${keyword}" -> #${chosen.id} "${chosen.alt?.slice(0, 60) ?? ""}"`);
+    return {
+      id: chosen.id,
+      localPath: dest,
+      width: chosen.width,
+      height: chosen.height,
+      alt: chosen.alt ?? "",
+      photographer: chosen.photographer ?? "",
+      sourceUrl: chosen.url,
+    };
+  } catch (err) {
+    console.error("[PEXELS PHOTO FETCH ERROR]:", (err as Error).message);
     return null;
   }
 }
