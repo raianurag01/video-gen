@@ -4,6 +4,7 @@ import type { VideoJob } from "./queue";
 import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
+import type { DeliveryPresetId } from "./deliverySpec";
 import type { WhiteboardArtStyle } from "./artStyleSpec";
 
 const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
@@ -47,6 +48,13 @@ export interface VisualConfig {
   themeColors: string[];
   platform?: Platform;
   artStyle?: WhiteboardArtStyle;
+  /**
+   * Which file this draft becomes. Chosen BEFORE the script is written, because
+   * `audio: false` means no spoken lines get written at all — see deliverySpec.
+   * Absent on every draft that predates the field, which resolves to the
+   * narrated short those drafts already were.
+   */
+  deliveryPreset?: DeliveryPresetId;
 }
 
 const DEFAULT_VISUAL_CONFIG: VisualConfig = {
@@ -55,6 +63,7 @@ const DEFAULT_VISUAL_CONFIG: VisualConfig = {
   themeColors: ["#FFE31A", "#FFFFFF"],
   platform: "general",
   artStyle: "bold_marker",
+  deliveryPreset: "short_video",
 };
 
 const LEGACY_STYLE_MAP: Record<string, StyleType> = {

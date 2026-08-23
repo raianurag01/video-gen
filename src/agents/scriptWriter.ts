@@ -3,6 +3,7 @@ import type { ScriptDraft, StyleType } from "../pipeline/db";
 import { getActiveVariant } from "../pipeline/db";
 import { getStyleSpec, narratorModeForStyle, resolveStyleType, type NarratorMode } from "../pipeline/styleSpec";
 import { getPlatformSpec } from "../pipeline/platformSpec";
+import { getDeliveryTarget, scriptGuidance } from "../pipeline/deliverySpec";
 import { getRelevantLessons, formatLessonsBlock } from "../pipeline/agentMemory";
 import { callGemini } from "../core/geminiRetry";
 import { zodToGemini } from "../core/zodToGemini";
@@ -248,9 +249,11 @@ function buildSystemPrompt(
   variantId: string,
   cfg: { framework: string; wpm: number; instructions: string },
   styleType: StyleType,
-  platform?: string
+  platform?: string,
+  deliveryPreset?: string
 ): string {
   const spec = getStyleSpec(styleType);
+  const delivery = getDeliveryTarget(deliveryPreset);
   const [minScenes, maxScenes] = spec.sceneCountRange;
   const platformSpec = getPlatformSpec(platform);
   const [minSeconds, maxSeconds] = platformSpec.targetDurationRange;
@@ -265,7 +268,9 @@ Target platform: ${platformSpec.label}.
 - Use this duration window (not the raw scene-count range alone) to pick the nearest row in the word-count budget table above.
 
 ${spec.promptGuidance()}
-
+${delivery.audio ? "" : `
+${scriptGuidance(delivery)}
+`}
 ${CRAFT_GUIDANCE}
 
 ${formatLessonsBlock(getRelevantLessons({ styleType, framework: cfg.framework, platform: platformSpec.id, agent: "scriptWriter" }, 5))}
@@ -319,15 +324,16 @@ export class ScriptwriterAgent {
     research: ResearchPack | string,
     styleType?: string,
     platform?: string,
-    webContext?: WebContext | null
+    webContext?: WebContext | null,
+    deliveryPreset?: string
   ): Promise<{ topic: string; variants: Record<string, Script> }> {
     const resolvedStyle = resolveStyleType(styleType);
 
     // Use Promise.allSettled — partial success is better than total failure
     const results = await Promise.allSettled([
-      this.generateVariant("variant_1_suspense", VARIANT_PROMPTS.variant_1_suspense, research, resolvedStyle, platform, webContext),
-      this.generateVariant("variant_2_action", VARIANT_PROMPTS.variant_2_action, research, resolvedStyle, platform, webContext),
-      this.generateVariant("variant_3_interactive", VARIANT_PROMPTS.variant_3_interactive, research, resolvedStyle, platform, webContext),
+      this.generateVariant("variant_1_suspense", VARIANT_PROMPTS.variant_1_suspense, research, resolvedStyle, platform, webContext, deliveryPreset),
+      this.generateVariant("variant_2_action", VARIANT_PROMPTS.variant_2_action, research, resolvedStyle, platform, webContext, deliveryPreset),
+      this.generateVariant("variant_3_interactive", VARIANT_PROMPTS.variant_3_interactive, research, resolvedStyle, platform, webContext, deliveryPreset),
     ]);
 
     const variants: Record<string, Script> = {};
@@ -417,12 +423,13 @@ Rules:
     research: ResearchPack | string,
     styleType: StyleType,
     platform?: string,
-    webContext?: WebContext | null
+    webContext?: WebContext | null,
+    deliveryPreset?: string
   ): Promise<{ script: Script; topic: string }> {
     const narratorMode = narratorModeForStyle(styleType);
 
     const parsed = await callGemini<z.infer<typeof ScriptWithTopicSchema>>({
-      systemInstruction: buildSystemPrompt(variantId, cfg, styleType, platform),
+      systemInstruction: buildSystemPrompt(variantId, cfg, styleType, platform, deliveryPreset),
       contents: buildResearchContextBlock(research, webContext),
       responseSchema: SCRIPT_WITH_TOPIC_GEMINI,
     }, ScriptWithTopicSchema);

@@ -9,6 +9,7 @@ import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform } from "../../pipeline/platformSpec";
+import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
 import type { ResearchPack } from "../../agents/researcher/schemas";
@@ -73,7 +74,8 @@ async function researchThenGenerate(
   resolvedStyle: string,
   resolvedPlatform: string | undefined,
   draftId: string | undefined,
-  enableWebGrounding?: boolean
+  enableWebGrounding?: boolean,
+  deliveryPreset?: string
 ): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null }> {
   try {
     const researchResult = await researcher.run(
@@ -82,7 +84,7 @@ async function researchThenGenerate(
     );
     if (researchResult.status !== "failed" && researchResult.pack) {
       const { topic, variants } = await scriptwriter.generateVariants(
-        researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext
+        researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext, deliveryPreset
       );
       return { topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack };
     }
@@ -90,7 +92,7 @@ async function researchThenGenerate(
   } catch (err) {
     logger.warn({ error: (err as Error).message }, "ResearcherAgent threw — falling back to raw-text script generation");
   }
-  const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform);
+  const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform, null, deliveryPreset);
   return { topic, variants, researchPack: null };
 }
 
@@ -205,13 +207,14 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   // POST /api/jobs/research — Runs ResearcherAgent and generates ResearchPack + Script Brief
   router.post("/jobs/research", async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { sourceText, draftId, platform, styleType, audienceHint, enableWebGrounding } = req.body as {
+      const { sourceText, draftId, platform, styleType, audienceHint, enableWebGrounding, deliveryPreset } = req.body as {
         sourceText?: string;
         draftId?: string;
         platform?: string;
         styleType?: string;
         audienceHint?: string;
         enableWebGrounding?: boolean;
+        deliveryPreset?: string;
       };
 
       if (!sourceText || typeof sourceText !== "string" || !sourceText.trim()) {
@@ -221,6 +224,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
 
       const resolvedPlatform = resolvePlatform(platform);
       const resolvedStyle = resolveStyleType(styleType);
+      const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
 
       const researchResult = await researcher.run(
         {
@@ -248,7 +252,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         researchResult.pack,
         resolvedStyle,
         resolvedPlatform,
-        researchResult.webContext
+        researchResult.webContext,
+        resolvedDelivery
       );
       const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
 
@@ -261,7 +266,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack: researchResult.pack,
-          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
           audioStatus: "idle",
           audioPath: null,
           stylePlan: null,
@@ -292,8 +297,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   // POST /api/jobs/draft-script
   router.post("/jobs/draft-script", async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { researchText, draftId, styleType, platform, forceRedraft, enableWebGrounding } = req.body as {
-        researchText?: string; draftId?: string; styleType?: string; platform?: string; forceRedraft?: boolean; enableWebGrounding?: boolean;
+      const { researchText, draftId, styleType, platform, forceRedraft, enableWebGrounding, deliveryPreset } = req.body as {
+        researchText?: string; draftId?: string; styleType?: string; platform?: string; forceRedraft?: boolean; enableWebGrounding?: boolean; deliveryPreset?: string;
       };
       if (!researchText || typeof researchText !== "string" || !researchText.trim()) {
         res.status(400).json({ error: "researchText is required" });
@@ -308,8 +313,9 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
 
       const resolvedStyle = resolveStyleType(styleType);
       const resolvedPlatform = resolvePlatform(platform);
+      const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
       const { topic, variants, researchPack } = await researchThenGenerate(
-        researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, enableWebGrounding
+        researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, enableWebGrounding, resolvedDelivery
       );
       validateVariants(variants, resolvedStyle, resolvedPlatform);
 
@@ -319,7 +325,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack,
-          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
           audioStatus: "idle",
           audioPath: null,
           stylePlan: null,
@@ -394,7 +400,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           return;
         }
 
-        const { draftId, styleType, platform, forceRedraft, enableWebGrounding } = req.body as { draftId?: string; styleType?: string; platform?: string; forceRedraft?: string; enableWebGrounding?: string };
+        const { draftId, styleType, platform, forceRedraft, enableWebGrounding, deliveryPreset } = req.body as { draftId?: string; styleType?: string; platform?: string; forceRedraft?: string; enableWebGrounding?: string; deliveryPreset?: string };
         const wantsForceRedraft = forceRedraft === "true" || forceRedraft === "1";
         const wantsWebGrounding = enableWebGrounding === "true" || enableWebGrounding === "1";
         const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
@@ -426,8 +432,9 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
 
         const resolvedStyle = resolveStyleType(styleType);
         const resolvedPlatform = resolvePlatform(platform);
+        const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
         const { topic, variants, researchPack } = await researchThenGenerate(
-          researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, wantsWebGrounding
+          researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, wantsWebGrounding, resolvedDelivery
         );
         validateVariants(variants, resolvedStyle, resolvedPlatform);
 
@@ -436,7 +443,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
             topic,
             variants,
             researchPack,
-            visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform },
+            visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
             audioStatus: "idle",
             audioPath: null,
             stylePlan: null,

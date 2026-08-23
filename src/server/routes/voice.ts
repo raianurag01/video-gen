@@ -10,6 +10,7 @@ import { getElevenLabsClient } from "../../core/elevenlabs";
 import { mapWithConcurrency } from "../../core/concurrency";
 import { FFMPEG } from "../../core/ffmpeg";
 import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
+import { needsNarration } from "../../pipeline/deliverySpec";
 import { alignSceneTimings } from "../../pipeline/timingAligner";
 
 interface RouteDependencies {
@@ -124,6 +125,23 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
       const variant = draft.variants[variantId];
       if (!variant) {
         res.status(400).json({ error: `no variant '${variantId}' in draft` });
+        return;
+      }
+
+      // A silent delivery has no narration to synthesise — the script it was
+      // written from has no spoken lines in it. Report the draft as voice-ready
+      // rather than erroring: the caller's next step (render) is legitimately
+      // unblocked, and charging ElevenLabs for a track nothing will play is the
+      // actual failure to prevent here.
+      if (!needsNarration(draft.visualConfig.deliveryPreset)) {
+        deps.draftsDb.updateDraft(draftId, { audioStatus: "ready", audioPath: null, activeVariantId: variantId });
+        res.json({
+          success: true,
+          skipped: true,
+          reason: "this draft's delivery target has no narration",
+          audioStatus: "ready",
+          audioPath: null,
+        });
         return;
       }
 

@@ -287,6 +287,16 @@
               </select>
               <p class="mt-1 text-[10px] text-zinc-600">Shapes the script's target length and pacing to fit where it'll be watched.</p>
             </div>
+            <div class="mt-4">
+              <label for="delivery-select" class="block text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">What are you making</label>
+              <select id="delivery-select"
+                class="w-full bg-zinc-900/70 border border-zinc-700/80 rounded-xl px-3 py-2 text-sm text-zinc-200 focus:outline-none focus:ring-2 focus:ring-turmeric">
+                <option value="short_video">Short video — vertical, narrated</option>
+                <option value="fullscreen_video">Full-screen video — landscape, narrated</option>
+                <option value="silent_loop">Silent loop — no narration, loops as a page background</option>
+              </select>
+              <p id="delivery-note" class="mt-1 text-[10px] text-zinc-600">Asked before the script, because a silent loop is written completely differently — on-screen text only, no spoken lines.</p>
+            </div>
             <label class="mt-4 flex items-start gap-2.5 cursor-pointer select-none">
               <input id="web-grounding-toggle" type="checkbox" class="mt-0.5 w-4 h-4 rounded accent-turmeric bg-zinc-900 border-zinc-700" />
               <span>
@@ -1180,6 +1190,21 @@
   const platformSelect = document.getElementById('platform-select');
   platformSelect.addEventListener('change', () => { vsConfig.platform = platformSelect.value; });
 
+  const deliverySelect = document.getElementById('delivery-select');
+  const deliveryNote = document.getElementById('delivery-note');
+  // Silent deliveries skip the whole voice step, so say that here rather than
+  // letting the user discover it when step 4 vanishes on them.
+  function syncDeliveryNote() {
+    if (!deliveryNote) return;
+    deliveryNote.textContent = vsConfig.deliveryPreset === 'silent_loop'
+      ? 'No narration is written or generated, and the voice step is skipped. On-screen text carries the message.'
+      : "Asked before the script, because a silent loop is written completely differently — on-screen text only, no spoken lines.";
+  }
+  deliverySelect.addEventListener('change', () => {
+    vsConfig.deliveryPreset = deliverySelect.value;
+    syncDeliveryNote();
+  });
+
   const artstyleSelect = document.getElementById('artstyle-select');
   if (artstyleSelect) artstyleSelect.addEventListener('change', () => { vsConfig.artStyle = artstyleSelect.value; });
 
@@ -1215,6 +1240,7 @@
         fd.append('file', pendingFile);
         fd.append('styleType', vsConfig.styleType);
         fd.append('platform', vsConfig.platform);
+        fd.append('deliveryPreset', vsConfig.deliveryPreset);
         fd.append('enableWebGrounding', String(wantsWebGrounding));
         const res = await fetch('/api/jobs/upload-research', { method: 'POST', body: fd });
         data = await res.json();
@@ -1222,7 +1248,7 @@
       } else {
         const res = await fetch('/api/jobs/draft-script', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ researchText: text, styleType: vsConfig.styleType, platform: vsConfig.platform, enableWebGrounding: wantsWebGrounding }),
+          body: JSON.stringify({ researchText: text, styleType: vsConfig.styleType, platform: vsConfig.platform, deliveryPreset: vsConfig.deliveryPreset, enableWebGrounding: wantsWebGrounding }),
         });
         data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
@@ -1256,7 +1282,7 @@
       const researchText = (draftData && draftData.topic) || ideaInput.value.trim();
       const res = await fetch('/api/jobs/draft-script', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ researchText, draftId, styleType: style, platform: vsConfig.platform, forceRedraft: true }),
+        body: JSON.stringify({ researchText, draftId, styleType: style, platform: vsConfig.platform, deliveryPreset: vsConfig.deliveryPreset, forceRedraft: true }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
@@ -1727,7 +1753,7 @@
   ];
 
   let activeThemeColors = ['#2A2312', '#FFBE0B']; // Combo 07 flagship default
-  let vsConfig = { styleType: 'typography', avatarId: null, themeColors: activeThemeColors, platform: 'general', artStyle: 'bold_marker' };
+  let vsConfig = { styleType: 'typography', avatarId: null, themeColors: activeThemeColors, platform: 'general', artStyle: 'bold_marker', deliveryPreset: 'short_video' };
 
   // ── Guided stepper ─────────────────────────────────────────────────────────
   const STYLE_META = {
@@ -1800,6 +1826,11 @@
     if (d && d.visualConfig && d.visualConfig.platform) {
       vsConfig.platform = d.visualConfig.platform;
       if (platformSelect) platformSelect.value = d.visualConfig.platform;
+    }
+    if (d && d.visualConfig && d.visualConfig.deliveryPreset) {
+      vsConfig.deliveryPreset = d.visualConfig.deliveryPreset;
+      if (deliverySelect) deliverySelect.value = d.visualConfig.deliveryPreset;
+      syncDeliveryNote();
     }
     if (d && d.visualConfig && d.visualConfig.artStyle) {
       vsConfig.artStyle = d.visualConfig.artStyle;
