@@ -6,9 +6,9 @@ import { validateVideoLayout } from "../test/layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
 import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration } from "../core/ffmpeg";
-import { extractSourceSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
+import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
-import type { SourceSegment } from "../pipeline/timeline";
+import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
 
 export interface NarratedLine {
   sceneId: number;
@@ -276,7 +276,18 @@ export class VideoRenderer {
 
     for (const unit of toRender) {
       if (ctx.signal?.aborted) throw new Error("Render aborted");
-      if (unit.kind === "source") {
+      if (unit.kind === "image") {
+        // Must be checked before the generated branch. An image is not a stage
+        // scene and has no narration to drive it — falling through to
+        // renderGenerated would ask the browser to render a scene id that does
+        // not exist in the script.
+        await renderImageSegment({
+          segment: unit.segment as ImageSegment,
+          outputPath: unit.chunkPath,
+          preset: ctx.preset,
+          signal: ctx.signal,
+        });
+      } else if (unit.kind === "source") {
         // Lane C: imported footage that carries motion graphics has to be
         // composited in the browser, because a filter graph cannot lay out
         // typography. Footage with no graphics keeps the cheap ffmpeg path.
@@ -328,7 +339,7 @@ export class VideoRenderer {
     // and SAR, which a stream-copy concat cannot survive. Only pay for the
     // re-encode when the timeline actually mixes the two — an all-generated
     // timeline keeps exactly the cheap path it has today.
-    const isMixed = plan.some((u) => u.kind === "source") && plan.some((u) => u.kind === "generated");
+    const isMixed = plan.some((u) => u.kind !== "generated") && plan.some((u) => u.kind === "generated");
     const chunkPaths: string[] = [];
     for (const unit of plan) {
       if (isMixed && unit.kind === "generated") {

@@ -184,7 +184,7 @@ test("split re-homes effects (regression)", async (t) => {
     const after = applyOps(before, [{ op: "split", segmentId: "a", at: 5 }]);
     for (const e of after.effects) {
       const seg = after.segments.find((s) => s.id === e.target)!;
-      const dur = seg.kind === "generated" ? seg.durationSeconds : seg.outPoint - seg.inPoint;
+      const dur = seg.kind === "source" ? seg.outPoint - seg.inPoint : seg.durationSeconds;
       assert.ok(e.at <= dur, `effect at ${e.at} orphaned on a ${dur}s segment`);
     }
   });

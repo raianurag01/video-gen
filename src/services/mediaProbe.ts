@@ -23,6 +23,36 @@ export interface MediaInfo {
   /** Container rotation metadata — a phone clip can be portrait despite a landscape frame. */
   rotationDegrees: number;
   sizeBytes: number;
+  /** A still, not footage. Decided by codec, not by file extension. */
+  isImage: boolean;
+  /**
+   * EXIF orientation (1-8), 1 meaning upright. Phone cameras record the sensor
+   * frame and store the intended rotation here rather than rotating the pixels,
+   * and ffmpeg does NOT apply it when decoding a still — so anything that skips
+   * this renders half a camera roll sideways.
+   */
+  exifOrientation: number;
+}
+
+/** Still-image codecs ffprobe reports in a video stream slot. */
+const IMAGE_CODECS = new Set(["mjpeg", "png", "webp", "bmp", "gif", "tiff", "jpeg2000", "apng"]);
+
+/**
+ * EXIF orientation -> the ffmpeg filter that undoes it. Values 2/4/5/7 are the
+ * mirrored cases; they are rare from a camera but common from screenshots and
+ * some editors, so they are handled rather than silently left flipped.
+ */
+export function exifTransposeFilter(orientation: number): string | null {
+  switch (orientation) {
+    case 2: return "hflip";
+    case 3: return "transpose=1,transpose=1";
+    case 4: return "vflip";
+    case 5: return "transpose=0";
+    case 6: return "transpose=1";
+    case 7: return "transpose=3";
+    case 8: return "transpose=2";
+    default: return null;
+  }
 }
 
 function ffprobeJson(filePath: string): any {
@@ -58,6 +88,19 @@ export function probeMedia(filePath: string): MediaInfo {
   const rotateTag = video?.tags?.rotate ?? video?.side_data_list?.find((d: any) => d.rotation)?.rotation;
   if (rotateTag !== undefined) rotation = ((Number(rotateTag) % 360) + 360) % 360;
 
+  const codec: string = video?.codec_name ?? "";
+  // A single-frame video stream in one of the still codecs. Extension is not
+  // consulted: a .png that is really an animated APNG is footage, and a
+  // mis-named .dat that decodes as mjpeg is a photo.
+  const isImage = IMAGE_CODECS.has(codec) && Number(video?.nb_frames ?? 1) <= 1;
+
+  const orientationTag =
+    video?.tags?.Orientation ?? video?.tags?.orientation ??
+    data.format?.tags?.Orientation ?? data.format?.tags?.orientation;
+  const exifOrientation = Number(orientationTag) >= 1 && Number(orientationTag) <= 8
+    ? Number(orientationTag)
+    : 1;
+
   return {
     durationSeconds: Number(data.format?.duration ?? 0) || 0,
     width: Number(video?.width ?? 0),
@@ -68,6 +111,8 @@ export function probeMedia(filePath: string): MediaInfo {
     audioCodec: audio?.codec_name ?? null,
     rotationDegrees: rotation,
     sizeBytes: fs.statSync(resolved).size,
+    isImage,
+    exifOrientation,
   };
 }
 

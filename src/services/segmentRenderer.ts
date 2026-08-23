@@ -1,9 +1,9 @@
 import fs from "fs";
 import path from "path";
 import { spawnFfmpeg } from "../core/ffmpeg";
-import type { SourceSegment } from "../pipeline/timeline";
+import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
 import type { RenderPresetKey } from "../pipeline/timelineCompiler";
-import { probeMedia } from "./mediaProbe";
+import { exifTransposeFilter, probeMedia } from "./mediaProbe";
 import { getEffectDef, type EffectCtx } from "../pipeline/effects/registry";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -113,6 +113,111 @@ export async function extractSourceSegment(opts: ExtractOptions): Promise<void> 
 
   if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
     throw new Error(`source segment '${segment.id}' produced an empty chunk`);
+  }
+}
+
+/**
+ * How a still fills a frame it does not match.
+ *
+ * `blur-pad` is the default because portrait photos on a landscape canvas are
+ * the common case, and the alternatives are both worse there: `cover` crops to
+ * fill and decapitates people, `contain` leaves flat black bars over most of
+ * the frame. A blurred, darkened copy of the photo itself fills the gap without
+ * inventing content or discarding any.
+ */
+export function buildImageFilter(
+  fit: ImageSegment["fit"],
+  preset: RenderPresetKey,
+  exifOrientation = 1
+): string {
+  const { width: w, height: h, fps } = preset;
+  const tail = ["setsar=1", `fps=${fps}`, "format=yuv420p"].join(",");
+  // Must come FIRST. Every scale/crop below reasons about the frame's width and
+  // height, and an un-rotated portrait photo reports them the wrong way round.
+  const rotate = exifTransposeFilter(exifOrientation);
+  const head = rotate ? `${rotate},` : "";
+
+  if (fit === "cover") {
+    return head + [
+      `scale=${w}:${h}:force_original_aspect_ratio=increase`,
+      `crop=${w}:${h}`,
+      tail,
+    ].join(",");
+  }
+  if (fit === "contain") {
+    return head + [
+      `scale=${w}:${h}:force_original_aspect_ratio=decrease`,
+      `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black`,
+      tail,
+    ].join(",");
+  }
+  // blur-pad: one split, one branch blown up and blurred as the backdrop, the
+  // other fitted whole on top of it.
+  return (
+    head +
+    `split=2[bg][fg];` +
+    `[bg]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},` +
+    `boxblur=luma_radius=40:luma_power=2,eq=brightness=-0.12[bgb];` +
+    `[fg]scale=${w}:${h}:force_original_aspect_ratio=decrease[fgs];` +
+    `[bgb][fgs]overlay=(W-w)/2:(H-h)/2,${tail}`
+  );
+}
+
+export interface RenderImageOptions {
+  segment: ImageSegment;
+  outputPath: string;
+  preset: RenderPresetKey;
+  signal?: AbortSignal;
+}
+
+/**
+ * Turns a still into a chunk of the canonical spec.
+ *
+ * A silent audio track is generated unconditionally. An image has no audio of
+ * its own, and a concat where some inputs carry an audio stream and others do
+ * not desynchronises everything after the gap — the same trap
+ * extractSourceSegment guards against for footage with no sound.
+ */
+export async function renderImageSegment(opts: RenderImageOptions): Promise<void> {
+  const { segment, outputPath, preset, signal } = opts;
+  const srcPath = path.resolve(segment.srcPath);
+  if (!fs.existsSync(srcPath)) {
+    throw new Error(`image segment file not found: ${srcPath}`);
+  }
+  const duration = segment.durationSeconds;
+  if (duration <= 0) {
+    throw new Error(`image segment '${segment.id}' has non-positive duration (${duration}s)`);
+  }
+
+  const outDir = path.dirname(outputPath);
+  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
+
+  const args: string[] = [
+    "-y",
+    // -loop 1 turns the still into an endless video stream; -t bounds it. Both
+    // belong to the INPUT, so they precede -i.
+    "-loop", "1",
+    "-t", duration.toFixed(3),
+    "-i", srcPath,
+    "-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`,
+    "-vf", buildImageFilter(segment.fit, preset, probeMedia(srcPath).exifOrientation),
+    "-c:v", "libx264",
+    "-preset", preset.ffmpegPreset,
+    "-crf", String(preset.crf),
+    "-c:a", "aac",
+    "-b:a", AUDIO_BITRATE,
+    "-ar", String(AUDIO_RATE),
+    "-ac", String(AUDIO_CHANNELS),
+    "-map", "0:v:0",
+    "-map", "1:a:0",
+    "-shortest",
+    outputPath,
+  ];
+
+  await spawnFfmpeg(args, signal);
+
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+    throw new Error(`image segment '${segment.id}' produced an empty chunk`);
   }
 }
 

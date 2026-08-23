@@ -30,7 +30,7 @@ import { reframeVideo, centerDetector, geminiVisionDetector } from "../../servic
 export const MEDIA_UPLOAD_DIR = path.resolve(__dirname, "../../../uploads/media");
 export const MEDIA_DERIVED_DIR = path.resolve(__dirname, "../../../uploads/media/derived");
 
-const ALLOWED_EXT = /\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|aac)$/i;
+const ALLOWED_EXT = /\.(mp4|mov|webm|mkv|m4v|avi|mp3|wav|m4a|aac|jpg|jpeg|png|webp|bmp|tiff?|heic|heif)$/i;
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 
 const upload = multer({

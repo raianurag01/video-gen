@@ -53,9 +53,35 @@ export const GeneratedSegmentSchema = BaseSegment.extend({
   durationSeconds: z.number().min(0),
 });
 
+/**
+ * A still. Neither of the other two kinds can hold one: `source` derives its
+ * length from real media duration and `generated` is a stage scene. An image
+ * has no intrinsic duration at all — how long it stays on screen is an
+ * editorial decision, which is exactly why it needs its own kind rather than a
+ * `source` segment with a fake `srcDuration`.
+ */
+export const ImageSegmentSchema = BaseSegment.extend({
+  kind: z.literal("image"),
+  srcPath: z.string().min(1),
+  durationSeconds: z.number().min(0),
+  /**
+   * How the still fills a frame it does not match.
+   *   cover    — fill and crop (loses edges)
+   *   contain  — fit inside, pillar/letterbox with flat bars
+   *   blur-pad — fit inside, fill the bars with a blurred copy of itself
+   * blur-pad is the default for a reason: portrait photos on a landscape canvas
+   * are the common case, and a crop that fills the frame decapitates people.
+   */
+  fit: z.enum(["cover", "contain", "blur-pad"]).default("blur-pad"),
+  /** Pixel dimensions of the file, when probed. Bounds how far a push can go. */
+  srcWidth: z.number().int().min(1).optional(),
+  srcHeight: z.number().int().min(1).optional(),
+});
+
 export const SegmentSchema = z.discriminatedUnion("kind", [
   SourceSegmentSchema,
   GeneratedSegmentSchema,
+  ImageSegmentSchema,
 ]);
 
 // Insert accepts a segment whose id we will mint — a discriminated union has no
@@ -63,10 +89,12 @@ export const SegmentSchema = z.discriminatedUnion("kind", [
 export const SegmentInputSchema = z.discriminatedUnion("kind", [
   SourceSegmentSchema.partial({ id: true }),
   GeneratedSegmentSchema.partial({ id: true }),
+  ImageSegmentSchema.partial({ id: true }),
 ]);
 
 export type SourceSegment = z.infer<typeof SourceSegmentSchema>;
 export type GeneratedSegment = z.infer<typeof GeneratedSegmentSchema>;
+export type ImageSegment = z.infer<typeof ImageSegmentSchema>;
 export type Segment = z.infer<typeof SegmentSchema>;
 
 // ── Effects ─────────────────────────────────────────────────────────────────
@@ -306,7 +334,22 @@ export function applyOps(timeline: Timeline, ops: Op[]): Timeline {
         const idx = indexOfSegment(tl, op.segmentId);
         if (idx === -1) fail(`no segment '${op.segmentId}'`);
         const seg = tl.segments[idx];
-        if (seg.kind !== "source") fail("only source segments can be trimmed");
+
+        // A still has no in/out points to move — there is no underlying media
+        // to slide a window over. Trimming one means changing how long it stays
+        // on screen, so inPoint..outPoint is read as the new duration. Rejecting
+        // trim on an image instead would force callers into a delete+insert
+        // dance to change a number the segment already carries.
+        if (seg.kind === "image") {
+          const inPoint = op.inPoint ?? 0;
+          const outPoint = op.outPoint ?? seg.durationSeconds;
+          if (inPoint < -EPS) fail(`inPoint ${inPoint} is negative`);
+          if (outPoint <= inPoint + EPS) fail(`outPoint ${outPoint} must exceed inPoint ${inPoint}`);
+          tl.segments[idx] = { ...seg, durationSeconds: outPoint - inPoint };
+          break;
+        }
+
+        if (seg.kind !== "source") fail("only source and image segments can be trimmed");
         const src = seg as SourceSegment;
         const inPoint = op.inPoint ?? src.inPoint;
         const outPoint = op.outPoint ?? src.outPoint;

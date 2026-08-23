@@ -19,7 +19,7 @@ import { z } from "zod";
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type EffectLane = "ffmpeg" | "stage";
-export type SegmentKind = "source" | "generated";
+export type SegmentKind = "source" | "generated" | "image";
 
 export const EasingSchema = z.enum(["linear", "ease-in", "ease-out", "ease-in-out"]);
 export type Easing = z.infer<typeof EasingSchema>;
@@ -171,7 +171,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
   def({
     type: "zoom_punch",
     lane: "ffmpeg",
-    appliesTo: ["source", "generated"],
+    appliesTo: ["source", "generated", "image"],
     params: ZoomPunchParams,
     defaultDuration: 0.4,
     zIndex: 0,
@@ -186,7 +186,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
   def({
     type: "ken_burns",
     lane: "ffmpeg",
-    appliesTo: ["source", "generated"],
+    appliesTo: ["source", "generated", "image"],
     params: KenBurnsParams,
     defaultDuration: 4,
     zIndex: 0,
@@ -205,7 +205,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
   def({
     type: "desaturate",
     lane: "ffmpeg",
-    appliesTo: ["source", "generated"],
+    appliesTo: ["source", "generated", "image"],
     params: DesaturateParams,
     defaultDuration: 1,
     zIndex: 0,
@@ -215,7 +215,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
   def({
     type: "vignette",
     lane: "ffmpeg",
-    appliesTo: ["source", "generated"],
+    appliesTo: ["source", "generated", "image"],
     params: VignetteParams,
     defaultDuration: 1,
     zIndex: 0,
@@ -226,7 +226,7 @@ export const EFFECT_DEFS: Array<EffectDef<any>> = [
   def({
     type: "grade",
     lane: "ffmpeg",
-    appliesTo: ["source", "generated"],
+    appliesTo: ["source", "generated", "image"],
     params: GradeParams,
     defaultDuration: 1,
     zIndex: 0,
