@@ -9,7 +9,21 @@ import { callGemini } from "../core/geminiRetry";
 import { z } from "zod";
 import { zodToGemini } from "../core/zodToGemini";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
+/**
+ * Where agent memory lives.
+ *
+ * Overridable because it was not, and that had teeth: the test suite recorded
+ * lessons into the REAL store, and those rows are then injected verbatim into
+ * every scriptWriter prompt. A test fixture reaching a production prompt is a
+ * worse outcome than a failing test.
+ *
+ * The default path (src/test/app.db) is a historical oddity worth moving, but
+ * moving it silently would orphan whatever a running install has already
+ * learned, so it stays until there is a migration to go with it.
+ */
+const DB_FILE = process.env.AGENT_MEMORY_DB
+  ? path.resolve(process.env.AGENT_MEMORY_DB)
+  : path.resolve(__dirname, "../../src/test/app.db");
 
 // Ensure data directory exists
 const dbDir = path.dirname(DB_FILE);
@@ -381,4 +395,53 @@ export function getRelevantLessons(filter: LessonFilter, limit: number): string[
 export function formatLessonsBlock(lessons: string[]): string {
   if (!lessons.length) return "";
   return `\nLessons from past corrections (apply where relevant; do not force):\n${lessons.map((l) => `- ${l}`).join("\n")}`;
+}
+
+
+/**
+ * Records lessons, skipping any whose rule is already stored.
+ *
+ * recordLesson() inserts unconditionally, which is right for a human writing a
+ * note and wrong for an automated pass: the same build runs again, distils the
+ * same rule, and the table grows a duplicate every time. Since every agent
+ * injects its top-ranked lessons into every prompt, duplicates do not just
+ * waste rows — they crowd out other rules and get the same advice repeated
+ * three times in one system prompt.
+ *
+ * Matching is on the rule TEXT, normalised for whitespace and case. Rule text
+ * is generated from fixed templates, so exact-match dedupe is sufficient here;
+ * two genuinely different rules will not collide.
+ *
+ * Returns the entries actually written.
+ */
+export function recordLessonsOnce(
+  drafts: Array<{
+    rule: string;
+    feedbackText: string;
+    agent: MemoryAgent;
+    confidence?: number;
+    specificity?: MemorySpecificity;
+  }>
+): MemoryEntry[] {
+  if (drafts.length === 0) return [];
+
+  const normalise = (r: string) => r.replace(/\s+/g, " ").trim().toLowerCase();
+  const existing = new Set(memoryDb.all().map((e) => normalise(e.rule)));
+
+  const written: MemoryEntry[] = [];
+  for (const d of drafts) {
+    const key = normalise(d.rule);
+    if (existing.has(key)) continue;
+    existing.add(key);
+    written.push(
+      recordLesson({
+        rule: d.rule,
+        feedbackText: d.feedbackText,
+        scope: { agents: [d.agent] },
+        confidence: d.confidence,
+        specificity: d.specificity,
+      })
+    );
+  }
+  return written;
 }

@@ -7,6 +7,9 @@ import { planSceneSourcing, sourcingSummary, type ImageSource } from "../pipelin
 import { buildPhotoStory, type Beat, type SourceImage, type Timing } from "../pipeline/photoStory";
 import { planShotMatchOps, type ShotStats } from "../pipeline/shotMatch";
 import type { Op } from "../pipeline/timeline";
+import { distillBuildLessons, type BuildObservation } from "../pipeline/lessons";
+import { recordLessonsOnce } from "../pipeline/agentMemory";
+import { maxZoomFor } from "../pipeline/photoStory";
 
 // The impure half of the photo story: acquiring pictures and measuring things.
 //
@@ -45,6 +48,8 @@ export interface BuildResult {
   warnings: string[];
   totalSeconds: number;
   counts: { stock: number; generated: number; failed: number; graded: number };
+  /** Rules written to agent memory by this build. Usually empty. */
+  lessons: string[];
 }
 
 /**
@@ -82,6 +87,10 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   const report: string[] = [];
   const warnings: string[] = [];
   const counts = { stock: 0, generated: 0, failed: 0, graded: 0 };
+  // What this build noticed a MODEL get wrong. Deterministic outcomes — the
+  // sensitivity gate, a cache hit — are not observations; they are the code
+  // working, and recording them would be writing down our own configuration.
+  const observations: BuildObservation[] = [];
   if (gate.gated > 0) {
     report.push(
       `${gate.gated} of ${gate.total} scenes routed away from stock (${gate.domains.join(", ")}) — ` +
@@ -101,6 +110,10 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     // An empty keyword means the scene named nothing photographable — a
     // presenter reaction, or a label made only of production vocabulary.
     // Searching for it would return a confident, unrelated photograph.
+    if (route.source === "pexels" && scene.keyword.trim().length === 0) {
+      observations.push({ kind: "unsearchable_asset_label", subject: scene.text.slice(0, 60) });
+    }
+
     if (route.source === "pexels" && scene.keyword.trim().length > 0) {
       const photo = await fetchStockPhoto(scene.keyword, dir, {
         sceneContext: scene.text,
@@ -116,6 +129,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
         // The ranker rejected every candidate, which is a routing decision and
         // not an error: nothing in the library shows this subject, so generate.
         how = "stock rejected, generated instead";
+        observations.push({ kind: "stock_rejected", subject: scene.keyword });
       }
     }
 
@@ -129,6 +143,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
 
     if (!file) {
       counts.failed++;
+      observations.push({ kind: "generation_failed", subject: scene.keyword || scene.text.slice(0, 60) });
       warnings.push(`scene ${scene.sceneId}: no image could be sourced or generated`);
       images.push(null);
       report.push(`scene ${scene.sceneId} "${scene.keyword}" — FAILED`);
@@ -136,6 +151,12 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     }
 
     const m = probeMedia(file);
+    // Only for images WE generated. A stock photo being small is the library's
+    // doing and nothing a prompt can change.
+    if (counts.generated > 0 && how.includes("generated") &&
+        maxZoomFor({ path: file, width: m.width, height: m.height }, opts.canvas) <= 1.02) {
+      observations.push({ kind: "undersized_generation", subject: `${m.width}x${m.height}` });
+    }
     images.push({ path: file, width: m.width, height: m.height });
     report.push(`scene ${scene.sceneId} "${scene.keyword}" — ${how} (${m.width}x${m.height})`);
   }
@@ -145,7 +166,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   const usable = images.filter((i): i is SourceImage => i !== null);
   const usableIdx = images.map((i, k) => (i ? k : -1)).filter((k) => k >= 0);
   if (usable.length === 0) {
-    return { ops: [], report, warnings: [...warnings, "no usable images"], totalSeconds: 0, counts };
+    return { ops: [], report, warnings: [...warnings, "no usable images"], totalSeconds: 0, counts, lessons: [] };
   }
 
   // Timing: real audio when it exists, fixed otherwise.
@@ -181,11 +202,20 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     report.push(`${gradeOps.length} of ${stats.length} shots colour-matched to the set`);
   }
 
+  // Closing the loop. Four agents have been injecting getRelevantLessons() into
+  // their prompts since before this existed, reading from a table nothing ever
+  // wrote to.
+  const lessons = recordLessonsOnce(distillBuildLessons(observations));
+  if (lessons.length) {
+    report.push(`learned ${lessons.length} rule(s) for future drafts`);
+  }
+
   return {
     ops: [...plan.ops, ...gradeOps],
     report,
     warnings,
     totalSeconds: plan.totalSeconds,
     counts,
+    lessons: lessons.map((l) => l.rule),
   };
 }
