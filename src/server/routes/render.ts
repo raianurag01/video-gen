@@ -365,6 +365,13 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         transitionsIn: timeline.segments.map((seg) =>
           seg.kind === "generated" ? sceneById.get(seg.sceneId)?.transitionIn : "cut"
         ),
+        // One entry per seam, in order. Where the timeline declares nothing the
+        // entry is null and the legacy scene-derived value above is used, so an
+        // untouched draft renders exactly as it did before transitions existed.
+        transitions: timeline.segments.slice(0, -1).map((seg) => {
+          const tr = timeline.transitions?.find((x) => x.from === seg.id);
+          return tr ? { type: tr.type, duration: tr.duration } : null;
+        }),
         renderGenerated: async (unit, outputPath) => {
           const seg = unit.segment;
           if (seg.kind !== "generated") throw new Error("renderGenerated called for a source segment");

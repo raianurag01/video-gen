@@ -313,7 +313,7 @@ export function createMediaRoutes(): Router {
         });
       }
 
-      const timeline: Timeline = { version: 1, segments, effects: [] };
+      const timeline: Timeline = { version: 1, segments, effects: [], transitions: [] };
       res.json({
         timeline,
         durationSeconds: Number(

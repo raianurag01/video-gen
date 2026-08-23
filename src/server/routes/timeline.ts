@@ -58,7 +58,7 @@ export function compileTimelineFromDraft(draftsDb: DraftsDB, draftId: string): T
     };
   });
 
-  return { version: 1, segments, effects: [] };
+  return { version: 1, segments, effects: [], transitions: [] };
 }
 
 export function createTimelineRoutes(deps: RouteDependencies): Router {

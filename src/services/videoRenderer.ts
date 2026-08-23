@@ -146,6 +146,93 @@ function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
  * overlap, and overlap at the seam is exactly what a split edit IS. A limiter
  * catches the resulting peaks instead.
  */
+/**
+ * One graph for BOTH crossfades and split-edit audio offsets.
+ *
+ * These used to be mutually exclusive paths, and the comment claiming a split
+ * edit "takes precedence" was documenting a silent quality loss: a timeline
+ * carrying a J-cut and a dissolve rendered the J-cut and dropped the dissolve
+ * with no warning. They are not competing features — a scene can plainly have
+ * both — so they are compiled together.
+ *
+ * Video: chained xfade, each one starting `overlap` before the running end, so
+ * the total shortens by exactly the sum of the overlaps. That subtraction is
+ * the same one `timelineDuration()` performs, which is what finally makes the
+ * model and the file agree.
+ *
+ * Audio: each track is delayed to its own segment start and mixed, exactly as
+ * the split-edit graph already did. Audio starts are computed against the
+ * OVERLAPPED video timeline, or every track after the first dissolve would sit
+ * late by the accumulated blend.
+ *
+ * `normalize=0` on the mix is deliberate and predates this: normalising ducks
+ * both tracks precisely where the overlap lives, which is the one place a
+ * crossfade must not dip.
+ */
+export function buildTransitionFilter(
+  durations: number[],
+  transitions: Array<{ type: string; duration: number } | null>,
+  audioOffsets: number[]
+): { filter: string; totalSeconds: number } {
+  const n = durations.length;
+  const parts: string[] = [];
+
+  const overlapAt = (i: number): number => {
+    const t = transitions[i];
+    if (!t || t.type === "cut") return 0;
+    // Never let a blend eat more than 40% of either neighbour — the same bound
+    // applyOps enforces, repeated here because this function is also reachable
+    // from the legacy scene path, which has no schema behind it.
+    return Math.max(0, Math.min(t.duration, durations[i] * 0.4, durations[i + 1] * 0.4));
+  };
+
+  const xfadeName = (type: string): string =>
+    type === "wipe" ? "wiperight" : type === "fade_black" ? "fadeblack" : "dissolve";
+
+  // ── Video ────────────────────────────────────────────────────────────────
+  let vLabel = "0:v";
+  let cum = durations[0] ?? 0;
+  const starts: number[] = [0];
+
+  for (let i = 1; i < n; i++) {
+    const ov = overlapAt(i - 1);
+    starts.push(cum - ov);
+    if (ov <= 0.0005) {
+      // A hard cut still has to be an xfade of some kind, because the chain is
+      // one graph. A single frame is the shortest honest blend and reads as a
+      // cut; a zero-duration xfade is rejected by ffmpeg.
+      const tiny = 1 / 1000;
+      const out = `v${i}`;
+      parts.push(
+        `[${vLabel}][${i}:v]xfade=transition=fade:duration=${tiny.toFixed(3)}:offset=${Math.max(0, cum - tiny).toFixed(3)}[${out}]`
+      );
+      vLabel = out;
+      cum = cum - tiny + durations[i];
+    } else {
+      const out = `v${i}`;
+      const t = transitions[i - 1]!;
+      parts.push(
+        `[${vLabel}][${i}:v]xfade=transition=${xfadeName(t.type)}:duration=${ov.toFixed(3)}:offset=${(cum - ov).toFixed(3)}[${out}]`
+      );
+      vLabel = out;
+      cum = cum - ov + durations[i];
+    }
+  }
+
+  // ── Audio ────────────────────────────────────────────────────────────────
+  const labels: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const startMs = Math.max(0, Math.round((starts[i] + (audioOffsets[i] ?? 0)) * 1000));
+    parts.push(`[${i}:a]adelay=${startMs}|${startMs},aformat=channel_layouts=stereo[sa${i}]`);
+    labels.push(`[sa${i}]`);
+  }
+  parts.push(
+    `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[aout]`
+  );
+
+  return { filter: `${parts.join(";")};[${vLabel}]null[vout]`, totalSeconds: cum };
+}
+
 export function buildSplitEditFilter(
   durations: number[],
   audioOffsets: number[]
@@ -262,6 +349,13 @@ export class VideoRenderer {
       /** Lane C handler: composite a source segment through the stage. */
       renderSourceComposite?: (unit: RenderUnit, outputPath: string) => Promise<void>;
       transitionsIn?: Array<Scene["transitionIn"]>;
+      /**
+       * One entry per SEAM (plan.length - 1), straight off the timeline. A null
+       * entry defers to whatever `transitionsIn` derived for that seam.
+       * Supplying this is what makes the rendered duration match
+       * `timelineDuration()`.
+       */
+      transitions?: Array<{ type: string; duration: number } | null>;
       signal?: AbortSignal;
     }
   ): Promise<RenderResult> {
@@ -361,7 +455,8 @@ export class VideoRenderer {
       ctx.transitionsIn,
       ctx.preset,
       // J/L cuts: the timeline carries an A/V offset per segment.
-      plan.map((u) => u.segment.audioOffset ?? 0)
+      plan.map((u) => u.segment.audioOffset ?? 0),
+      ctx.transitions
     );
 
     return result;
@@ -416,30 +511,47 @@ export class VideoRenderer {
     signal?: AbortSignal,
     transitionsIn?: Array<Scene["transitionIn"]>,
     renderPreset?: RenderPreset,
-    audioOffsets?: number[]
+    audioOffsets?: number[],
+    timelineTransitions?: Array<{ type: string; duration: number } | null>
   ): Promise<RenderResult> {
     const resolvedDir = path.resolve(workDir);
     const finalResolved = path.resolve(finalOutputPath);
     const finalDir = path.dirname(finalResolved);
     if (!fs.existsSync(finalDir)) fs.mkdirSync(finalDir, { recursive: true });
 
-    const hasRealTransition =
-      scenePaths.length > 1 &&
-      !!transitionsIn?.slice(1).some(t => t === "dissolve" || t === "wipe");
+    // Timeline transitions win when supplied; otherwise fall back to deriving
+    // them from the legacy scene path's `transitionIn` strings.
+    // Merged PER SEAM, not all-or-nothing. An explicit timeline transition wins
+    // where one exists; every other seam still honours whatever the legacy
+    // scene path derived. Choosing between the two arrays wholesale would mean
+    // that declaring a single transition silently erased the scripted dissolves
+    // everywhere else.
+    const legacySeam = (i: number): { type: string; duration: number } | null => {
+      const t = transitionsIn?.[i + 1];
+      return t === "dissolve" || t === "wipe"
+        ? { type: t, duration: TRANSITION_DURATION }
+        : t
+        ? { type: "cut", duration: 0 }
+        : null;
+    };
+    const seams: Array<{ type: string; duration: number } | null> =
+      Array.from({ length: Math.max(0, scenePaths.length - 1) }, (_, i) =>
+        timelineTransitions?.[i] ?? legacySeam(i)
+      );
 
-    // A split edit means audio and picture cannot be welded per chunk, so it
-    // takes precedence over both the copy path and the transition graph.
+    const hasRealTransition = scenePaths.length > 1 && seams.some((t) => t && t.type !== "cut");
     const hasSplitEdit = !!audioOffsets?.some((o) => Math.abs(o) > 0.001);
 
     let concatStderr = "";
-    if (hasSplitEdit && scenePaths.length > 1) {
-      concatStderr = await this.concatWithAudioOffsets(
-        scenePaths, audioOffsets!, finalResolved, renderPreset ?? DEFAULT_RENDER_PRESET, signal
-      );
-    } else if (scenePaths.length === 1) {
+    if (scenePaths.length === 1) {
       fs.copyFileSync(scenePaths[0], finalResolved);
-    } else if (hasRealTransition) {
-      concatStderr = await this.concatScenesWithTransitions(scenePaths, transitionsIn!, finalResolved, renderPreset, signal);
+    } else if (hasRealTransition || hasSplitEdit) {
+      // ONE graph for both. These used to be mutually exclusive, and a timeline
+      // carrying a J-cut and a dissolve silently rendered only the J-cut.
+      concatStderr = await this.concatUnified(
+        scenePaths, seams, audioOffsets ?? [], finalResolved,
+        renderPreset ?? DEFAULT_RENDER_PRESET, signal
+      );
     } else {
       const listFile = path.join(resolvedDir, `_concat_${Date.now()}.txt`);
       fs.writeFileSync(
@@ -506,6 +618,35 @@ export class VideoRenderer {
   // HARD_CUT_DURATION so they still read as an ordinary cut — this keeps one
   // uniform, always-correctly-offset filter graph instead of branching
   // per-boundary between stream-copy and filter segments.
+  /** Runs buildTransitionFilter's graph. */
+  private async concatUnified(
+    scenePaths: string[],
+    seams: Array<{ type: string; duration: number } | null>,
+    audioOffsets: number[],
+    finalResolved: string,
+    preset: RenderPreset,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const durations = scenePaths.map((p) => probeDuration(p));
+    const { filter } = buildTransitionFilter(durations, seams, audioOffsets);
+
+    const args: string[] = [];
+    for (const p of scenePaths) args.push("-i", p);
+    args.push(
+      "-y",
+      "-filter_complex", filter,
+      "-map", "[vout]",
+      "-map", "[aout]",
+      // xfade upconverts chroma to yuv444p by default — force back to yuv420p
+      // or the file plays in VLC and is blank in every browser.
+      "-pix_fmt", "yuv420p",
+      "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
+      "-c:a", "aac", "-b:a", "192k",
+      finalResolved
+    );
+    return spawnFfmpeg(args, signal);
+  }
+
   private async concatScenesWithTransitions(
     scenePaths: string[],
     transitionsIn: Array<Scene["transitionIn"]>,

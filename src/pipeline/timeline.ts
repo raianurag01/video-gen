@@ -125,14 +125,56 @@ export type Effect = z.infer<typeof EffectSchema>;
 
 // ── Timeline ────────────────────────────────────────────────────────────────
 
+// ── Transitions ─────────────────────────────────────────────────────────────
+
+/**
+ * A blend across the boundary between two adjacent segments.
+ *
+ * Effects cannot express this. An effect targets ONE segment; a transition
+ * belongs to the seam between two, and making it a property of either side
+ * gets the arithmetic wrong the moment anything is reordered.
+ *
+ * Until now transitions existed only on the legacy scene path, derived from
+ * `scene.visual.transition` and handed to the concat as a parallel array. Two
+ * consequences the timeline no longer inherits: a timeline carrying both a
+ * J-cut and a dissolve silently dropped the dissolve, and the rendered file
+ * came out shorter than `timelineDuration()` claimed, because the concat
+ * overlapped clips the model knew nothing about.
+ */
+export const TransitionTypeSchema = z.enum(["cut", "dissolve", "wipe", "fade_black"]);
+export type TransitionType = z.infer<typeof TransitionTypeSchema>;
+
+export const TransitionSchema = z.object({
+  id: z.string(),
+  /** Segment id on the outgoing side. */
+  from: z.string(),
+  /** Segment id on the incoming side. Must be the one immediately after `from`. */
+  to: z.string(),
+  type: TransitionTypeSchema,
+  /**
+   * Blend length in seconds. A transition CONSUMES this much of the timeline:
+   * the two segments overlap for its duration, so the total shortens. That is
+   * why it lives in the document rather than in the renderer — the arithmetic
+   * has to be visible to everything that reasons about time.
+   */
+  duration: z.number().min(0).default(0.5),
+});
+export type Transition = z.infer<typeof TransitionSchema>;
+
+/** A plain cut consumes no time, whatever duration it was given. */
+export function transitionOverlap(t: Transition): number {
+  return t.type === "cut" ? 0 : Math.max(0, t.duration);
+}
+
 export const TimelineSchema = z.object({
   version: z.literal(1).default(1),
   segments: z.array(SegmentSchema).default([]),
   effects: z.array(EffectSchema).default([]),
+  transitions: z.array(TransitionSchema).default([]),
 });
 export type Timeline = z.infer<typeof TimelineSchema>;
 
-export const EMPTY_TIMELINE: Timeline = { version: 1, segments: [], effects: [] };
+export const EMPTY_TIMELINE: Timeline = { version: 1, segments: [], effects: [], transitions: [] };
 
 // ── Derived geometry ────────────────────────────────────────────────────────
 
@@ -142,8 +184,29 @@ export function segmentDuration(seg: Segment): number {
     : Math.max(0, seg.durationSeconds);
 }
 
+/**
+ * Total runtime, with transition overlap subtracted.
+ *
+ * A crossfade plays both sides at once, so the finished file is shorter than
+ * the sum of its segments by exactly the blend length. Measured on a real
+ * three-image render before this existed: 6.02s of segments produced a 5.06s
+ * file once two half-second dissolves were applied, and nothing in the model
+ * accounted for the missing second.
+ */
 export function timelineDuration(tl: Timeline): number {
+  const segs = rawSegmentDuration(tl);
+  const overlap = (tl.transitions ?? []).reduce((sum, t) => sum + transitionOverlap(t), 0);
+  return Math.max(0, segs - overlap);
+}
+
+/** Runtime ignoring transitions — the sum of the parts. */
+export function rawSegmentDuration(tl: Timeline): number {
   return tl.segments.reduce((sum, s) => sum + segmentDuration(s), 0);
+}
+
+/** The transition on the seam entering `segmentId`, if any. */
+export function transitionInto(tl: Timeline, segmentId: string): Transition | undefined {
+  return (tl.transitions ?? []).find((t) => t.to === segmentId);
 }
 
 /** Absolute start time of a segment, or -1 when the id is not on the timeline. */
@@ -216,6 +279,16 @@ export const OpSchema = z.discriminatedUnion("op", [
     effect: EffectSchema.partial({ id: true, easing: true, z: true, duration: true, params: true }),
   }),
   z.object({ op: z.literal("removeEffect"), effectId: z.string() }),
+  // `to` is derived from `from` rather than supplied: a transition can only sit
+  // on a real, adjacent seam, and letting a caller name both ends invites a
+  // transition between segments that are not neighbours.
+  z.object({
+    op: z.literal("setTransition"),
+    from: z.string(),
+    type: TransitionTypeSchema,
+    duration: z.number().min(0).optional(),
+  }),
+  z.object({ op: z.literal("removeTransition"), from: z.string() }),
 ]);
 export type Op = z.infer<typeof OpSchema>;
 
@@ -231,11 +304,46 @@ function clone(tl: Timeline): Timeline {
     version: tl.version,
     segments: tl.segments.map((s) => ({ ...s })),
     effects: tl.effects.map((e) => ({ ...e, params: { ...e.params } })),
+    // Carried through explicitly: omitting this would make every op silently
+    // erase the transitions, which no test of a single op would catch.
+    transitions: (tl.transitions ?? []).map((t) => ({ ...t })),
   };
 }
 
 function indexOfSegment(tl: Timeline, id: string): number {
   return tl.segments.findIndex((s) => s.id === id);
+}
+
+/**
+ * Re-derives every transition's `to` from the CURRENT segment order, and drops
+ * any that no longer describes a real seam.
+ *
+ * This is the same trap `split` fell into with effects, and it has a wider
+ * blast radius here. A transition names two segments, so any op that changes
+ * adjacency — delete, reorder, insert, split — can leave it pointing at a
+ * segment that is no longer its neighbour. Left alone the concat would blend
+ * two clips that are not next to each other, or subtract overlap for a seam
+ * that no longer exists and desync every timecode after it.
+ *
+ * The rule: a transition FOLLOWS its `from` segment. Move that segment and the
+ * transition moves with it, re-pointing at whatever now comes next. Delete that
+ * segment, or make it last, and the transition goes with it — there is no seam
+ * left for it to describe.
+ *
+ * Running this after every op rather than inside each one means a new op cannot
+ * forget to do it.
+ */
+function normalizeTransitions(tl: Timeline): void {
+  const order = new Map(tl.segments.map((s, i) => [s.id, i]));
+  const seen = new Set<string>();
+  tl.transitions = tl.transitions.flatMap((t) => {
+    const i = order.get(t.from);
+    if (i === undefined || i === tl.segments.length - 1) return [];
+    // One transition per seam; a duplicate would be applied twice.
+    if (seen.has(t.from)) return [];
+    seen.add(t.from);
+    return [{ ...t, to: tl.segments[i + 1].id }];
+  });
 }
 
 /**
@@ -250,6 +358,7 @@ export function applyOps(timeline: Timeline, ops: Op[]): Timeline {
     const fail = (msg: string): never => {
       throw new TimelineOpError(i, op, msg);
     };
+
 
     switch (op.op) {
       case "split": {
@@ -298,6 +407,18 @@ export function applyOps(timeline: Timeline, ops: Op[]): Timeline {
         // The back half starts mid-shot, so an A/V split belonging to the
         // original head would be meaningless there.
         right.audioOffset = 0;
+
+        // The transition on the seam AFTER this segment now belongs after the
+        // TAIL, not the head. Normalisation cannot work this out on its own: it
+        // matches on id, and when `leftId` renames the head the transition is
+        // simply orphaned and dropped. When `leftId` defaults to the original
+        // id it is worse — the transition survives, silently attached to the
+        // internal seam the split just created, blending a clip into its own
+        // second half.
+        for (const tr of tl.transitions) {
+          if (tr.from === seg.id) tr.from = rightId;
+        }
+
         tl.segments.splice(idx, 1, left, right);
         break;
       }
@@ -418,6 +539,53 @@ export function applyOps(timeline: Timeline, ops: Op[]): Timeline {
         break;
       }
 
+      case "setTransition": {
+        const idx = indexOfSegment(tl, op.from);
+        if (idx === -1) fail(`no segment '${op.from}'`);
+        // The LAST segment has no seam after it. Allowing one there would
+        // subtract overlap from a boundary that does not exist, so every
+        // downstream timecode would be wrong by the blend length.
+        if (idx === tl.segments.length - 1) {
+          fail(`segment '${op.from}' is last — there is no seam after it`);
+        }
+        const to = tl.segments[idx + 1].id;
+        const duration = op.duration ?? 0.5;
+
+        // A blend cannot be longer than the shorter of the two clips it joins,
+        // or it consumes a segment entirely and the arithmetic goes negative.
+        // 40% is the practical bound: half would leave a clip that is nothing
+        // but transition.
+        const maxBlend = 0.4 * Math.min(
+          segmentDuration(tl.segments[idx]),
+          segmentDuration(tl.segments[idx + 1])
+        );
+        if (op.type !== "cut" && duration > maxBlend + EPS) {
+          fail(
+            `transition of ${duration}s exceeds 40% of the shorter adjacent segment ` +
+            `(max ${maxBlend.toFixed(3)}s)`
+          );
+        }
+
+        const existing = tl.transitions.findIndex((t) => t.from === op.from);
+        const next: Transition = {
+          id: existing >= 0 ? tl.transitions[existing].id : randomUUID(),
+          from: op.from,
+          to,
+          type: op.type,
+          duration,
+        };
+        if (existing >= 0) tl.transitions[existing] = next;
+        else tl.transitions.push(next);
+        break;
+      }
+
+      case "removeTransition": {
+        const before = tl.transitions.length;
+        tl.transitions = tl.transitions.filter((t) => t.from !== op.from);
+        if (tl.transitions.length === before) fail(`no transition after '${op.from}'`);
+        break;
+      }
+
       case "removeEffect": {
         const before = tl.effects.length;
         tl.effects = tl.effects.filter((e) => e.id !== op.effectId);
@@ -425,6 +593,10 @@ export function applyOps(timeline: Timeline, ops: Op[]): Timeline {
         break;
       }
     }
+
+    // After EVERY op, not inside each one — so a future op cannot forget to
+    // keep the seams honest.
+    normalizeTransitions(tl);
   });
 
   return tl;

@@ -33,7 +33,7 @@ const gen = (id: string, sceneId: number, dur: number): Segment => ({
   audioOffset: 0,
 });
 
-const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [] });
+const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [], transitions: [] });
 
 test("timeline geometry", async (t) => {
   await t.test("durations come from the right field per segment kind", () => {
@@ -78,7 +78,7 @@ test("split", async (t) => {
   });
 
   await t.test("the back half never inherits the head's A/V offset", () => {
-    const before: Timeline = { version: 1, segments: [{ ...gen("a", 1, 10), audioOffset: -0.5 }], effects: [] };
+    const before: Timeline = { version: 1, segments: [{ ...gen("a", 1, 10), audioOffset: -0.5 }], effects: [], transitions: [] };
     const after = applyOps(before, [{ op: "split", segmentId: "a", at: 4 }]);
     assert.strictEqual(after.segments[0].audioOffset, -0.5);
     assert.strictEqual(after.segments[1].audioOffset, 0);
@@ -159,6 +159,7 @@ test("delete / trim / reorder / audio offset", async (t) => {
         { id: "e1", target: "a", type: "zoom_punch", at: 0, easing: "ease-out", params: {} },
         { id: "e2", target: "b", type: "desaturate", at: 0, easing: "ease-out", params: {} },
       ],
+      transitions: [],
     };
     const after = applyOps(before, [{ op: "delete", segmentId: "a" }]);
     assert.deepStrictEqual(after.effects.map((e) => e.id), ["e2"]);

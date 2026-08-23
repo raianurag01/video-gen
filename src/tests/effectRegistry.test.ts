@@ -15,7 +15,7 @@ const gen = (id: string, dur: number): Segment => ({
 const src = (id: string, dur: number): Segment => ({
   kind: "source", id, srcPath: "C:/m.mp4", inPoint: 0, outPoint: dur, audioOffset: 0,
 });
-const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [] });
+const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [], transitions: [] });
 
 test("registry integrity", async (t) => {
   await t.test("every definition is internally consistent", () => {

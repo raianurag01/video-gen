@@ -247,6 +247,7 @@ async function main(): Promise<void> {
       inPoint, outPoint, srcDuration: src.durationSeconds, audioOffset: 0,
     }],
     effects: [],
+    transitions: [],
   };
   console.log(`    segment: ${outPoint.toFixed(2)}s`);
 

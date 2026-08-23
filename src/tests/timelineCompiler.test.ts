@@ -36,7 +36,7 @@ const src = (id: string, inP: number, outP: number): Segment => ({
   audioOffset: 0,
 });
 
-const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [] });
+const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [], transitions: [] });
 const opts = { cacheDir: "C:/cache", preset: PRESET };
 
 test("render planning", async (t) => {
@@ -56,6 +56,7 @@ test("render planning", async (t) => {
         { id: "e2", target: "b", type: "desaturate", at: 0, easing: "ease-out", params: {} },
         { id: "e3", target: "a", type: "vignette", at: 1, easing: "ease-out", params: {} },
       ],
+      transitions: [],
     };
     const plan = planTimelineRender(timeline, opts);
     assert.deepStrictEqual(plan[0].effects.map((e) => e.id).sort(), ["e1", "e3"]);

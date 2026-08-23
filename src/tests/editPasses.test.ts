@@ -30,7 +30,7 @@ const gen = (id: string, sceneId: number, dur: number): Segment => ({
   audioOffset: 0,
 });
 
-const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [] });
+const tl = (...segments: Segment[]): Timeline => ({ version: 1, segments, effects: [], transitions: [] });
 
 test("split can name its halves", async (t) => {
   await t.test("explicit ids let a multi-step plan reference what it creates", () => {
@@ -47,6 +47,7 @@ test("split can name its halves", async (t) => {
       version: 1,
       segments: [gen("a", 1, 10)],
       effects: [{ id: "e1", target: "a", type: "vignette", at: 0, easing: "ease-out", params: {} }],
+      transitions: [],
     };
     const after = applyOps(before, [
       { op: "split", segmentId: "a", at: 4, leftId: "head", rightId: "tail" },
@@ -204,6 +205,7 @@ test("rhythm analysis", async (t) => {
         { id: "e2", target: "a", type: "zoom", at: 5, easing: "ease-out", params: {} },
         { id: "e3", target: "a", type: "zoom", at: 7.5, easing: "ease-out", params: {} },
       ],
+      transitions: [],
     };
     assert.strictEqual(
       analyzeRhythm(withEffects, { maxStillSeconds: 3, minHookEvents: 1 })
