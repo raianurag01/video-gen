@@ -115,3 +115,59 @@ export const MOCK_TIMESTAMPS: Array<{
     character_end_times_seconds: ends,
   };
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Real research documents.
+//
+// MOCK_RESEARCH above is a hand-written blurb: short, tidy, every claim in its
+// own bullet. Nothing in the pipeline is stressed by it. The researcher's
+// plan → act → verify → critique → repair loop, the claims-grounding check and
+// the scene-count budgeting all behave very differently on a real document —
+// long, argumentative prose with citation markers glued to words, tables
+// flattened into loose lines, and numbers scattered through paragraphs rather
+// than listed.
+//
+// This is one. Keep it: the point is that it was NOT written to be easy.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import path from "path";
+
+export const FIXTURE_DIR = path.resolve(__dirname, "fixtures");
+
+/** A real 4,700-word .docx research report, as a user would upload it. */
+export const TECHNO_MAGIC_DOCX = path.join(FIXTURE_DIR, "techno-magic-trope-analysis.docx");
+
+/**
+ * Facts that must survive extraction, used to prove the parser returned the
+ * WHOLE document rather than a plausible-looking prefix. Deliberately drawn
+ * from the beginning, middle and very end of the file.
+ */
+export const TECHNO_MAGIC_LANDMARKS = {
+  title: "The Digitization of the Arcane",
+  /** Early — the binary string the report decodes. */
+  earlyBinary: "0101010101010101010101010101010",
+  /** Middle — a case study roughly halfway in. */
+  midCaseStudy: "Academy's Undercover Professor",
+  /** Late — the India market section, near the end. */
+  lateMarket: "Toonsutra",
+  /** Final section heading, so a truncated parse cannot pass. */
+  tail: "Works cited",
+} as const;
+
+/**
+ * The fixture document's text, parsed once and cached.
+ *
+ * For any test that wants REAL prose instead of MOCK_RESEARCH's tidy bullets —
+ * citation markers fused to words ("efficiency11"), tables flattened into bare
+ * lines, and claims buried mid-paragraph. That shape is what the researcher
+ * actually meets in production, and it is where its grounding check earns or
+ * loses its keep.
+ */
+let cachedTechnoMagicText: string | null = null;
+export async function loadTechnoMagicText(): Promise<string> {
+  if (cachedTechnoMagicText === null) {
+    const { extractDocumentText } = await import("../pipeline/documentText");
+    cachedTechnoMagicText = await extractDocumentText(TECHNO_MAGIC_DOCX);
+  }
+  return cachedTechnoMagicText;
+}
