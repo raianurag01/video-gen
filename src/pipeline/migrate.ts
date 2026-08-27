@@ -1,14 +1,11 @@
 import fs from "fs";
 import path from "path";
-import Database from "better-sqlite3";
+import { db } from "../core/sqlite";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
 const DRAFTS_JSON = path.resolve(__dirname, "../../src/test/drafts.json");
 const JOBS_JSON = path.resolve(__dirname, "../../src/test/db.json");
 const MEMORY_JSON = path.resolve(__dirname, "../../src/test/agentMemory.json");
 
-// Connect to SQLite
-const db = new Database(DB_FILE);
 
 // Set up table structures (in case they don't exist yet)
 db.exec(`

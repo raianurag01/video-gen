@@ -1,10 +1,8 @@
-import Database from "better-sqlite3";
 import path from "path";
 import { logger } from "./logger";
 import { pricingCatalog, ProviderRateConfig } from "./pricingCatalog";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
-const db = new Database(DB_FILE);
+import { db } from "./sqlite";
 
 // Initialize financial database tables
 db.exec(`

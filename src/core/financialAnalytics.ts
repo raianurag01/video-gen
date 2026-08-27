@@ -1,10 +1,8 @@
-import Database from "better-sqlite3";
 import path from "path";
 import { financialLedger, FinancialTransactionRecord } from "./financialLedger";
 import { USD_TO_INR_RATE } from "./pricingCatalog";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
-const db = new Database(DB_FILE);
+import { db } from "./sqlite";
 
 export interface FinancialSummary {
   totalSpendUsd: number;

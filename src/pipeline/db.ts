@@ -1,5 +1,4 @@
-import path from "path";
-import Database from "better-sqlite3";
+import { db, tx } from "../core/sqlite";
 import type { VideoJob } from "./queue";
 import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
@@ -8,10 +7,6 @@ import type { DeliveryPresetId } from "./deliverySpec";
 import type { ImageSource } from "./imageSourcing";
 import type { WhiteboardArtStyle } from "./artStyleSpec";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
-
-// Initialize Database connection
-const db = new Database(DB_FILE);
 
 // Set up table structures for VideoJobs and ScriptDrafts
 db.exec(`
@@ -310,7 +305,24 @@ export class DraftsDB {
     }
   }
 
+  /**
+   * Read-modify-write on the `data` JSON blob, INSIDE a transaction.
+   *
+   * Without the transaction this is a lost-update race, and a live one: a
+   * render writes progress while a timeline route writes segments, both read
+   * the same row, and whichever writes second erases the other's field. It
+   * presents to a user as "my edit vanished", which is the hardest kind of bug
+   * to trace back to a database.
+   */
   updateDraft(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt">>): ScriptDraft | undefined {
+    try {
+      return tx(() => this.updateDraftUnsafe(id, patch));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private updateDraftUnsafe(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt">>): ScriptDraft | undefined {
     const existing = this.getDraft(id);
     if (!existing) return undefined;
 

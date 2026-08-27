@@ -1,10 +1,8 @@
 import path from "path";
-import Database from "better-sqlite3";
 import type { MediaInfo } from "../services/mediaProbe";
 import type { Transcript } from "./transcript";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
-const db = new Database(DB_FILE);
+import { db } from "../core/sqlite";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS media_assets (

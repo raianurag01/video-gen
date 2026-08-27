@@ -27,3 +27,17 @@ src/test/agentMemory.json
 src/IMG*.jpg
 gemini-code-*.py
 .demo-out/
+
+# Application database (moved out of src/test/)
+data/
+
+# Research documents dropped in the project root. The one the tests use lives in
+# src/test/fixtures/ and is committed there.
+/*.docx
+
+# Benchmark working files. The scenes, labels and cached API responses ARE
+# committed — they are the expensive part and make a run reproducible. The
+# thumbnails and contact sheets are derived from them and regenerate on demand.
+bench/ranker/thumbs/
+bench/ranker/hsheets/
+bench/ranker/sheets/
