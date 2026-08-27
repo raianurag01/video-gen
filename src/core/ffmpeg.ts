@@ -99,7 +99,22 @@ export function probeVideoStreamDuration(filePath: string): number {
       "-v", "error", "-select_streams", "v:0",
       "-show_entries", "stream=duration", "-of", "csv=p=0", filePath,
     ], { stdio: "pipe" });
-    return Number(res.stdout?.toString().trim()) || 0;
+
+    // Parse the first numeric token rather than the whole string.
+    //
+    // `csv=p=0` does not always emit a bare number: on the per-scene chunks
+    // ffprobe returns "1.566667," — with a trailing separator — while on the
+    // concatenated render it returns "4.400000". Number("1.566667,") is NaN, so
+    // the old `Number(...) || 0` reported ZERO for every chunk.
+    //
+    // That was expensive in two directions at once. Callers using this to size
+    // a filter graph silently fell back to the container duration, and the
+    // renderer's own "did the filter chain drop content" assertion is guarded by
+    // `actual > 0` — so on any file where this hiccuped, the safety check that
+    // exists to catch a truncated render quietly did not run.
+    const raw = res.stdout?.toString() ?? "";
+    const match = raw.match(/-?\d+(?:\.\d+)?/);
+    return match ? Number(match[0]) || 0 : 0;
   } catch {
     return 0;
   }

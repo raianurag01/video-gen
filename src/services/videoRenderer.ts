@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { chromium } from "playwright";
+import { withBrowser } from "../core/browserPool";
 import { z } from "zod";
 import { validateVideoLayout } from "../test/layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
@@ -292,7 +292,9 @@ export class VideoRenderer {
     signal?: AbortSignal
   ): Promise<void> {
     try {
-      const durations = scenePaths.map((p) => probeDuration(p));
+      // Same basis as the concat above, or the effects land at timestamps that
+      // drift further out of place with every scene.
+      const durations = scenePaths.map((p) => probeVideoStreamDuration(p) || probeDuration(p));
       const events = computeSfxEvents(scenes, durations);
       await overlaySoundEffects(finalOutputFile, events, signal);
     } catch (sfxErr) {
@@ -558,7 +560,24 @@ export class VideoRenderer {
     preset: RenderPreset,
     signal?: AbortSignal
   ): Promise<string> {
-    const durations = scenePaths.map((p) => probeDuration(p));
+    // VIDEO STREAM duration, not the container's.
+    //
+    // xfade operates on the picture, but a chunk's container is as long as its
+    // LONGEST stream — and the muxed audio routinely outruns the video by a few
+    // milliseconds. Building offsets from the container therefore places every
+    // seam slightly later than the frames actually go, and because the offsets
+    // are cumulative the error compounds down a 9-transition chain until the
+    // last xfade is pointed past the end of its input and emits almost nothing.
+    //
+    // Measured on ten real chunks: container 20.727s vs video 20.600s, a drift
+    // of 0.127s. Fed the container figures the graph claimed 19.96s and ffmpeg
+    // produced 2.53s of picture. Fed the video figures — same chunks, same
+    // builder — it claimed 19.83s and produced 19.84s.
+    //
+    // The container reading is also why this looked intermittent: it only bites
+    // once the accumulated drift exceeds a transition's length, so long scenes
+    // hid it and short ones expose it.
+    const durations = scenePaths.map((p) => probeVideoStreamDuration(p) || probeDuration(p));
     const { filter, totalSeconds: expectedSeconds } = buildTransitionFilter(durations, seams, audioOffsets, preset.fps);
 
     const args: string[] = [];
@@ -657,8 +676,7 @@ export class VideoRenderer {
     stagePath: string,
     preset: RenderPreset
   ): Promise<{ success: boolean; errors: string[]; fontPx: number }> {
-    const browser = await chromium.launch({ headless: true, timeout: 30000 });
-    try {
+    return withBrowser({ signal: undefined }, async (browser) => {
       // Preflight uses the SAME viewport the recording will use (below), so a
       // font shrink measured here is the one that actually lands in the frames.
       // NOTE: the stages hand-tune their layouts in absolute pixels against
@@ -680,10 +698,12 @@ export class VideoRenderer {
         const el = document.getElementById("subtitle-text");
         return el ? parseFloat(getComputedStyle(el).fontSize) : 54;
       });
-      return { ...layout, fontPx };
-    } finally {
-      await browser.close();
-    }
+      try {
+        return { ...layout, fontPx };
+      } finally {
+        await context.close();
+      }
+    });
   }
 
   // ── Frame-locked scene render ─────────────────────────────────────────────
@@ -715,11 +735,7 @@ export class VideoRenderer {
     const resolvedAudio = path.resolve(audioPath);
     const fps = preset.fps;
 
-    const browser = await chromium.launch({ headless: true, timeout: 30_000 });
-    const abortHandler = async () => { try { await browser.close(); } catch {} };
-    signal?.addEventListener("abort", abortHandler, { once: true });
-
-    try {
+    await withBrowser({ signal }, async (browser) => {
       const context = await browser.newContext({
         viewport: { width: preset.width, height: preset.height },
       });
@@ -793,10 +809,8 @@ export class VideoRenderer {
       await context.close();
       assertChunkOutput(outputPath, stderr);
       console.log(`[FRAME LOCK] scene ${scene.sceneId}: ${frameCount} frames @ ${fps}fps (${duration.toFixed(2)}s)`);
-    } finally {
-      signal?.removeEventListener("abort", abortHandler);
-      try { await browser.close(); } catch {}
-    }
+      await context.close();
+    });
   }
 
   private async renderScene(
@@ -902,19 +916,7 @@ export class VideoRenderer {
     }
 
     const isMock = process.argv.includes("--mock");
-    const browser = await chromium.launch({
-      headless: !isMock,
-      slowMo:   isMock ? 50 : undefined,
-      timeout:  30000,
-    });
-
-    // Abort handler: close browser immediately on cancellation
-    const abortHandler = async () => {
-      try { await browser.close(); } catch {}
-    };
-    signal?.addEventListener("abort", abortHandler, { once: true });
-
-    try {
+    await withBrowser({ headless: !isMock, slowMo: isMock ? 50 : undefined, signal }, async (browser) => {
       const context = await browser.newContext({
         viewport: { width: preset.width, height: preset.height },
         recordVideo: { dir: tmpDir, size: { width: preset.width, height: preset.height } },
@@ -947,9 +949,10 @@ export class VideoRenderer {
         console.warn(`[LAYOUT WARNING] scene ${scene.sceneId} recorded with residual issues:\n  ${layout.errors.join("\n  ")}`);
       }
 
+      // recordVideo flushes the file on CONTEXT close, so this must happen
+      // before the mux reads it. The browser itself stays up for the next scene.
       const silentMp4 = await page.video()!.path();
       await context.close();
-      await browser.close();
 
       // Per-scene mux is narration-only. Background music is applied ONCE as a
       // final master pass over the concatenated video (masterMixMusic) so it's
@@ -966,10 +969,9 @@ export class VideoRenderer {
 
       const muxStderr = await spawnFfmpeg(muxArgs, signal);
       assertChunkOutput(outputPath, muxStderr);
-    } finally {
-      signal?.removeEventListener("abort", abortHandler);
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-    }
+    });
+
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -1015,6 +1017,69 @@ export function musicVolumeFor(gainDb: number): number {
   return Number((MUSIC_BED * Math.pow(10, clamped / 20)).toFixed(4));
 }
 
+/** Loudness statistics from loudnorm's analysis pass. */
+interface LoudnessStats {
+  input_i: string;
+  input_tp: string;
+  input_lra: string;
+  input_thresh: string;
+  target_offset: string;
+}
+
+const LOUDNESS_TARGET = "I=-14:TP=-1.5:LRA=11";
+
+/**
+ * Pass 1: run the mix through loudnorm in analysis mode and read the JSON it
+ * prints to stderr. Decodes to null — no encoding, so it costs a decode of the
+ * audio and nothing else.
+ *
+ * Returns null on any failure, in which case the caller falls back to the
+ * single-pass filter. A slightly-off master beats a failed render.
+ */
+async function measureLoudness(
+  videoPath: string,
+  musicPath: string,
+  premix: string,
+  durationSeconds: number,
+  signal?: AbortSignal
+): Promise<LoudnessStats | null> {
+  try {
+    const stderr = await spawnFfmpeg([
+      "-y",
+      "-i", videoPath,
+      "-stream_loop", "-1", "-i", musicPath,
+      "-filter_complex", `${premix},loudnorm=${LOUDNESS_TARGET}:print_format=json[a]`,
+      "-map", "[a]",
+      "-t", String(durationSeconds),
+      "-f", "null", "-",
+    ], signal);
+
+    // loudnorm prints its JSON as the LAST object in the stderr stream.
+    const start = stderr.lastIndexOf("{");
+    const end = stderr.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    const parsed = JSON.parse(stderr.slice(start, end + 1)) as LoudnessStats;
+    return parsed.input_i !== undefined ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pass 2's filter. With measurements, `linear=true` applies ONE constant gain
+ * across the whole programme — transparent, no pumping. Without them this
+ * degrades to the old single-pass behaviour rather than failing.
+ */
+function loudnormFilter(m: LoudnessStats | null): string {
+  if (!m) return `loudnorm=${LOUDNESS_TARGET}`;
+  return (
+    `loudnorm=${LOUDNESS_TARGET}` +
+    `:measured_I=${m.input_i}:measured_TP=${m.input_tp}` +
+    `:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}` +
+    `:offset=${m.target_offset}:linear=true:print_format=summary`
+  );
+}
+
 export async function masterMixMusic(
   videoPath: string,
   musicPath: string,
@@ -1036,11 +1101,25 @@ export async function masterMixMusic(
   // release=600ms matches the 500-800ms "organic, not glitchy" range documented
   // for professional ducking (Premiere Essential Sound fade guidance) — the
   // original 350ms recovered from a duck slightly faster than that.
-  const filter =
+  // The mix, up to but not including loudness normalisation. Built once and
+  // reused by both loudnorm passes so the measurement describes exactly the
+  // signal the second pass normalises.
+  const premix =
     `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=${musicVolumeFor(gainDb)}[mraw];` +
     `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=600[mduck];` +
-    `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0,` +
-    `loudnorm=I=-14:TP=-1.5:LRA=11,` +
+    `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0`;
+
+  // Two passes, not one. Single-pass loudnorm is a DYNAMIC normaliser: it
+  // gain-rides the programme in real time, which pumps under a ducked music bed
+  // and does not reliably land on the target it was asked for. Measuring first
+  // and then applying a linear gain with those measurements is the only mode
+  // that actually delivers -14 LUFS / -1.5 dBTP, which is what this function
+  // claims to do and what every platform normalises against.
+  const measured = await measureLoudness(resolvedVideo, resolvedMusic, premix, durationSeconds, signal);
+
+  const filter =
+    `${premix},` +
+    `${loudnormFilter(measured)},` +
     `afade=t=in:st=0:d=1.5,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2[a]`;
 
   const args = [
@@ -1082,7 +1161,10 @@ export async function trimTrailingSilence(mp3Path: string, signal?: AbortSignal)
     await spawnFfmpeg([
       "-y", "-i", resolved,
       "-af", "silenceremove=stop_periods=1:stop_duration=0.3:stop_threshold=-45dB:stop_silence=0.15",
-      "-c:a", "libmp3lame", "-b:a", "128k",
+      // VBR ~245kbps, not the old CBR 128k. This re-encode exists only to shave
+      // dead air off a tail; doing it at half the source bitrate degraded every
+      // narration clip in the pipeline before it had even been muxed once.
+      "-c:a", "libmp3lame", "-q:a", "0",
       tmpOut,
     ], signal);
 
