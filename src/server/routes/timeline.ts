@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
-import { DraftsDB, TIMELINE_HISTORY_LIMIT, getActiveVariant } from "../../pipeline/db";
+import { DraftsDB, TIMELINE_HISTORY_LIMIT, getActiveVariant, type ScriptDraft } from "../../pipeline/db";
 import {
   analyzeRhythm,
   planRhythmFixes,
@@ -15,10 +15,11 @@ import { resolveImageSource } from "../../pipeline/imageSourcing";
 import { buildPhotoStoryForDraft, type SceneBrief } from "../../services/photoStoryBuilder";
 import { sceneKeyword } from "../../pipeline/photoStory";
 import { critiqueVideo, subjectOnly, type ShotContext } from "../../agents/videoCritic";
-import { planRepairs, summarise } from "../../pipeline/critique";
+import { planRepairs, summarise, type RepairAction } from "../../pipeline/critique";
 import { distillBuildLessons } from "../../pipeline/lessons";
 import { recordLessonsOnce } from "../../pipeline/agentMemory";
-import { segmentDuration } from "../../pipeline/timeline";
+import { spend, ESTIMATE } from "../../core/budgetGuard";
+import { segmentDuration, type ImageSegment } from "../../pipeline/timeline";
 import {
   applyOps,
   insertAtOps,
@@ -360,6 +361,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         : undefined;
 
       const built = await buildPhotoStoryForDraft({
+        draftId,
         scenes,
         documentText: [
           draft.topic,
@@ -405,6 +407,95 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
     }
   });
 
+  /**
+   * Replaces the pictures the critic rejected.
+   *
+   * Scoped hard on purpose. It touches ONLY the segments named in the repair
+   * list, it re-sources with the failed image banned, and it swaps the file
+   * path in place rather than rebuilding the story — so shot durations, camera
+   * moves, captions and audio, all of which were correct, survive untouched.
+   * Rebuilding the whole timeline to fix one photograph would throw away good
+   * work to repair bad work.
+   *
+   * Returns what actually changed. A repair that could not source a better
+   * picture is simply left out, not reported as fixed.
+   */
+  async function autoRepair(
+    draftId: string,
+    draft: ScriptDraft,
+    timeline: Timeline,
+    repairs: RepairAction[]
+  ): Promise<Array<{ segmentId: string; from: string; to: string }>> {
+    const variant = getActiveVariant(draft);
+    if (!variant) return [];
+
+    const target = getDeliveryTarget(draft.visualConfig.deliveryPreset);
+    const hostNames = [process.env.HOST_A_NAME, process.env.HOST_B_NAME].filter(Boolean) as string[];
+    const byId = new Map(timeline.segments.map((seg, i) => [seg.id, { seg, i }]));
+
+    // Every image already on the timeline is off-limits for a replacement —
+    // not just the rejected one. Handing a repair the picture from the shot
+    // next door fixes the finding and creates a duplicate.
+    const inUse = timeline.segments
+      .filter((seg) => seg.kind === "image")
+      .map((seg) => (seg as ImageSegment).srcPath);
+
+    const applied: Array<{ segmentId: string; from: string; to: string }> = [];
+    const ops: Op[] = [];
+
+    for (const repair of repairs) {
+      const hit = byId.get(repair.segmentId);
+      if (!hit || hit.seg.kind !== "image") continue;
+      const old = hit.seg as ImageSegment;
+
+      // The scene this segment came from, by position — the same mapping the
+      // critic used to assign intent.
+      const scene = variant.scenes[hit.i];
+      if (!scene) continue;
+
+      const rebuilt = await buildPhotoStoryForDraft({
+        draftId,
+        scenes: [{
+          sceneId: scene.sceneId,
+          keyword: sceneKeyword(scene.visual.asset, scene.visual.action, hostNames) ?? "",
+          caption: scene.audio?.text ?? "",
+          text: `${scene.visual.action ?? ""} ${scene.audio?.text ?? ""}`.trim(),
+        }],
+        documentText: draft.topic,
+        imageSource: resolveImageSource(draft.visualConfig.imageSource),
+        outputDir: path.resolve(deps.outputBase, draftId, "story_images"),
+        canvas: target.master,
+        safeAreaInset: target.safeAreaInset,
+        loop: false,
+        excludeFiles: inUse,
+        // A repaired shot must not look like the one it replaced.
+        seed: Date.now() % 100000,
+      });
+
+      // The rebuild returns insert ops for a fresh timeline; all this needs is
+      // the file it managed to find.
+      const replacement = rebuilt.ops
+        .map((op) => (op.op === "insert" && op.segment.kind === "image" ? op.segment.srcPath : null))
+        .find((p): p is string => !!p && path.resolve(p) !== path.resolve(old.srcPath));
+      if (!replacement) continue;
+
+      ops.push({ op: "delete", segmentId: old.id });
+      ops.push({
+        op: "insert",
+        // Everything except the picture is carried over verbatim.
+        segment: { ...old, srcPath: replacement, srcWidth: undefined, srcHeight: undefined },
+        after: hit.i === 0 ? null : timeline.segments[hit.i - 1].id,
+      });
+      applied.push({ segmentId: old.id, from: old.srcPath, to: replacement });
+      inUse.push(replacement);
+    }
+
+    if (ops.length === 0) return [];
+    const next = applyOps(timeline, ops);
+    commit(draftId, timeline, next);
+    return applied;
+  }
+
   // POST /api/timeline/:draftId/critique
   //
   // Looks at the rendered file and reports what is wrong with it. Everything
@@ -412,8 +503,18 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
   // all of it reported success on a render containing a Pikachu figure sold as
   // a gaming-cafe storefront. This is the only thing in the pipeline that sees.
   //
-  // Reports; does not repair. Proposed repairs come back alongside the findings
-  // for a caller to accept, the same shape the rhythm pass already uses.
+  // Reports, and with `?autofix=1` also REPAIRS.
+  //
+  // Report-only was the whole loop for a while, and it was the wrong shape: the
+  // critic could see the wrong picture, name it, and emit a structured repair
+  // action, and then the only thing that happened was JSON. Every other loop in
+  // this pipeline closes; the one that operates on actual pixels did not.
+  //
+  // Autofix re-sources ONLY the segments that failed, with the rejected image
+  // excluded so the second attempt cannot return the first answer, and splices
+  // the replacements in as ordinary timeline ops. It does not re-render or
+  // re-critique — that is the caller's next call, deliberately, so a repair
+  // loop can never spend money in an unbounded circle inside one request.
   router.post("/:draftId/critique", async (req: Request, res: Response, next: NextFunction) => {
     try {
       const draftId = String(req.params.draftId);
@@ -460,7 +561,8 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       // A timeline of stills has no presenters, whatever the script's staging
       // said. Without this the critic blocks every frame for a missing host.
       const noPresenters = timeline.segments.every((seg) => seg.kind !== "generated");
-      const report = await critiqueVideo(rendered, shots, { maxFrames, noPresenters });
+      const report = await spend("vision.critique", draftId, ESTIMATE.vision(maxFrames ?? 8), () =>
+        critiqueVideo(rendered, shots, { maxFrames, noPresenters }));
 
       // See, then learn. The critic is the only thing in the pipeline that looks
       // at the result, so it is the only source of a lesson grounded in what was
@@ -473,12 +575,30 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         )
       );
 
+      const repairs = planRepairs(report.findings);
+
+      // `?autofix=1` (or {autofix:true}) applies what planRepairs proposed.
+      const wantsFix = req.query["autofix"] === "1" || (req.body ?? {}).autofix === true;
+      let applied: { segmentId: string; from: string; to: string }[] = [];
+      let repairError: string | undefined;
+      if (wantsFix && repairs.length > 0) {
+        try {
+          applied = await autoRepair(draftId, draft, timeline, repairs);
+        } catch (fixErr) {
+          // A failed repair must not lose the critique that earned it.
+          repairError = (fixErr as Error).message;
+        }
+      }
+
       res.json({
         verdict: report.verdict,
         summary: summarise(report),
         lessons: learned.map((l) => l.rule),
         findings: report.findings,
-        proposedRepairs: planRepairs(report.findings),
+        proposedRepairs: repairs,
+        repaired: applied,
+        repairError,
+        rerenderRequired: applied.length > 0,
         discardedLowConfidence: report.discardedLowConfidence,
         cost: {
           framesExamined: report.framesExamined,
