@@ -5,6 +5,8 @@ import { normalizeElevenLabsTranscript, type Transcript } from "../pipeline/tran
 import { extractAudioTrack } from "./mediaProbe";
 import { logger } from "../core/logger";
 import { transcribeWithXai, isXaiConfigured } from "./xai";
+import { spend, ESTIMATE } from "../core/budgetGuard";
+import { probeMediaDuration } from "../core/ffmpeg";
 
 export type TranscriptionProvider = "xai" | "elevenlabs";
 
@@ -28,16 +30,31 @@ export function resolveTranscriptionProvider(explicit?: TranscriptionProvider): 
  * megabyte video to a speech API is slow, occasionally rejected on size, and
  * gains nothing.
  */
+export interface TranscribeOptions {
+  workDir: string;
+  diarize?: boolean;
+  languageCode?: string;
+  modelId?: string;
+  signal?: AbortSignal;
+  provider?: TranscriptionProvider;
+  /** Charges this draft's budget; omitted still enforces the DAILY cap. */
+  draftId?: string;
+}
+
 export async function transcribeMedia(
   srcPath: string,
-  opts: {
-    workDir: string;
-    diarize?: boolean;
-    languageCode?: string;
-    modelId?: string;
-    signal?: AbortSignal;
-    provider?: TranscriptionProvider;
-  }
+  opts: TranscribeOptions
+): Promise<Transcript> {
+  // Gated: transcription is billed per minute, so a long upload is the single
+  // largest unbounded charge a user can trigger with one click.
+  const seconds = probeMediaDuration(srcPath) || 0;
+  return spend("transcribe", opts.draftId, ESTIMATE.transcribe(seconds), () =>
+    transcribeUnguarded(srcPath, opts));
+}
+
+async function transcribeUnguarded(
+  srcPath: string,
+  opts: TranscribeOptions
 ): Promise<Transcript> {
   if (resolveTranscriptionProvider(opts.provider) === "xai") {
     return transcribeWithXai(srcPath, { workDir: opts.workDir, signal: opts.signal });

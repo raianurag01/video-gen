@@ -14,7 +14,7 @@ const MAX_MS = 600000; // ElevenLabs compose bounds
 // re-renders don't re-pay. `forceInstrumental` guarantees no lyrics under the
 // narration. Returns the mp3 path, or null on any failure (no key, API error)
 // so the render can proceed music-less rather than break.
-export async function composeScore(prompt: string, durationMs: number): Promise<string | null> {
+export async function composeScore(prompt: string, durationMs: number, draftId?: string): Promise<string | null> {
   if (!process.env.ELEVENLABS_API_KEY) return null;
 
   const lengthMs = Math.min(MAX_MS, Math.max(MIN_MS, Math.round(durationMs)));
@@ -52,6 +52,7 @@ export async function composeScore(prompt: string, durationMs: number): Promise<
     try {
       const { financialLedger } = require("../core/financialLedger");
       financialLedger.record({
+        draftId,
         agentName: "styleDirector",
         provider: "elevenlabs",
         action: "compose_score",

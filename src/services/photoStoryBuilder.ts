@@ -45,6 +45,22 @@ export interface BuildOptions {
   alignments?: Array<{ characters: string[]; starts: number[]; ends: number[] } | undefined>;
   secondsPerImage?: number;
   seed?: number;
+  /**
+   * Stock photo ids this build must NOT return.
+   *
+   * The critic's repair loop is the reason this exists: when a picture is
+   * rejected for showing the wrong subject, re-running the same search would
+   * rank the same photo first and hand back the exact image that just failed.
+   * Excluding it is what makes a second attempt an attempt rather than a retry.
+   */
+  excludeImageIds?: number[];
+  /**
+   * Local image files this build must not reuse — the generated-image half of
+   * the same problem, where there is no stock id to exclude.
+   */
+  excludeFiles?: string[];
+  /** Charges every generated image in this build to the draft that asked for it. */
+  draftId?: string;
 }
 
 export interface BuildResult {
@@ -111,7 +127,8 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
   }
 
   const aspect = opts.canvas.height > opts.canvas.width ? "portrait" : opts.canvas.width > opts.canvas.height ? "landscape" : "square";
-  const takenIds = new Set<number>();
+  const takenIds = new Set<number>(opts.excludeImageIds ?? []);
+  const bannedFiles = new Set((opts.excludeFiles ?? []).map((f) => path.resolve(f)));
   const images: Array<SourceImage | null> = [];
 
   for (const scene of opts.scenes) {
@@ -131,6 +148,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
         sceneContext: scene.text,
         excludeIds: takenIds,
         orientation: aspect,
+        draftId: opts.draftId,
       });
       if (photo) {
         takenIds.add(photo.id);
@@ -155,7 +173,7 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
     }
 
     if (!file && route.source !== "upload") {
-      file = await generateSceneImage(scene.text, { aspect });
+      file = await generateSceneImage(scene.text, { aspect, draftId: opts.draftId });
       if (file) {
         how = how || "generated";
         counts.generated++;
@@ -168,6 +186,14 @@ export async function buildPhotoStoryForDraft(opts: BuildOptions): Promise<Build
           },
         });
       }
+    }
+
+    // A file the caller banned counts as not sourced at all. Checked here
+    // rather than at each source so a cache hit cannot slip a rejected picture
+    // back in through the generated path.
+    if (file && bannedFiles.has(path.resolve(file))) {
+      file = null;
+      how = "";
     }
 
     if (!file) {

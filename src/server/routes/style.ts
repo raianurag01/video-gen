@@ -116,7 +116,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
       const variant = getActiveVariant(draft);
       if (!variant) { res.status(400).json({ error: "draft has no script variant" }); return; }
-      const rec = await deps.styleDirector.recommendStyle(draft.topic, variant);
+      const rec = await deps.styleDirector.recommendStyle(draft.topic, variant, draftId);
       res.json(rec);
     } catch (err) {
       next(err);
@@ -136,11 +136,11 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
       const styleType = draft.visualConfig.styleType;
       let plan: Record<string, unknown>;
       if (styleType === "whiteboard") {
-        plan = (await deps.styleDirector.buildWhiteboardPlan(variant, draft.visualConfig.artStyle)) as unknown as Record<string, unknown>;
+        plan = (await deps.styleDirector.buildWhiteboardPlan(variant, draft.visualConfig.artStyle, draftId)) as unknown as Record<string, unknown>;
       } else if (styleType === "typography") {
         plan = deps.styleDirector.buildTypographyPlan(variant) as unknown as Record<string, unknown>;
       } else if (styleType === "stock_footage") {
-        plan = (await deps.styleDirector.buildStockKeywords(variant)) as unknown as Record<string, unknown>;
+        plan = (await deps.styleDirector.buildStockKeywords(variant, draftId)) as unknown as Record<string, unknown>;
       } else {
         plan = { styleId: "presenter", requiresSelection: true };
       }

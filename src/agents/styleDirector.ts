@@ -108,13 +108,16 @@ function fallbackKeyword(text: string): string {
 }
 
 export class StyleDirectorAgent {
-  async recommendStyle(topic: string, script: Script): Promise<StyleRecommendation> {
+  async recommendStyle(topic: string, script: Script, draftId?: string): Promise<StyleRecommendation> {
     const summary = script.scenes
       .slice(0, 12)
       .map((s) => `- ${s.audio.text}`)
       .join("\n");
 
     return callGemini<StyleRecommendation>({
+      draftId,
+      agentName: "styleDirector",
+      action: "recommend_style",
       contents: `Pick the single best video style for this short-form video, then justify it in ONE sentence.
 
 Styles:
@@ -131,9 +134,12 @@ ${summary}`,
     }, StyleRecommendationSchema);
   }
 
-  async recommendStyleFromResearch(researchText: string): Promise<StyleRecommendation> {
+  async recommendStyleFromResearch(researchText: string, draftId?: string): Promise<StyleRecommendation> {
     const snippet = researchText.trim().slice(0, 4000);
     return callGemini<StyleRecommendation>({
+      draftId,
+      agentName: "styleDirector",
+      action: "recommend_style_research",
       contents: `Pick the single best video style for a short-form video made from the research below, then justify it in ONE sentence.
 
 Styles:
@@ -152,7 +158,7 @@ ${snippet}`,
    * AI-powered stock keyword extraction per scene.
    * Falls back to local dictionary if Gemini call fails.
    */
-  async buildStockKeywords(script: Script): Promise<StockKeywordPlan> {
+  async buildStockKeywords(script: Script, draftId?: string): Promise<StockKeywordPlan> {
     const sceneSummaries = script.scenes.map((s) => ({
       sceneId: s.sceneId,
       narration: s.audio.text.slice(0, 200),
@@ -160,6 +166,9 @@ ${snippet}`,
 
     try {
       const result = await callGemini<z.infer<typeof StockKeywordsZod>>({
+      draftId,
+      agentName: "styleDirector",
+      action: "stock_keywords",
         contents: `You are a stock footage search specialist. For each scene, pick the SINGLE best Pexels search keyword (1-2 words, concrete, visual) that would find a background video clip matching the narration's topic.
 
 Rules:
@@ -205,11 +214,14 @@ ${JSON.stringify(sceneSummaries, null, 2)}`,
     };
   }
 
-  async buildMusicBrief(topic: string, script: Script, styleType: StyleType): Promise<string> {
+  async buildMusicBrief(topic: string, script: Script, styleType: StyleType, draftId?: string): Promise<string> {
     const personality = getStyleSpec(styleType).musicPersonality;
     const summary = script.scenes.slice(0, 10).map((s) => s.audio.text).join(" ").slice(0, 900);
     try {
       const result = await callGemini<{ prompt: string }>({
+      draftId,
+      agentName: "styleDirector",
+      action: "music_brief",
         contents: `You are a music director choosing the background score for a short-form video.
 
 Base musical personality for this video style: ${personality}
@@ -228,7 +240,7 @@ ${formatLessonsBlock(getRelevantLessons({ styleType, agent: "styleDirector" }, 3
     }
   }
 
-  async buildWhiteboardPlan(script: Script, artStyle?: string): Promise<WhiteboardPlan> {
+  async buildWhiteboardPlan(script: Script, artStyle?: string, draftId?: string): Promise<WhiteboardPlan> {
     const artSpec = getArtStyleSpec(artStyle);
     const scenes = script.scenes.map((s) => ({
       sceneId: s.sceneId,
@@ -237,6 +249,9 @@ ${formatLessonsBlock(getRelevantLessons({ styleType, agent: "styleDirector" }, 3
     }));
 
     const parsed = await callGemini<z.infer<typeof WhiteboardPlanZod>>({
+      draftId,
+      agentName: "styleDirector",
+      action: "whiteboard_plan",
       contents: `You are a whiteboard-explainer storyboard artist. For each scene, describe ONE concrete illustration a whiteboard artist would draw by hand to represent that line, plus a short caption.
 
 Rules:
@@ -284,7 +299,7 @@ ${JSON.stringify(scenes, null, 2)}`,
     const extraGuidance = [imgLessons, CONSISTENCY_ANCHOR].filter(Boolean).join(" ");
 
     await mapWithConcurrency(allCards, 3, async (c) => {
-      const img = c.illustration ? await generateLineArt(c.illustration, { extraGuidance: extraGuidance || undefined, strokeLook: artSpec.promptModifier }) : null;
+      const img = c.illustration ? await generateLineArt(c.illustration, { extraGuidance: extraGuidance || undefined, strokeLook: artSpec.promptModifier, draftId }) : null;
       if (img) {
         c.image = img;
         const svgFile = await vectorizeIllustration(img);

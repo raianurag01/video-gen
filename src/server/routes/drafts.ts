@@ -3,8 +3,11 @@ import path from "path";
 import fs from "fs";
 import multer from "multer";
 import { randomUUID } from "crypto";
-import { PDFParse } from "pdf-parse";
-import mammoth from "mammoth";
+import {
+  extractDocumentText,
+  UnsupportedDocumentError,
+  EmptyDocumentError,
+} from "../../pipeline/documentText";
 import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
@@ -67,13 +70,33 @@ function validateVariants(
 // Falls back to the raw-text path used before this existed if the Researcher itself fails (source
 // too thin, verification exhausted its repairs) rather than introducing a new hard failure mode
 // on flows that never used to be able to fail this way.
+/**
+ * The draft's id, minted BEFORE any paid work starts.
+ *
+ * It used to be minted by randomUUID() at the point the finished draft was
+ * saved — which is AFTER research and scriptwriting have already run. Every
+ * Gemini call on a first-time upload therefore recorded `draftId: null`, and
+ * `evaluateBudget(draftId)` read ~zero for a draft that had in fact just spent
+ * most of its budget. Measured on a live run: 5 TTS calls attributed at Rs 7.28
+ * against a whole-day figure of Rs 202.12.
+ *
+ * Minting first costs nothing (a UUID is free and the row is written later
+ * either way) and makes the per-draft cap mean something.
+ */
+function mintDraftId(existingId?: string): string {
+  return existingId ?? randomUUID();
+}
+
 async function researchThenGenerate(
   researcher: ResearcherAgent,
   scriptwriter: ScriptwriterAgent,
   sourceText: string,
   resolvedStyle: string,
   resolvedPlatform: string | undefined,
-  draftId: string | undefined,
+  // Not optional any more. Every paid call below charges this id, so a caller
+  // that cannot name a draft cannot be attributed — which is precisely the hole
+  // this parameter used to leave open (see the mintDraftId comment below).
+  draftId: string,
   enableWebGrounding?: boolean,
   deliveryPreset?: string
 ): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null }> {
@@ -84,7 +107,7 @@ async function researchThenGenerate(
     );
     if (researchResult.status !== "failed" && researchResult.pack) {
       const { topic, variants } = await scriptwriter.generateVariants(
-        researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext, deliveryPreset
+        researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext, deliveryPreset, draftId
       );
       return { topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack };
     }
@@ -92,7 +115,7 @@ async function researchThenGenerate(
   } catch (err) {
     logger.warn({ error: (err as Error).message }, "ResearcherAgent threw — falling back to raw-text script generation");
   }
-  const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform, null, deliveryPreset);
+  const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform, null, deliveryPreset, draftId);
   return { topic, variants, researchPack: null };
 }
 
@@ -178,7 +201,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const revised = await deps.scriptwriter.reviseScript(currentScript, feedbackText, activeTab, draft.visualConfig.styleType);
+      const revised = await deps.scriptwriter.reviseScript(currentScript, feedbackText, activeTab, draft.visualConfig.styleType, draft.id);
 
       const updatedVariants = { ...draft.variants, [activeTab]: revised };
       const updated = deps.draftsDb.updateDraft(draftId, { variants: updatedVariants });
@@ -226,6 +249,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const resolvedStyle = resolveStyleType(styleType);
       const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
 
+      const newDraftId = mintDraftId(draftId);
       const researchResult = await researcher.run(
         {
           sourceText,
@@ -233,7 +257,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           styleHint: resolvedStyle,
           audienceHint,
         },
-        { draftId, enableWebGrounding }
+        { draftId: newDraftId, enableWebGrounding }
       );
 
       if (researchResult.status === "failed" || !researchResult.pack) {
@@ -277,7 +301,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         });
       } else {
         draft = {
-          id: randomUUID(),
+          id: newDraftId,
           createdAt: new Date().toISOString(),
           topic: researchResult.pack.topic || topic,
           variants,
@@ -314,8 +338,11 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const resolvedStyle = resolveStyleType(styleType);
       const resolvedPlatform = resolvePlatform(platform);
       const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
+      // Minted before the first paid call so research + scriptwriting are
+      // charged to this draft rather than to nobody.
+      const newDraftId = mintDraftId(existing?.id ?? draftId);
       const { topic, variants, researchPack } = await researchThenGenerate(
-        researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, enableWebGrounding, resolvedDelivery
+        researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, enableWebGrounding, resolvedDelivery
       );
       validateVariants(variants, resolvedStyle, resolvedPlatform);
 
@@ -339,7 +366,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       }
 
       const draft = {
-        id: randomUUID(),
+        id: newDraftId,
         createdAt: new Date().toISOString(),
         topic,
         variants,
@@ -409,32 +436,25 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           return;
         }
 
-        const ext = path.extname(file.originalname).toLowerCase();
-        let researchText = "";
-
-        if (ext === ".pdf") {
-          const parser = new PDFParse({ data: fs.readFileSync(file.path) });
-          const result = await parser.getText();
-          await parser.destroy();
-          researchText = result.text;
-        } else if (ext === ".docx") {
-          const result = await mammoth.extractRawText({ path: file.path });
-          researchText = result.value;
-        } else {
-          res.status(400).json({ error: "unsupported file type — use .pdf or .docx" });
-          return;
-        }
-
-        if (!researchText.trim()) {
-          res.status(400).json({ error: "no extractable text found in document" });
-          return;
+        // Extraction moved to pipeline/documentText so it can be tested against
+        // a real document instead of only through a multipart upload.
+        let researchText: string;
+        try {
+          researchText = await extractDocumentText(file.path);
+        } catch (extractErr) {
+          if (extractErr instanceof UnsupportedDocumentError || extractErr instanceof EmptyDocumentError) {
+            res.status(400).json({ error: extractErr.message });
+            return;
+          }
+          throw extractErr;
         }
 
         const resolvedStyle = resolveStyleType(styleType);
         const resolvedPlatform = resolvePlatform(platform);
         const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
+        const newDraftId = mintDraftId(existing?.id ?? draftId);
         const { topic, variants, researchPack } = await researchThenGenerate(
-          researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, draftId, wantsWebGrounding, resolvedDelivery
+          researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, wantsWebGrounding, resolvedDelivery
         );
         validateVariants(variants, resolvedStyle, resolvedPlatform);
 
@@ -457,7 +477,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         }
 
         const draft = {
-          id: randomUUID(),
+          id: newDraftId,
           createdAt: new Date().toISOString(),
           topic,
           variants,

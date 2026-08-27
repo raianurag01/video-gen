@@ -158,9 +158,40 @@ Use only for framing or current-events color — never state as an established f
 ${webContext.summary}`;
 }
 
+/**
+ * How much raw document the fallback path may send.
+ *
+ * The fallback (researcher failed, script written from raw text) used to send
+ * the whole document verbatim. A real 36,426-character upload then timed out
+ * all three variants at 3 x 30s and returned "All script variant generations
+ * failed" — the upload looked simply broken.
+ *
+ * The failure compounds, which is what makes it worth a constant: the harder a
+ * document is, the likelier the researcher fails on it, so the likelier this
+ * path runs — and hard documents are usually the long ones.
+ */
+const MAX_RAW_RESEARCH_CHARS = 14_000;
+
+/**
+ * Head and tail, not a plain prefix. Long-form research states its thesis at
+ * the top and its conclusions at the bottom; a prefix cut keeps the setup and
+ * throws away the payoff.
+ */
+export function capRawResearch(text: string, limit = MAX_RAW_RESEARCH_CHARS): string {
+  if (text.length <= limit) return text;
+  const head = Math.floor(limit * 0.65);
+  const tail = limit - head;
+  const omitted = text.length - limit;
+  return `${text.slice(0, head)}
+
+[... ${omitted} characters omitted from the middle of this document ...]
+
+${text.slice(-tail)}`;
+}
+
 function buildResearchContextBlock(research: ResearchPack | string, webContext?: WebContext | null): string {
   if (typeof research === "string") {
-    return `Research document:\n${research}${buildWebContextBlock(webContext)}`;
+    return `Research document:\n${capRawResearch(research)}${buildWebContextBlock(webContext)}`;
   }
 
   const beats = research.narrativeSpine?.beats ?? [];
@@ -325,15 +356,17 @@ export class ScriptwriterAgent {
     styleType?: string,
     platform?: string,
     webContext?: WebContext | null,
-    deliveryPreset?: string
+    deliveryPreset?: string,
+    /** Charges every variant's Gemini call to this draft. */
+    draftId?: string
   ): Promise<{ topic: string; variants: Record<string, Script> }> {
     const resolvedStyle = resolveStyleType(styleType);
 
     // Use Promise.allSettled — partial success is better than total failure
     const results = await Promise.allSettled([
-      this.generateVariant("variant_1_suspense", VARIANT_PROMPTS.variant_1_suspense, research, resolvedStyle, platform, webContext, deliveryPreset),
-      this.generateVariant("variant_2_action", VARIANT_PROMPTS.variant_2_action, research, resolvedStyle, platform, webContext, deliveryPreset),
-      this.generateVariant("variant_3_interactive", VARIANT_PROMPTS.variant_3_interactive, research, resolvedStyle, platform, webContext, deliveryPreset),
+      this.generateVariant("variant_1_suspense", VARIANT_PROMPTS.variant_1_suspense, research, resolvedStyle, platform, webContext, deliveryPreset, draftId),
+      this.generateVariant("variant_2_action", VARIANT_PROMPTS.variant_2_action, research, resolvedStyle, platform, webContext, deliveryPreset, draftId),
+      this.generateVariant("variant_3_interactive", VARIANT_PROMPTS.variant_3_interactive, research, resolvedStyle, platform, webContext, deliveryPreset, draftId),
     ]);
 
     const variants: Record<string, Script> = {};
@@ -360,7 +393,9 @@ export class ScriptwriterAgent {
     currentScript: Script,
     userFeedback: string,
     frameworkType: string,
-    styleType: StyleType
+    styleType: StyleType,
+    /** Charges this revision to the draft it belongs to. */
+    draftId?: string
   ): Promise<Script> {
     const cfg = VARIANT_PROMPTS[frameworkType] ?? VARIANT_PROMPTS["variant_1_suspense"];
     const narratorMode = narratorModeForStyle(styleType);
@@ -385,6 +420,9 @@ export class ScriptwriterAgent {
       : `This is a SINGLE-narrator script — every scene's speakerId MUST stay "host_A" and voicePreset MUST stay "guide_energetic". NEVER assign speakerId to "host_B" under any circumstances, even if the feedback seems to ask for it — there is only one narrator in this style.`;
 
     const parsed = await callGemini<Script>({
+      draftId,
+      agentName: "scriptWriter",
+      action: "revise_script",
       contents: `You are a video script editor. Apply the user's feedback to the dual-column AV script matrix below while strictly obeying the active framework constraints.
 
 Framework: ${cfg.framework} — ${cfg.wpm} WPM target
@@ -424,11 +462,20 @@ Rules:
     styleType: StyleType,
     platform?: string,
     webContext?: WebContext | null,
-    deliveryPreset?: string
+    deliveryPreset?: string,
+    draftId?: string
   ): Promise<{ script: Script; topic: string }> {
     const narratorMode = narratorModeForStyle(styleType);
 
     const parsed = await callGemini<z.infer<typeof ScriptWithTopicSchema>>({
+      draftId,
+      agentName: "scriptWriter",
+      action: "generate_variant",
+      // The longest prompt this codebase sends. The 30s default aborted all
+      // three variants on a real 36k-character upload; successful calls on the
+      // same document were measured in the 25-40s range, so 30s was sitting
+      // right on the boundary and failing whenever the model ran long.
+      timeoutMs: 90_000,
       systemInstruction: buildSystemPrompt(variantId, cfg, styleType, platform, deliveryPreset),
       contents: buildResearchContextBlock(research, webContext),
       responseSchema: SCRIPT_WITH_TOPIC_GEMINI,
@@ -479,6 +526,9 @@ Rules:
       : `This is a SINGLE-narrator script — every scene's speakerId MUST stay "host_A" and voicePreset MUST stay "guide_energetic". NEVER assign speakerId to "host_B" under any circumstances, even if the command seems to ask for it — there is only one narrator in this style.`;
 
     const parsed = await callGemini<{ targetSceneId: string; updatedScript: unknown }>({
+      draftId: fullDraft.id,
+      agentName: "scriptWriter",
+      action: "patch_scene",
       contents: `You are a video timeline patch editor. A user has typed a conversational edit command. Your job:
 1. Identify which single scene the command refers to (use keyword match, temporal reference, or positional proximity against the scene index).
 2. Apply the change to ONLY that scene's visual.action or audio.text (or both if the command touches both columns).

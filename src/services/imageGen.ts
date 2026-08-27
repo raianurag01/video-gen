@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { GoogleGenAI } from "@google/genai";
+import { spend, ESTIMATE } from "../core/budgetGuard";
 
 // Constructed lazily (not at module import) so it reads GEMINI_API_KEY after
 // dotenv has run — matches the pattern the other agents rely on.
@@ -51,7 +52,7 @@ function buildStyleSuffix(strokeLook: string): string {
 // selected whiteboard art style.
 export async function generateLineArt(
   sceneDescription: string,
-  opts?: { extraGuidance?: string; strokeLook?: string }
+  opts?: { extraGuidance?: string; strokeLook?: string; draftId?: string }
 ): Promise<string | null> {
   const styleSuffix = buildStyleSuffix(opts?.strokeLook ?? DEFAULT_STROKE_LOOK);
   const prompt = `${sceneDescription.trim()}. ${styleSuffix}${opts?.extraGuidance ? ` ${opts.extraGuidance}` : ""}`;
@@ -71,6 +72,7 @@ export async function generateLineArt(
         try {
           const { financialLedger } = require("../core/financialLedger");
           financialLedger.record({
+            draftId: opts?.draftId,
             agentName: "styleDirector",
             provider: "gemini",
             action: "generate_line_art",
@@ -121,7 +123,15 @@ const PHOTO_STYLE =
  */
 export async function generateSceneImage(
   sceneDescription: string,
-  opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string }
+  opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string; draftId?: string }
+): Promise<string | null> {
+  return spend("image.scene", opts?.draftId, ESTIMATE.image(), () =>
+    generateSceneImageUnguarded(sceneDescription, opts));
+}
+
+async function generateSceneImageUnguarded(
+  sceneDescription: string,
+  opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string; draftId?: string }
 ): Promise<string | null> {
   const shape =
     opts?.aspect === "landscape" ? "Wide landscape orientation, 16:9."
@@ -145,6 +155,7 @@ export async function generateSceneImage(
       try {
         const { financialLedger } = require("../core/financialLedger");
         financialLedger.record({
+          draftId: opts?.draftId,
           agentName: "imageGen",
           provider: "gemini",
           action: "generate_scene_photo",

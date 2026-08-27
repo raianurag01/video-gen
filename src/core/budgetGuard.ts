@@ -1,10 +1,8 @@
-import Database from "better-sqlite3";
 import path from "path";
 import { logger } from "./logger";
 import { USD_TO_INR_RATE } from "./pricingCatalog";
 
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
-const db = new Database(DB_FILE);
+import { db } from "./sqlite";
 
 export interface BudgetStatus {
   canProceed: boolean;
@@ -110,3 +108,52 @@ export class BudgetGuard {
 }
 
 export const budgetGuard = new BudgetGuard();
+
+/**
+ * The only sanctioned way to make a call that costs money.
+ *
+ * `assertBudget` had exactly one call site — the researcher — which meant the
+ * per-draft cap could not stop TTS, music composition, image generation, vision
+ * critique or transcription: the five most expensive things the pipeline does.
+ * A ledger that records without enforcing is an accountant, not a guard.
+ *
+ * Wrapping instead of asserting makes the check impossible to forget: there is
+ * no way to reach the provider call except through the gate.
+ *
+ * `estimateUsd` only has to be the right ORDER OF MAGNITUDE — it is the
+ * pre-flight guess. The real cost is written to the ledger by the callee, and
+ * the next call's check reads that.
+ */
+export async function spend<T>(
+  label: string,
+  draftId: string | undefined,
+  estimateUsd: number,
+  fn: () => Promise<T>
+): Promise<T> {
+  const status = budgetGuard.evaluateBudget(draftId, estimateUsd);
+  if (!status.canProceed) {
+    logger.warn({ label, draftId, estimateUsd }, "Spend blocked by budget cap");
+    throw new Error(`[BUDGET_CAP_EXCEEDED] ${label}: ${status.reason}`);
+  }
+  return fn();
+}
+
+/** Rough pre-flight cost estimates, in USD. Deliberately pessimistic. */
+export const ESTIMATE = {
+  /** ElevenLabs TTS, ~$0.30 per 1k characters on the creator tier. */
+  tts: (chars: number) => Math.max(0.002, (chars / 1000) * 0.3),
+  /** ElevenLabs Music, billed per request. */
+  music: () => 0.15,
+  /** Gemini image generation, per image. */
+  image: (n = 1) => 0.04 * n,
+  /** Gemini vision, per frame examined. */
+  vision: (frames: number) => 0.002 * frames,
+  /**
+   * Ranking stock candidates visually: one call per candidate, and an image is
+   * a flat 258 tokens at any resolution (measured against the API, not assumed).
+   * At Flash's $0.30/M that is ~$0.00008 per photo before the text prompt.
+   */
+  rankPhotos: (candidates: number) => 0.0002 * candidates,
+  /** Speech-to-text, per minute of audio. */
+  transcribe: (seconds: number) => (seconds / 60) * 0.006,
+} as const;
