@@ -13,6 +13,8 @@ import {
   type NarrationOutput,
 } from "../../services/videoRenderer";
 import { composeScore } from "../../services/musicComposer";
+import { polishNarrationClip } from "../../services/narrationPolish";
+import { spend, ESTIMATE } from "../../core/budgetGuard";
 import {
   getStyleSpec,
   assertNarratorModeMatches,
@@ -318,8 +320,11 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const durationSeconds = probeMediaDuration(finalOutputPath) || variant?.meta.totalSeconds || 0;
       if (durationSeconds <= 0) return;
       const brief = draft.musicBrief
-        || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType) : null);
-      const musicPath = brief ? await composeScore(brief, Math.round(durationSeconds * 1000)) : null;
+        || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType, draftId) : null);
+      const musicPath = brief
+        ? await spend("music.compose", draftId, ESTIMATE.music(), () =>
+            composeScore(brief, Math.round(durationSeconds * 1000), draftId))
+        : null;
       if (musicPath) {
         await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
         deps.draftsDb.updateDraft(draftId, { musicBrief: brief });
@@ -715,16 +720,18 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         const voiceId = draft.voiceId || process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID;
         const isEdgeScene = targetIdx === 0 || targetIdx === updatedScript.scenes.length - 1;
 
-        const result = await getElevenLabsClient().textToSpeech.convertWithTimestamps(
+        const patchTtsText = applyEmphasisMarkup(sceneText, patchedScene?.audio.emphasis);
+        const result = await spend("tts.patch", draftId, ESTIMATE.tts(patchTtsText.length), () =>
+          getElevenLabsClient().textToSpeech.convertWithTimestamps(
           voiceId,
           {
-            text: applyEmphasisMarkup(sceneText, patchedScene?.audio.emphasis),
+            text: patchTtsText,
             modelId: "eleven_multilingual_v2",
             outputFormat: "mp3_44100_128",
             voiceSettings: buildVoiceSettings(updatedScript.framework, patchedScene?.speakerId, isEdgeScene),
           },
           { timeoutInSeconds: 25 }
-        );
+        ));
 
         fs.writeFileSync(audioPath, Buffer.from(result.audioBase64, "base64"));
 
@@ -739,6 +746,9 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         }
 
         await trimTrailingSilence(audioPath);
+        // Same polish the full generate applies, or a chat-patched scene would
+        // come back audibly rawer than the scenes either side of it.
+        await polishNarrationClip(audioPath, { speakerId: patchedScene?.speakerId });
 
         deps.draftsDb.updateDraft(draftId, { audioStatus: "ready" });
       } catch (ttsErr) {

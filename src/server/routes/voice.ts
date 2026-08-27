@@ -6,6 +6,8 @@ import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
 import { DraftsDB } from "../../pipeline/db";
 import { trimTrailingSilence } from "../../services/videoRenderer";
+import { polishNarrationClip } from "../../services/narrationPolish";
+import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { getElevenLabsClient } from "../../core/elevenlabs";
 import { mapWithConcurrency } from "../../core/concurrency";
 import { FFMPEG } from "../../core/ffmpeg";
@@ -248,16 +250,18 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
 
                 console.log(`[VOICEOVER TRACE] 2. scene ${scene.sceneId}: calling ElevenLabs textToSpeech.convertWithTimestamps`);
                 const isEdgeScene = idx === 0 || idx === variant.scenes.length - 1;
-                const result = await getElevenLabsClient().textToSpeech.convertWithTimestamps(
+                const sceneTtsText = applyEmphasisMarkup(scene.audio.text, scene.audio.emphasis);
+                const result = await spend("tts.scene", draftId, ESTIMATE.tts(sceneTtsText.length), () =>
+                  getElevenLabsClient().textToSpeech.convertWithTimestamps(
                   sceneVoiceId,
                   {
-                    text: applyEmphasisMarkup(scene.audio.text, scene.audio.emphasis),
+                    text: sceneTtsText,
                     modelId: "eleven_multilingual_v2",
                     outputFormat: "mp3_44100_128",
                     voiceSettings: buildVoiceSettings(variant.framework, scene.speakerId, isEdgeScene),
                   },
                   { timeoutInSeconds: 25 }
-                );
+                ));
 
                 fs.writeFileSync(scenePath, Buffer.from(result.audioBase64, "base64"));
 
@@ -284,6 +288,12 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
                 }
 
                 await trimTrailingSilence(scenePath);
+
+                // Broadcast polish, applied HERE — on the per-scene file — because
+                // this is the file the renderer reads. The feature this replaces
+                // filtered only the concatenated preview track, so it changed what
+                // you heard in the dashboard and nothing about the finished video.
+                await polishNarrationClip(scenePath, { speakerId: scene.speakerId });
 
                 console.log(`[VOICEOVER TRACE] 4. scene ${scene.sceneId}: wrote ${scenePath}`);
                 return scenePath;
