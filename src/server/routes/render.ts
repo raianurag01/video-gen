@@ -24,6 +24,7 @@ import {
 import { resolveArtStyle } from "../../pipeline/artStyleSpec";
 import { getElevenLabsClient } from "../../core/elevenlabs";
 import { FFMPEG, probeMediaDuration } from "../../core/ffmpeg";
+import { financialLedger } from "../../core/financialLedger";
 import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
 import { runUnderRenderLimit } from "../../core/renderConcurrency";
 import { distillAndStore } from "../../pipeline/agentMemory";
@@ -214,7 +215,12 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       ? { width: 1280, height: 720 }
       : { width: 720, height: 1280 };
 
-    const createRes = await heygenFetch("/v2/video/generate", {
+    // The only call in the pipeline that can outspend the entire video budget on
+    // its own, and it had no gate. Estimated from the script's own duration,
+    // which is what HeyGen bills against.
+    const estSeconds = Math.max(1, Math.round(variant.meta.totalSeconds || 30));
+    const createRes = await spend("heygen.render", draftId, ESTIMATE.heygen(estSeconds), () =>
+      heygenFetch("/v2/video/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -224,7 +230,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         }],
         dimension,
       }),
-    });
+    }));
     const createData = await createRes.json() as { error?: unknown; data?: { video_id?: string } };
     if (!createRes.ok || createData.error || !createData.data?.video_id) {
       throw new Error(`HeyGen generate failed: ${JSON.stringify(createData.error ?? createData)}`);
@@ -254,6 +260,23 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       Readable.fromWeb(dl.body as import("node:stream/web").ReadableStream<Uint8Array>),
       fs.createWriteStream(finalPath)
     );
+
+    // Record what it actually cost, measured off the delivered file rather than
+    // the script estimate. Without this the gate above can never accumulate:
+    // spend() reads the ledger, so an unrecorded provider is invisible to the
+    // cap no matter how many times it runs — and this is the priciest of them.
+    try {
+      const actualSeconds = probeMediaDuration(finalPath) || estSeconds;
+      financialLedger.record({
+        draftId,
+        agentName: "videoRenderer",
+        provider: "heygen",
+        action: "avatar_render",
+        modelOrAction: "avatar_render",
+        unitsUsed: Math.round(actualSeconds),
+        unitType: "seconds",
+      });
+    } catch { /* never fail a finished render over bookkeeping */ }
 
     deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
   }

@@ -154,6 +154,14 @@ export const ESTIMATE = {
    * At Flash's $0.30/M that is ~$0.00008 per photo before the text prompt.
    */
   rankPhotos: (candidates: number) => 0.0002 * candidates,
+  /**
+   * HeyGen avatar render, billed per second of finished video.
+   *
+   * By a wide margin the most expensive call in the pipeline: at $0.10/s a
+   * 30-second presenter video is $3.00, roughly Rs 264 — about six times the
+   * whole-video budget every other style is held to. It ran ungated.
+   */
+  heygen: (seconds: number) => 0.10 * Math.max(1, seconds),
   /** Speech-to-text, per minute of audio. */
   transcribe: (seconds: number) => (seconds / 60) * 0.006,
 } as const;

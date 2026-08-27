@@ -55,6 +55,7 @@ test("spend attribution", async (t) => {
       "services/imageGen.ts",
       "services/musicComposer.ts",
       "agents/researcher/webContext.ts",
+      "server/routes/render.ts",
     ];
     const offenders: string[] = [];
 
@@ -102,6 +103,25 @@ test("spend attribution", async (t) => {
     );
   });
 
+  await t.test("a cache hit is never refused by the budget", () => {
+    // Both image paths check their cache BEFORE the gate. Wrapping the whole
+    // function — which generateSceneImage used to do — meant an exhausted
+    // budget refused images already sitting on disk, which costs nothing.
+    const src = read("services/imageGen.ts");
+    for (const marker of ['const cacheFile = path.join(CACHE_DIR, `${hash}.png`)',
+                          'const cacheFile = path.join(CACHE_DIR, `photo_${hash}.png`)']) {
+      const at = src.indexOf(marker);
+      assert.ok(at !== -1, `cache line missing: ${marker}`);
+      const after = src.slice(at);
+      const cacheReturn = after.indexOf("return cacheFile;");
+      const gate = after.indexOf("spend(");
+      assert.ok(
+        cacheReturn !== -1 && gate !== -1 && cacheReturn < gate,
+        "the cache check must come before the spend() gate"
+      );
+    }
+  });
+
   await t.test("spend() still gates the expensive providers", () => {
     const gated: Array<[string, RegExp]> = [
       ["server/routes/voice.ts", /spend\("tts\.scene"/],
@@ -110,6 +130,8 @@ test("spend attribution", async (t) => {
       ["server/routes/timeline.ts", /spend\("vision\.critique"/],
       ["services/transcribe.ts", /spend\("transcribe"/],
       ["services/imageGen.ts", /spend\("image\.scene"/],
+      ["services/imageGen.ts", /spend\("image\.lineArt"/],
+      ["server/routes/render.ts", /spend\("heygen\.render"/],
       ["services/pexels.ts", /spend\("vision\.rankPhotos"/],
     ];
     for (const [rel, re] of gated) {

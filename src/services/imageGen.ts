@@ -58,10 +58,16 @@ export async function generateLineArt(
   const prompt = `${sceneDescription.trim()}. ${styleSuffix}${opts?.extraGuidance ? ` ${opts.extraGuidance}` : ""}`;
   const hash = crypto.createHash("sha1").update(prompt).digest("hex").slice(0, 16);
   const cacheFile = path.join(CACHE_DIR, `${hash}.png`);
+  // Cache hit costs nothing, so it is checked BEFORE the budget gate. Refusing
+  // a free file because a cap is reached would be gratuitous.
   if (fs.existsSync(cacheFile)) return cacheFile;
 
   try {
-    const res = await client().models.generateContent({ model: IMAGE_MODEL, contents: prompt });
+    // Whiteboard generates one illustration per card and this was the one image
+    // path with no gate on it — it recorded the spend afterwards but nothing
+    // could stop it.
+    const res = await spend("image.lineArt", opts?.draftId, ESTIMATE.image(), () =>
+      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }));
     const parts = res.candidates?.[0]?.content?.parts ?? [];
     for (const p of parts) {
       const data = (p as { inlineData?: { data?: string } }).inlineData?.data;
@@ -125,11 +131,10 @@ export async function generateSceneImage(
   sceneDescription: string,
   opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string; draftId?: string }
 ): Promise<string | null> {
-  return spend("image.scene", opts?.draftId, ESTIMATE.image(), () =>
-    generateSceneImageUnguarded(sceneDescription, opts));
+  return generateSceneImageInner(sceneDescription, opts);
 }
 
-async function generateSceneImageUnguarded(
+async function generateSceneImageInner(
   sceneDescription: string,
   opts?: { aspect?: "portrait" | "landscape" | "square"; extraGuidance?: string; draftId?: string }
 ): Promise<string | null> {
@@ -142,10 +147,13 @@ async function generateSceneImageUnguarded(
   }`;
   const hash = crypto.createHash("sha1").update(prompt).digest("hex").slice(0, 16);
   const cacheFile = path.join(CACHE_DIR, `photo_${hash}.png`);
+  // Before the gate: see generateLineArt. The gate used to wrap this whole
+  // function, so an exhausted budget refused images that were already on disk.
   if (fs.existsSync(cacheFile)) return cacheFile;
 
   try {
-    const res = await client().models.generateContent({ model: IMAGE_MODEL, contents: prompt });
+    const res = await spend("image.scene", opts?.draftId, ESTIMATE.image(), () =>
+      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }));
     const parts = res.candidates?.[0]?.content?.parts ?? [];
     for (const p of parts) {
       const data = (p as { inlineData?: { data?: string } }).inlineData?.data;
