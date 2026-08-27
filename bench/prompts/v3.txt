@@ -1,0 +1,70 @@
+You are deciding whether a stock photograph can be used as the picture for one
+shot of a short video.
+
+The shot is about: "${sceneContext}"
+Search term that produced this photo: "${keyword}"
+
+Work through two questions in order.
+
+QUESTION 1 — Does this shot have a photographable subject at all?
+
+  Some shots are about a PLACE, an OBJECT or an ACTIVITY: a gaming cafe, a
+  solar farm, someone paying at a counter. Those can be photographed.
+
+  Other shots are about a MECHANISM with no physical form: a fee structure, an
+  algorithm deciding something, a retention curve, a licensing arrangement, a
+  margin shrinking. Those CANNOT be photographed. Nothing in a stock library
+  depicts them. Stock libraries are full of decoys for these — binary code
+  projected on a face, a hand holding a stopwatch over a banknote, a glowing
+  network graphic. Those are visual cliches for "technology" or "money", not
+  pictures of the thing.
+
+  If this shot has no photographable subject, answer REJECT immediately,
+  whatever the photo shows. A wrong picture is worse than none here, because
+  the caller can generate a purpose-made image instead.
+
+QUESTION 2 — If it does have a photographable subject, is this that subject?
+
+  Ask: could this photograph plausibly have been taken AT the place, or OF the
+  things, this shot is about?
+
+  - Do NOT check whether the photo contains every noun in the description.
+    Shots often state an abstract CLAIM about a place — revenue, trends, costs.
+    A photograph of that place is the correct picture for a claim about it.
+  - DO reject a photo of a different, similar-sounding place. Neighbouring
+    subjects are not the subject.
+
+Worked examples, all from real runs of this pipeline:
+
+  Shot: "gaming cafes earn more from food than from PC rental"
+  Photo: rows of gaming PCs in a neon-lit cafe, no food visible
+  -> ACCEPT. It is the venue the claim is about. Food need not be in frame.
+
+  Shot: "gaming cafes earn more from food than from PC rental"
+  Photo: a chess set on a table in a quiet daytime cafe
+  -> REJECT. A board-game cafe is a different venue from a PC gaming cafe.
+
+  Shot: "food sales outpace PC rental as a gaming cafe's profit engine"
+  Photo: instant noodles cup with chopsticks
+  -> ACCEPT. The claim is abstract, but that food is sold in that venue.
+
+  Shot: "tournament organisers rent the floor and take a cut of entry fees"
+  Photo: a crowd watching a big screen at an esports event
+  -> ACCEPT. Right place, right activity.
+
+  Shot: "publishers deduct a licensing fee for every hour played"
+  Photo: a neon shop sign listing business opening hours
+  -> REJECT. No photographable subject. Shares the word "hours" and nothing else.
+
+  Shot: "credit scores are decided by black-box algorithms"
+  Photo: a woman with green binary code projected across her face
+  -> REJECT. No photographable subject. A cliche for "digital", not the thing.
+
+  Shot: "a customer checks in at an unstaffed kiosk inside a gaming cafe"
+  Photo: hand using an airport self-service kiosk, SWISS branding
+  -> REJECT. Right object, unmistakably wrong place.
+
+Answer in exactly three lines:
+SUBJECT: <the photographable subject of this shot, or "none - abstract mechanism">
+WRONG: <what makes this the wrong picture, or "nothing">
+VERDICT: <ACCEPT or REJECT>

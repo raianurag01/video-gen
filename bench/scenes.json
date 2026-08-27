@@ -1,0 +1,86 @@
+[
+  {
+    "id": "cafe_interior",
+    "kind": "concrete",
+    "keyword": "gaming cafe interior",
+    "context": "India's booming gaming cafes aren't really about gaming anymore"
+  },
+  {
+    "id": "noodles",
+    "kind": "concrete",
+    "keyword": "instant noodles bowl",
+    "context": "high-margin food and drinks are their biggest profit drivers"
+  },
+  {
+    "id": "esports_crowd",
+    "kind": "concrete",
+    "keyword": "esports tournament crowd",
+    "context": "they host huge tournaments, selling snacks to spectators"
+  },
+  {
+    "id": "pos_terminal",
+    "kind": "concrete",
+    "keyword": "card payment terminal",
+    "context": "customers pay at the counter before their session starts"
+  },
+  {
+    "id": "solar_panels",
+    "kind": "concrete",
+    "keyword": "solar panel field",
+    "context": "India installed a record thirty gigawatts of solar capacity"
+  },
+  {
+    "id": "server_racks",
+    "kind": "concrete",
+    "keyword": "data centre server racks",
+    "context": "the compute powering these models sits in rented data centres"
+  },
+  {
+    "id": "rental_margin",
+    "kind": "abstract",
+    "keyword": "gaming cafe computers",
+    "context": "PC rental margins shrunk from licensing fees, making the old model unsustainable"
+  },
+  {
+    "id": "profit_shift",
+    "kind": "abstract",
+    "keyword": "cafe counter snacks",
+    "context": "food sales quietly overtook rental income as the main profit engine"
+  },
+  {
+    "id": "labour_costs",
+    "kind": "abstract",
+    "keyword": "self service kiosk",
+    "context": "unstaffed check-in kiosks cut labour costs by nearly a third"
+  },
+  {
+    "id": "grid_bottleneck",
+    "kind": "abstract",
+    "keyword": "electricity transmission",
+    "context": "the bottleneck is no longer panels, it is transmission lines and storage"
+  },
+  {
+    "id": "battery_cost",
+    "kind": "abstract",
+    "keyword": "battery storage facility",
+    "context": "battery costs must fall another thirty percent to beat coal on price"
+  },
+  {
+    "id": "algocracy",
+    "kind": "absent",
+    "keyword": "algorithmic governance",
+    "context": "credit scores and job prospects are dictated by black-box algorithms"
+  },
+  {
+    "id": "licensing_fee",
+    "kind": "absent",
+    "keyword": "per hour licensing fee",
+    "context": "publishers deduct a licensing fee for every hour played commercially"
+  },
+  {
+    "id": "retention_hook",
+    "kind": "absent",
+    "keyword": "short form retention",
+    "context": "the first three seconds decide whether the viewer keeps watching"
+  }
+]

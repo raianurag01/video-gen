@@ -99,7 +99,8 @@ output/<draftId>/
 npm run dev     # ts-node src/server/index.ts (dashboard)
 npm run build   # tsc -> dist/
 npm start       # node dist/index.js
-npm test        # timing-math unit tests
+npm test        # unit tests (no ffmpeg, no browser)
+npm run test:render  # golden render checks — real ffmpeg, asserts on the output file
 ```
 
 ## Environment variables
@@ -116,3 +117,7 @@ npm test        # timing-math unit tests
 | `SYNC_API_KEY` | no | Sync.so photo lip-sync button |
 | `HOST_A_NAME` / `HOST_B_NAME` | no | Host display names in generated scripts |
 | `FFMPEG_PATH` | no | Absolute path to ffmpeg if not on `PATH` |
+| `VIDEO_GEN_DB` | no | SQLite file location (default `data/app.db`) |
+| `FINANCIAL_MAX_DRAFT_COST_USD` | no | Per-draft spend cap, enforced on every paid call (default 1.50) |
+| `FINANCIAL_MAX_DAILY_COST_USD` | no | Daily spend cap across all drafts (default 20.00) |
+| `USD_TO_INR_RATE` | no | FX rate for INR display (default 86.5 — set it, the default goes stale) |

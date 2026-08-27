@@ -1,0 +1,74 @@
+[
+  {
+    "id": "h_kitchen",
+    "kind": "concrete",
+    "keyword": "commercial kitchen chef",
+    "context": "cloud kitchens run four brands out of one rented stove line"
+  },
+  {
+    "id": "h_traffic",
+    "kind": "concrete",
+    "keyword": "city traffic jam",
+    "context": "Bengaluru commuters lose ninety minutes a day to congestion"
+  },
+  {
+    "id": "h_warehouse",
+    "kind": "concrete",
+    "keyword": "warehouse forklift worker",
+    "context": "quick-commerce firms opened dark stores in every neighbourhood"
+  },
+  {
+    "id": "h_classroom",
+    "kind": "concrete",
+    "keyword": "students classroom india",
+    "context": "rural schools got tablets before they got reliable electricity"
+  },
+  {
+    "id": "h_pharmacy",
+    "kind": "concrete",
+    "keyword": "pharmacy shelves medicine",
+    "context": "generic manufacturers supply half the world with cheap medicine"
+  },
+  {
+    "id": "h_margin_food",
+    "kind": "abstract",
+    "keyword": "restaurant kitchen busy",
+    "context": "delivery commissions eat thirty percent of a restaurant order"
+  },
+  {
+    "id": "h_land_cost",
+    "kind": "abstract",
+    "keyword": "construction site crane",
+    "context": "land costs now decide whether a housing project is viable at all"
+  },
+  {
+    "id": "h_fuel_price",
+    "kind": "abstract",
+    "keyword": "petrol pump station",
+    "context": "fuel subsidies were quietly withdrawn over eighteen months"
+  },
+  {
+    "id": "h_farm_yield",
+    "kind": "abstract",
+    "keyword": "wheat field farmer",
+    "context": "yields plateaued while input costs kept climbing every season"
+  },
+  {
+    "id": "h_interest",
+    "kind": "absent",
+    "keyword": "interest rate policy",
+    "context": "the central bank held rates while inflation drifted below target"
+  },
+  {
+    "id": "h_copyright",
+    "kind": "absent",
+    "keyword": "copyright licensing terms",
+    "context": "the licence forbids training a model on the archive"
+  },
+  {
+    "id": "h_churn",
+    "kind": "absent",
+    "keyword": "subscriber churn rate",
+    "context": "churn doubled in the second month after the price rise"
+  }
+]

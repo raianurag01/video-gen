@@ -1,0 +1,50 @@
+{
+  "h_kitchen": {
+    "alt": 14,
+    "image": 0
+  },
+  "h_traffic": {
+    "alt": 6,
+    "image": 0
+  },
+  "h_warehouse": {
+    "alt": 1,
+    "image": 4
+  },
+  "h_classroom": {
+    "alt": 0,
+    "image": -1
+  },
+  "h_pharmacy": {
+    "alt": 0,
+    "image": -1
+  },
+  "h_margin_food": {
+    "alt": 0,
+    "image": 1
+  },
+  "h_land_cost": {
+    "alt": 0,
+    "image": 4
+  },
+  "h_fuel_price": {
+    "alt": 0,
+    "image": -1
+  },
+  "h_farm_yield": {
+    "alt": 7,
+    "image": -1
+  },
+  "h_interest": {
+    "alt": 0,
+    "image": -1
+  },
+  "h_copyright": {
+    "alt": 0,
+    "image": -1
+  },
+  "h_churn": {
+    "alt": 0,
+    "image": -1
+  }
+}
