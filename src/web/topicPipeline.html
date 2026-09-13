@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Topic → Shorts | Video Gen</title>
+<meta name="description" content="Turn any topic into a research-backed 60-second YouTube Short with AI narration and xAI generated video clips." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+/* ── Reset & tokens ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:       #07070f;
+  --surface:  #10101a;
+  --surface2: #18182a;
+  --border:   #252540;
+  --accent:   #7c6bff;
+  --accent2:  #b06bff;
+  --green:    #22c55e;
+  --red:      #ef4444;
+  --text:     #e8e8f2;
+  --muted:    #6a6a8a;
+  --r:        16px;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* ── Background glow ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 60% 40% at 20% 10%, rgba(124,107,255,.12) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 35% at 80% 90%, rgba(176,107,255,.1) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ── Layout ── */
+.page { position: relative; z-index: 1; max-width: 820px; margin: 0 auto; padding: 3.5rem 1.25rem 5rem; }
+
+/* ── Header ── */
+.header { text-align: center; margin-bottom: 3.5rem; }
+.badge {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  background: linear-gradient(135deg, rgba(124,107,255,.18), rgba(176,107,255,.18));
+  border: 1px solid rgba(124,107,255,.35);
+  color: var(--accent2);
+  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+  padding: 0.35rem 0.9rem; border-radius: 100px; margin-bottom: 1.25rem;
+}
+h1 {
+  font-size: clamp(2rem, 6vw, 3.2rem);
+  font-weight: 800; line-height: 1.1;
+  background: linear-gradient(135deg, #fff 30%, var(--accent2));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+  margin-bottom: 0.75rem;
+}
+.tagline { color: var(--muted); font-size: 1rem; line-height: 1.5; }
+
+/* ── Card ── */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 2rem;
+  margin-bottom: 1.5rem;
+}
+
+/* ── Form ── */
+.field-label {
+  display: block; font-size: 0.78rem; font-weight: 600;
+  color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em;
+  margin-bottom: 0.6rem;
+}
+.topic-input {
+  width: 100%;
+  background: var(--surface2); border: 1.5px solid var(--border);
+  color: var(--text); border-radius: 10px;
+  padding: 0.85rem 1rem; font-size: 1.05rem; font-family: inherit;
+  outline: none; transition: border-color 0.2s;
+}
+.topic-input::placeholder { color: var(--muted); }
+.topic-input:focus { border-color: var(--accent); }
+
+/* ── Manual research toggle ── */
+.manual-toggle {
+  display: flex; align-items: center; gap: 0.5rem;
+  background: none; border: 1px dashed var(--border);
+  color: var(--muted); border-radius: 8px;
+  padding: 0.55rem 1rem; font-size: 0.82rem; font-weight: 500; font-family: inherit;
+  cursor: pointer; margin-top: 1.25rem; transition: border-color .2s, color .2s;
+  width: 100%;
+}
+.manual-toggle:hover { border-color: var(--accent); color: var(--accent); }
+
+.manual-section { display: none; margin-top: 1.25rem; }
+.manual-section.open { display: block; }
+
+.manual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+@media (max-width: 580px) { .manual-grid { grid-template-columns: 1fr; } }
+
+.manual-textarea {
+  width: 100%; height: 120px; resize: vertical;
+  background: var(--surface2); border: 1.5px solid var(--border);
+  color: var(--text); border-radius: 8px;
+  padding: 0.7rem 0.85rem; font-size: 0.82rem; font-family: inherit; line-height: 1.55;
+  outline: none; transition: border-color 0.2s;
+}
+.manual-textarea::placeholder { color: var(--muted); }
+.manual-textarea:focus { border-color: var(--accent); }
+
+/* ── Generate button ── */
+.generate-btn {
+  width: 100%; margin-top: 1.75rem;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff; border: none; border-radius: 12px;
+  padding: 1rem; font-size: 1rem; font-weight: 700; font-family: inherit;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.6rem;
+  transition: opacity .2s, transform .1s; letter-spacing: 0.02em;
+}
+.generate-btn:hover:not(:disabled) { opacity: 0.92; }
+.generate-btn:active:not(:disabled) { transform: scale(0.98); }
+.generate-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── Progress panel ── */
+.progress-panel { display: none; }
+.progress-panel.active { display: block; }
+
+.progress-header {
+  display: flex; align-items: center; gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+.progress-title { font-size: 1rem; font-weight: 600; }
+.topic-chip {
+  background: rgba(124,107,255,.15); border: 1px solid rgba(124,107,255,.3);
+  color: var(--accent); font-size: 0.75rem; font-weight: 600;
+  padding: 0.2rem 0.65rem; border-radius: 100px;
+}
+
+.steps { display: flex; flex-direction: column; gap: 0.75rem; }
+
+.step {
+  display: flex; align-items: flex-start; gap: 0.85rem;
+  padding: 0.85rem 1rem; border-radius: 10px;
+  background: var(--surface2); border: 1px solid var(--border);
+  transition: border-color .3s, background .3s;
+}
+.step.active  { border-color: var(--accent);  background: rgba(124,107,255,.08); }
+.step.done    { border-color: var(--green);   background: rgba(34,197,94,.05); }
+.step.error   { border-color: var(--red);     background: rgba(239,68,68,.06); }
+
+.step-icon {
+  flex-shrink: 0; width: 28px; height: 28px;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 0.75rem; font-weight: 700;
+  background: var(--surface); border: 1.5px solid var(--border);
+  color: var(--muted); transition: all .3s;
+}
+.step.active  .step-icon { border-color: var(--accent);  color: var(--accent); animation: spin 1.2s linear infinite; }
+.step.done    .step-icon { border-color: var(--green);   background: var(--green); color: #fff; animation: none; }
+.step.error   .step-icon { border-color: var(--red);     background: var(--red);   color: #fff; animation: none; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.step-text { flex: 1; }
+.step-name { font-size: 0.88rem; font-weight: 600; margin-bottom: 0.15rem; }
+.step-detail { font-size: 0.75rem; color: var(--muted); }
+
+/* ── Progress bar ── */
+.progress-bar-wrap {
+  margin-top: 1.5rem; background: var(--surface2);
+  border-radius: 100px; height: 6px; overflow: hidden;
+}
+.progress-bar-fill {
+  height: 100%; border-radius: 100px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width .6s ease; width: 0%;
+}
+
+/* ── Error banner ── */
+.error-banner {
+  display: none; align-items: flex-start; gap: 0.75rem;
+  background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.3);
+  color: #fca5a5; border-radius: 10px; padding: 1rem; margin-top: 1rem;
+  font-size: 0.85rem; line-height: 1.5;
+}
+.error-banner.show { display: flex; }
+
+/* ── Results section ── */
+.results-section { display: none; }
+.results-section.show { display: block; }
+
+.results-header {
+  display: flex; align-items: center; gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+.results-header h2 { font-size: 1.2rem; font-weight: 700; }
+.success-pill {
+  background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.3);
+  color: var(--green); font-size: 0.72rem; font-weight: 700;
+  padding: 0.2rem 0.65rem; border-radius: 100px; text-transform: uppercase; letter-spacing: 0.08em;
+}
+
+/* ── Video Player Showcase ── */
+.video-showcase {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 1.75rem 1.25rem;
+  margin-bottom: 1.5rem;
+}
+.video-frame {
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 9 / 16;
+  background: #000;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.6);
+  border: 2px solid rgba(124,107,255,0.4);
+}
+.video-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.video-meta-title {
+  margin-top: 1rem;
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-align: center;
+}
+.video-meta-sub {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+  margin-bottom: 1rem;
+  text-align: center;
+}
+
+/* ── Audio player card ── */
+.audio-card {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem;
+  display: flex; align-items: center; gap: 1rem;
+}
+.audio-icon { font-size: 1.8rem; }
+.audio-meta-wrap { flex: 1; }
+.audio-label { font-weight: 600; font-size: 0.95rem; margin-bottom: 0.2rem; }
+.audio-meta { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.6rem; }
+audio { width: 100%; accent-color: var(--accent); }
+
+/* ── Download bar ── */
+.dl-bar { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 1.5rem; }
+.dl-btn {
+  display: flex; align-items: center; gap: 0.4rem;
+  background: var(--surface2); border: 1px solid var(--border);
+  color: var(--text); padding: 0.55rem 0.95rem; border-radius: 8px;
+  font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  text-decoration: none; font-family: inherit;
+  transition: border-color .2s, background .2s, transform .1s;
+}
+.dl-btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  border: none;
+}
+.dl-btn:hover { border-color: var(--accent); background: var(--surface); }
+.dl-btn.primary:hover { opacity: 0.92; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+
+/* ── Scene cards ── */
+.scenes-heading { font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 1rem; }
+
+.scene-cards { display: flex; flex-direction: column; gap: 1.25rem; }
+
+.scene-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; overflow: hidden;
+  transition: border-color .2s; animation: fadeUp .4s ease both;
+}
+@keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
+.scene-card:hover { border-color: var(--accent); }
+
+.scene-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 0.9rem 1.1rem; background: var(--surface2); border-bottom: 1px solid var(--border);
+}
+.scene-title-row { display: flex; align-items: center; gap: 0.5rem; }
+.scene-num {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff; font-size: 0.72rem; font-weight: 700;
+  padding: 0.22rem 0.6rem; border-radius: 5px;
+}
+.scene-style-tag { font-size: 0.72rem; color: var(--muted); text-transform: capitalize; }
+.scene-timing { display: flex; gap: 0.4rem; }
+.timing-chip {
+  font-size: 0.68rem; color: var(--muted);
+  background: var(--bg); border: 1px solid var(--border);
+  padding: 0.18rem 0.5rem; border-radius: 100px;
+}
+
+.scene-body { padding: 1.1rem; display: flex; flex-direction: column; gap: 0.85rem; }
+
+.scene-preview-row {
+  display: flex;
+  gap: 1.25rem;
+  align-items: flex-start;
+}
+@media (max-width: 600px) {
+  .scene-preview-row { flex-direction: column; }
+}
+
+.scene-video-clip {
+  width: 140px;
+  flex-shrink: 0;
+  aspect-ratio: 9 / 16;
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.scene-video-clip video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.scene-content-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.block-label { font-size: 0.7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.35rem; }
+.label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; }
+
+.narration-text { font-size: 0.88rem; line-height: 1.65; }
+
+.prompt-box {
+  background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 0.9rem;
+}
+.prompt-text { font-size: 0.82rem; line-height: 1.65; color: #b8b8d8; font-style: italic; margin-bottom: 0.75rem; }
+
+.platform-tags { display: flex; gap: 0.35rem; }
+.ptag {
+  font-size: 0.62rem; font-weight: 700; padding: 0.15rem 0.45rem;
+  border-radius: 4px; text-transform: uppercase; letter-spacing: 0.05em;
+}
+.ptag-xai    { background: rgba(124,107,255,.2); color: #b06bff; }
+.ptag-kling  { background: rgba(255,107,53,.15); color: #ff6b35; }
+.ptag-runway { background: rgba(0,201,167,.15);  color: #00c9a7; }
+
+.copy-btn {
+  display: flex; align-items: center; gap: 0.4rem;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff; border: none; border-radius: 8px;
+  padding: 0.45rem 0.9rem; font-size: 0.78rem; font-weight: 600; font-family: inherit;
+  cursor: pointer; transition: opacity .2s, transform .1s;
+}
+.copy-btn:hover { opacity: 0.9; }
+.copy-btn:active { transform: scale(0.97); }
+.copy-btn.copied { background: var(--green); }
+
+/* ── Open HTML button ── */
+.open-viewer-btn {
+  display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+  width: 100%; margin-top: 1.5rem;
+  background: var(--surface2); border: 1px solid var(--border);
+  color: var(--text); padding: 0.75rem; border-radius: 10px;
+  font-size: 0.88rem; font-weight: 600; font-family: inherit;
+  cursor: pointer; text-decoration: none;
+  transition: border-color .2s, background .2s;
+}
+.open-viewer-btn:hover { border-color: var(--accent); background: var(--surface); }
+
+/* ── Toast ── */
+.toast {
+  position: fixed; bottom: 2rem; right: 2rem;
+  background: var(--green); color: #fff;
+  padding: 0.6rem 1.1rem; border-radius: 10px;
+  font-size: 0.82rem; font-weight: 600;
+  opacity: 0; transform: translateY(10px);
+  transition: opacity .3s, transform .3s;
+  pointer-events: none; z-index: 999;
+}
+.toast.show { opacity: 1; transform: none; }
+
+/* ── New run button ── */
+.new-run-btn {
+  display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+  background: none; border: 1px solid var(--border);
+  color: var(--muted); border-radius: 10px;
+  padding: 0.65rem 1.2rem; font-size: 0.82rem; font-weight: 500; font-family: inherit;
+  cursor: pointer; margin-top: 1rem;
+  transition: border-color .2s, color .2s;
+}
+.new-run-btn:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ── Header ── -->
+  <header class="header">
+    <div class="badge">⚡ Full AI Video Pipeline</div>
+    <h1>Topic → YouTube Short</h1>
+    <p class="tagline">Deep research · ElevenLabs narration · xAI Video Generation · 60s Final Video</p>
+  </header>
+
+  <!-- ── Input card ── -->
+  <div class="card" id="input-card">
+    <label class="field-label" for="topic-input">Your Topic</label>
+    <input
+      id="topic-input"
+      class="topic-input"
+      type="text"
+      placeholder="e.g. Esports in India, Dark Matter, SpaceX Starship…"
+      autocomplete="off"
+    />
+
+    <button class="manual-toggle" id="manual-toggle" onclick="toggleManual()">
+      <span id="manual-toggle-icon">＋</span> Add research from Claude / ChatGPT (optional)
+    </button>
+
+    <div class="manual-section" id="manual-section">
+      <div class="manual-grid">
+        <div>
+          <label class="field-label" for="claude-input">Claude Research</label>
+          <textarea id="claude-input" class="manual-textarea" placeholder="Paste Claude's deep research output here…"></textarea>
+        </div>
+        <div>
+          <label class="field-label" for="gpt-input">ChatGPT Research</label>
+          <textarea id="gpt-input" class="manual-textarea" placeholder="Paste ChatGPT's deep research output here…"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <button class="generate-btn" id="generate-btn" onclick="startPipeline()">
+      <span>🚀</span> Generate Video Short
+    </button>
+  </div>
+
+  <!-- ── Progress card ── -->
+  <div class="card progress-panel" id="progress-panel">
+    <div class="progress-header">
+      <div class="progress-title">Generating…</div>
+      <div class="topic-chip" id="progress-topic-chip"></div>
+    </div>
+
+    <div class="steps" id="steps-list">
+      <div class="step" id="step-researching">
+        <div class="step-icon" id="icon-researching">1</div>
+        <div class="step-text">
+          <div class="step-name">Researching with Grok</div>
+          <div class="step-detail" id="detail-researching">xAI Grok</div>
+        </div>
+      </div>
+      <div class="step" id="step-synthesizing">
+        <div class="step-icon" id="icon-synthesizing">2</div>
+        <div class="step-text">
+          <div class="step-name">Synthesizing research</div>
+          <div class="step-detail" id="detail-synthesizing">Merging all sources into master doc</div>
+        </div>
+      </div>
+      <div class="step" id="step-scripting">
+        <div class="step-icon" id="icon-scripting">3</div>
+        <div class="step-text">
+          <div class="step-name">Writing dual script</div>
+          <div class="step-detail" id="detail-scripting">6 scenes · 10s each · solo VO</div>
+        </div>
+      </div>
+      <div class="step" id="step-narrating">
+        <div class="step-icon" id="icon-narrating">4</div>
+        <div class="step-text">
+          <div class="step-name">Generating narration</div>
+          <div class="step-detail" id="detail-narrating">ElevenLabs · Voice A</div>
+        </div>
+      </div>
+      <div class="step" id="step-generating_videos">
+        <div class="step-icon" id="icon-generating_videos">5</div>
+        <div class="step-text">
+          <div class="step-name">Generating AI video clips</div>
+          <div class="step-detail" id="detail-generating_videos">xAI grok-imagine-video · 9:16 vertical</div>
+        </div>
+      </div>
+      <div class="step" id="step-stitching_video">
+        <div class="step-icon" id="icon-stitching_video">6</div>
+        <div class="step-text">
+          <div class="step-name">Assembling & stitching video</div>
+          <div class="step-detail" id="detail-stitching_video">ffmpeg · audio multiplex · 1080x1920</div>
+        </div>
+      </div>
+      <div class="step" id="step-exporting">
+        <div class="step-icon" id="icon-exporting">7</div>
+        <div class="step-text">
+          <div class="step-name">Finalizing export</div>
+          <div class="step-detail" id="detail-exporting">Preparing video player & downloads</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="progress-bar-wrap">
+      <div class="progress-bar-fill" id="progress-bar"></div>
+    </div>
+
+    <div class="error-banner" id="error-banner">
+      <span>⚠️</span>
+      <span id="error-text">Something went wrong.</span>
+    </div>
+  </div>
+
+  <!-- ── Results section ── -->
+  <div class="results-section" id="results-section">
+    <div class="card">
+      <div class="results-header">
+        <h2 id="results-title">Done!</h2>
+        <span class="success-pill">✓ Complete</span>
+      </div>
+
+      <!-- Video Player Showcase -->
+      <div class="video-showcase" id="video-showcase">
+        <div class="video-frame">
+          <video id="video-player" controls playsinline preload="auto"></video>
+        </div>
+        <div class="video-meta-title" id="video-title">Final Stitched Short (9:16)</div>
+        <div class="video-meta-sub" id="video-meta">xAI Grok Video + ElevenLabs Audio</div>
+      </div>
+
+      <!-- Download bar -->
+      <div class="dl-bar" id="dl-bar">
+        <a id="dl-video" class="dl-btn primary" download="final_video.mp4">🎬 Download Video (MP4)</a>
+        <a id="dl-audio" class="dl-btn" download="narration.mp3">🎙 Audio (MP3)</a>
+        <button class="dl-btn" id="dl-json-btn">📋 Prompts (JSON)</button>
+        <a id="dl-research" class="dl-btn" download="research.md">📄 Research (MD)</a>
+      </div>
+
+      <!-- Audio player -->
+      <div class="audio-card" id="audio-card">
+        <div class="audio-icon">🎙</div>
+        <div class="audio-meta-wrap">
+          <div class="audio-label">Narration Audio Track</div>
+          <div class="audio-meta" id="audio-meta">ElevenLabs · Solo VO</div>
+          <audio id="audio-player" controls></audio>
+        </div>
+      </div>
+
+      <!-- Scene cards -->
+      <div class="scenes-heading">🎬 Scene Breakdown & Video Clips</div>
+      <div class="scene-cards" id="scene-cards"></div>
+
+      <!-- Open full HTML viewer -->
+      <a class="open-viewer-btn" id="open-viewer-link" target="_blank">
+        🔗 Open Full Prompt Viewer
+      </a>
+
+      <button class="new-run-btn" onclick="resetUI()">↺ Generate Another Short</button>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast">✓ Copied!</div>
+
+<script>
+/* ── State ── */
+let currentJobId = null;
+let currentResult = null;
+let manualOpen = false;
+
+/* ── Manual toggle ── */
+function toggleManual() {
+  manualOpen = !manualOpen;
+  document.getElementById('manual-section').classList.toggle('open', manualOpen);
+  document.getElementById('manual-toggle-icon').textContent = manualOpen ? '−' : '＋';
+}
+
+/* ── Step helpers ── */
+const STAGE_TO_STEP = {
+  researching: 'researching',
+  synthesizing: 'synthesizing',
+  scripting: 'scripting',
+  narrating: 'narrating',
+  generating_videos: 'generating_videos',
+  stitching_video: 'stitching_video',
+  exporting: 'exporting',
+  done: 'exporting',
+};
+
+const STEPS_ORDER = [
+  'researching',
+  'synthesizing',
+  'scripting',
+  'narrating',
+  'generating_videos',
+  'stitching_video',
+  'exporting'
+];
+
+function setStepState(stepId, state, detail) {
+  const el = document.getElementById('step-' + stepId);
+  const icon = document.getElementById('icon-' + stepId);
+  const detailEl = document.getElementById('detail-' + stepId);
+  if (!el) return;
+  el.className = 'step ' + state;
+  if (state === 'done')   { icon.textContent = '✓'; }
+  if (state === 'error')  { icon.textContent = '✕'; }
+  if (detail && detailEl) { detailEl.textContent = detail; }
+}
+
+function applyProgress(progress) {
+  const { stage, message, percent, itemsDone, itemsTotal } = progress;
+  const activeStep = STAGE_TO_STEP[stage] || stage;
+
+  // Mark all previous steps as done
+  const idx = STEPS_ORDER.indexOf(activeStep);
+  STEPS_ORDER.forEach((s, i) => {
+    if (i < idx) setStepState(s, 'done');
+    else if (i === idx) {
+      const detail = (itemsTotal)
+        ? `${message}`
+        : message;
+      setStepState(s, 'active', detail);
+    } else {
+      const el = document.getElementById('step-' + s);
+      if (el && !el.classList.contains('done')) el.className = 'step';
+    }
+  });
+
+  document.getElementById('progress-bar').style.width = percent + '%';
+}
+
+/* ── Start pipeline ── */
+async function startPipeline() {
+  const topic = document.getElementById('topic-input').value.trim();
+  if (!topic) {
+    document.getElementById('topic-input').focus();
+    return;
+  }
+
+  const claudeText = document.getElementById('claude-input').value.trim();
+  const gptText    = document.getElementById('gpt-input').value.trim();
+
+  const manualResearch = [];
+  if (claudeText) manualResearch.push({ source: 'Claude', text: claudeText });
+  if (gptText)    manualResearch.push({ source: 'ChatGPT', text: gptText });
+
+  // Show progress, hide results
+  document.getElementById('generate-btn').disabled = true;
+  document.getElementById('progress-panel').classList.add('active');
+  document.getElementById('results-section').classList.remove('show');
+  document.getElementById('error-banner').classList.remove('show');
+  document.getElementById('progress-topic-chip').textContent = topic;
+
+  // Reset steps
+  STEPS_ORDER.forEach((s, i) => {
+    const el = document.getElementById('step-' + s);
+    if (el) el.className = 'step';
+    const icon = document.getElementById('icon-' + s);
+    if (icon) icon.textContent = i + 1;
+  });
+  document.getElementById('progress-bar').style.width = '0%';
+
+  try {
+    const startRes = await fetch('/api/topic-pipeline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer dev' },
+      body: JSON.stringify({ topic, manualResearch }),
+    });
+    if (!startRes.ok) throw new Error('Failed to start pipeline: ' + (await startRes.text()));
+    const { jobId } = await startRes.json();
+    currentJobId = jobId;
+
+    // Open SSE stream
+    const evtSource = new EventSource('/api/topic-pipeline/' + jobId + '/stream');
+    evtSource.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+
+      if (data.event === 'done') {
+        evtSource.close();
+        currentResult = data.result;
+        // Mark all steps done
+        STEPS_ORDER.forEach(s => setStepState(s, 'done'));
+        document.getElementById('progress-bar').style.width = '100%';
+        renderResults(data.result);
+        return;
+      }
+
+      if (data.event === 'error') {
+        evtSource.close();
+        showError(data.message);
+        return;
+      }
+
+      // Normal progress event
+      applyProgress(data);
+    };
+
+    evtSource.onerror = () => {
+      evtSource.close();
+      showError('Connection to server lost. Check the terminal for details.');
+    };
+
+  } catch (err) {
+    showError(err.message);
+  }
+}
+
+/* ── Render results ── */
+function renderResults(result) {
+  // Video player
+  const videoApiUrl = '/api/topic-pipeline/' + currentJobId + '/video';
+  const videoEl = document.getElementById('video-player');
+  videoEl.src = videoApiUrl;
+
+  const dlVideo = document.getElementById('dl-video');
+  dlVideo.href = videoApiUrl;
+
+  // Audio player
+  const audioApiUrl = '/api/topic-pipeline/' + currentJobId + '/audio';
+  const audioEl = document.getElementById('audio-player');
+  audioEl.src = audioApiUrl;
+
+  const dlAudio = document.getElementById('dl-audio');
+  dlAudio.href = audioApiUrl;
+
+  document.getElementById('video-meta').textContent =
+    'xAI Grok Video (9:16) · ElevenLabs Solo VO · ' + result.totalDurationSeconds.toFixed(1) + 's';
+  document.getElementById('audio-meta').textContent =
+    'ElevenLabs · Solo VO · ' + result.totalDurationSeconds.toFixed(1) + 's';
+
+  // Download JSON
+  document.getElementById('dl-json-btn').onclick = () => {
+    const blob = new Blob([JSON.stringify(result.script, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'video_prompts_' + result.slug + '.json';
+    a.click();
+  };
+
+  // Download research MD
+  document.getElementById('dl-research').href = '/output/' + result.slug + '/research.md';
+
+  // Open HTML viewer
+  document.getElementById('open-viewer-link').href = '/api/topic-pipeline/' + currentJobId + '/html';
+
+  // Results title
+  document.getElementById('results-title').textContent = result.topic;
+  document.getElementById('video-title').textContent = result.topic;
+
+  // Scene cards
+  const container = document.getElementById('scene-cards');
+  container.innerHTML = '';
+
+  result.script.scenes.forEach((scene) => {
+    const seg = result.audio.segments.find(s => s.sceneId === scene.sceneId) || {};
+    const start = (seg.startSeconds || (scene.sceneId - 1) * 10).toFixed(1);
+    const end   = (seg.endSeconds   || scene.sceneId * 10).toFixed(1);
+    const dur   = (seg.durationSeconds || 10).toFixed(1);
+    const sceneClipUrl = '/output/' + result.slug + '/scene_' + scene.sceneId + '.mp4';
+
+    const card = document.createElement('div');
+    card.className = 'scene-card';
+    card.id = 'scene-card-' + scene.sceneId;
+    card.innerHTML = `
+      <div class="scene-head">
+        <div class="scene-title-row">
+          <span class="scene-num">Scene ${scene.sceneId}</span>
+          <span class="scene-style-tag">${scene.style}</span>
+        </div>
+        <div class="scene-timing">
+          <span class="timing-chip">⏱ ${start}s – ${end}s</span>
+          <span class="timing-chip">${dur}s</span>
+        </div>
+      </div>
+      <div class="scene-body">
+        <div class="scene-preview-row">
+          <div class="scene-video-clip">
+            <video controls playsinline preload="metadata" src="${sceneClipUrl}"></video>
+          </div>
+          <div class="scene-content-col">
+            <div>
+              <div class="block-label">🎙 Narration</div>
+              <p class="narration-text">${escHtml(scene.narration)}</p>
+            </div>
+            <div class="prompt-box">
+              <div class="label-row">
+                <div class="block-label">🎬 xAI Video Prompt</div>
+                <div class="platform-tags">
+                  <span class="ptag ptag-xai">xAI Grok Video</span>
+                  <span class="ptag ptag-kling">9:16</span>
+                </div>
+              </div>
+              <p class="prompt-text">${escHtml(scene.videoPrompt)}</p>
+              <button class="copy-btn" onclick="copyPrompt(${scene.sceneId})">📋 Copy Prompt</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    container.appendChild(card);
+  });
+
+  document.getElementById('results-section').classList.add('show');
+  document.getElementById('results-section').scrollIntoView({ behavior: 'smooth' });
+}
+
+/* ── Copy prompt ── */
+function copyPrompt(sceneId) {
+  if (!currentResult) return;
+  const scene = currentResult.script.scenes.find(s => s.sceneId === sceneId);
+  if (!scene) return;
+
+  navigator.clipboard.writeText(scene.videoPrompt).then(() => {
+    const btn = document.querySelector('#scene-card-' + sceneId + ' .copy-btn');
+    if (btn) {
+      btn.classList.add('copied');
+      btn.textContent = '✅ Copied!';
+      setTimeout(() => {
+        btn.classList.remove('copied');
+        btn.innerHTML = '📋 Copy Prompt';
+      }, 2000);
+    }
+    showToast('✓ Copied to clipboard!');
+  });
+}
+
+/* ── Error ── */
+function showError(msg) {
+  document.getElementById('generate-btn').disabled = false;
+  STEPS_ORDER.forEach(s => {
+    const el = document.getElementById('step-' + s);
+    if (el && el.classList.contains('active')) setStepState(s, 'error', msg.slice(0, 80));
+  });
+  const banner = document.getElementById('error-banner');
+  document.getElementById('error-text').textContent = msg;
+  banner.classList.add('show');
+}
+
+/* ── Toast ── */
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+/* ── Reset ── */
+function resetUI() {
+  currentJobId = null;
+  currentResult = null;
+  document.getElementById('topic-input').value = '';
+  document.getElementById('claude-input').value = '';
+  document.getElementById('gpt-input').value = '';
+  document.getElementById('progress-panel').classList.remove('active');
+  document.getElementById('results-section').classList.remove('show');
+  document.getElementById('generate-btn').disabled = false;
+  document.getElementById('progress-bar').style.width = '0%';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* ── Utils ── */
+function escHtml(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+/* ── Enter to submit ── */
+document.getElementById('topic-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') startPipeline();
+});
+</script>
+</body>
+</html>

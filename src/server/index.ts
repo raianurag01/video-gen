@@ -34,6 +34,7 @@ import { createFilesRoutes } from "./routes/files";
 import { createAnalyticsRoutes } from "./routes/analytics";
 import { createTimelineRoutes } from "./routes/timeline";
 import { createMediaRoutes } from "./routes/media";
+import { createTopicPipelineRoutes } from "./routes/topicPipeline";
 
 const WEB_DIR = path.resolve(__dirname, "../web");
 const PUBLIC_DIR = path.resolve(__dirname, "../../public");
@@ -104,6 +105,7 @@ export function startServer(opts: {
   app.use("/api/analytics", createAnalyticsRoutes());
   app.use("/api/timeline", createTimelineRoutes({ draftsDb, outputBase: opts.outputBase }));
   app.use("/api/media", createMediaRoutes());
+  app.use("/api", createTopicPipelineRoutes({ outputBase: opts.outputBase }));
   app.use("/files", createFilesRoutes({ outputBase: opts.outputBase }));
 
   // Centralized Express error handler (must be mounted after all routes)
