@@ -55,7 +55,7 @@ test("spend attribution", async (t) => {
       "services/imageGen.ts",
       "services/musicComposer.ts",
       "agents/researcher/webContext.ts",
-      "server/routes/render.ts",
+      "services/renderPipeline.ts",
     ];
     const offenders: string[] = [];
 
@@ -126,12 +126,12 @@ test("spend attribution", async (t) => {
     const gated: Array<[string, RegExp]> = [
       ["server/routes/voice.ts", /spend\("tts\.scene"/],
       ["server/routes/render.ts", /spend\("tts\.patch"/],
-      ["server/routes/render.ts", /spend\("music\.compose"/],
+      ["services/renderPipeline.ts", /spend\("music\.compose"/],
       ["server/routes/timeline.ts", /spend\("vision\.critique"/],
       ["services/transcribe.ts", /spend\("transcribe"/],
       ["services/imageGen.ts", /spend\("image\.scene"/],
       ["services/imageGen.ts", /spend\("image\.lineArt"/],
-      ["server/routes/render.ts", /spend\("heygen\.render"/],
+      ["services/renderPipeline.ts", /spend\("heygen\.render"/],
       ["services/pexels.ts", /spend\("vision\.rankPhotos"/],
     ];
     for (const [rel, re] of gated) {

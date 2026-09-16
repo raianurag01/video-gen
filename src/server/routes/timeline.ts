@@ -1,12 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { DraftsDB, TIMELINE_HISTORY_LIMIT, getActiveVariant, type ScriptDraft } from "../../pipeline/db";
-import {
-  analyzeRhythm,
-  planRhythmFixes,
-  planRangeRemoval,
-  describeTimeline,
-} from "../../pipeline/editPasses";
+import { analyzeRhythm, planRhythmFixes, planRangeRemoval, describeTimeline } from "../../pipeline/editPasses";
 import fs from "fs";
 import path from "path";
 import type { Platform } from "../../pipeline/platformSpec";
@@ -22,18 +17,8 @@ import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { segmentDuration, type ImageSegment } from "../../pipeline/timeline";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
-import {
-  applyOps,
-  insertAtOps,
-  timelineDuration,
-  TimelineOpError,
-  OpSchema,
-  SegmentSchema,
-  EMPTY_TIMELINE,
-  type Op,
-  type Segment,
-  type Timeline,
-} from "../../pipeline/timeline";
+import { applyOps, insertAtOps, timelineDuration, TimelineOpError, OpSchema, SegmentSchema, EMPTY_TIMELINE, type Op, type Timeline } from "../../pipeline/timeline";
+import { compileTimelineFromDraft } from "../../pipeline/draftTimeline";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -42,39 +27,6 @@ interface RouteDependencies {
 
 const OpsBody = z.object({ ops: z.array(OpSchema).min(1) });
 const InsertAtBody = z.object({ atSeconds: z.number().min(0), segment: SegmentSchema });
-
-/**
- * Compiles a draft's script into a timeline — the bridge from the old implicit
- * model (variant.scenes[], concatenated in order) to the explicit one. Each
- * scene becomes a generated segment whose duration is the gap to the next
- * scene's timestamp, matching how draftScenesToRendererScenes already derives
- * per-scene durations for the renderer.
- */
-export function compileTimelineFromDraft(draftsDb: DraftsDB, draftId: string): Timeline | null {
-  const draft = draftsDb.getDraft(draftId);
-  if (!draft) return null;
-  const variant = getActiveVariant(draft);
-  if (!variant) return null;
-
-  const stage = draft.visualConfig.styleType === "stock_footage" ? "index.html"
-    : draft.visualConfig.styleType === "whiteboard" ? "whiteboard.html"
-    : "typography.html";
-
-  const segments: Segment[] = variant.scenes.map((s, idx) => {
-    const next = variant.scenes[idx + 1];
-    const end = next ? next.visual.timestamp : variant.meta.totalSeconds;
-    return {
-      kind: "generated",
-      id: `scene_${s.sceneId}`,
-      sceneId: s.sceneId,
-      stage,
-      durationSeconds: Math.max(0.5, end - s.visual.timestamp),
-      audioOffset: 0,
-    };
-  });
-
-  return { version: 1, segments, effects: [], transitions: [] };
-}
 
 export function createTimelineRoutes(deps: RouteDependencies): Router {
   const router = Router();
