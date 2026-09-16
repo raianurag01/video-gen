@@ -340,19 +340,41 @@ export class VideoRenderer {
       `[TIMELINE RENDER] ${plan.length} segment(s): ${toRender.length} to render, ${cached.length} cache hit(s)`
     );
 
-    for (const unit of toRender) {
+    // Stills and footage are independent ffmpeg processes, so a few run at
+    // once; a photo story's eight shots rendered one after another before.
+    // Browser-rendered scenes share one Chromium and stay sequential.
+    const FFMPEG_CONCURRENCY = Math.max(1, Number(process.env.RENDER_FFMPEG_CONCURRENCY) || 3);
+    const runPool = async <T,>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> => {
+      let next = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(limit, items.length) }, async () => {
+          while (next < items.length) await fn(items[next++]);
+        })
+      );
+    };
+
+    const renderUnit = async (unit: RenderUnit): Promise<void> => {
       if (ctx.signal?.aborted) throw new Error("Render aborted");
       if (unit.kind === "image") {
         // Must be checked before the generated branch. An image is not a stage
         // scene and has no narration to drive it — falling through to
         // renderGenerated would ask the browser to render a scene id that does
         // not exist in the script.
+        // A still with ffmpeg effects (a photo story's camera move and grade) is
+        // encoded ONCE, straight to its final chunk. The pre-effect chunk is not
+        // written, so a later grade change can never stack a second zoom on top.
+        const merged = !!unit.fxKey && unit.ffmpegEffects.length > 0;
+        const target = merged ? unit.finalChunkPath : unit.chunkPath;
+        if (merged && fs.existsSync(target)) return;
         await renderImageSegment({
           segment: unit.segment as ImageSegment,
-          outputPath: unit.chunkPath,
+          outputPath: target,
           preset: ctx.preset,
           signal: ctx.signal,
+          effects: merged ? unit.ffmpegEffects : undefined,
         });
+        assertChunkOutput(target);
+        return;
       } else if (unit.kind === "source") {
         // Lane C: imported footage that carries motion graphics has to be
         // composited in the browser, because a filter graph cannot lay out
@@ -371,14 +393,17 @@ export class VideoRenderer {
         await ctx.renderGenerated(unit, unit.chunkPath);
       }
       assertChunkOutput(unit.chunkPath);
-    }
+    };
+    for (const unit of toRender.filter((u) => u.kind === "generated")) await renderUnit(unit);
+    await runPool(toRender.filter((u) => u.kind !== "generated"), FFMPEG_CONCURRENCY, renderUnit);
 
     // Effect pass: ffmpeg-lane effects are applied OVER the finished chunk, into
     // a separate cache entry. That is the point of the two-tier key — changing a
     // grade redoes this cheap filter pass, not the expensive stage render.
-    for (const unit of plan) {
-      if (!unit.fxKey || unit.ffmpegEffects.length === 0) continue;
-      if (fs.existsSync(unit.finalChunkPath)) continue;
+    const needsFx = plan.filter(
+      (unit) => unit.fxKey && unit.ffmpegEffects.length > 0 && !fs.existsSync(unit.finalChunkPath)
+    );
+    await runPool(needsFx, FFMPEG_CONCURRENCY, async (unit) => {
       if (ctx.signal?.aborted) throw new Error("Render aborted");
       await applyFfmpegEffects(
         unit.chunkPath,
@@ -399,7 +424,7 @@ export class VideoRenderer {
         (ff.length ? ` — ffmpeg: ${ff.join(", ")}` : "") +
         (st.length ? ` — stage: ${st.join(", ")}` : "")
       );
-    }
+    });
 
     // Generated chunks and normalized source slices can disagree on framerate
     // and SAR, which a stream-copy concat cannot survive. Only pay for the

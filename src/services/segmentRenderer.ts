@@ -164,12 +164,54 @@ export function buildImageFilter(
   );
 }
 
+/**
+ * A copy of a still just large enough to cover the output frame, upright.
+ *
+ * `-loop 1` decodes and scales the input again for EVERY frame, so a full-size
+ * stock photo (5304x8000 is routine from Pexels) cost 38.8s to encode a 6s
+ * shot. Shrinking it once first took the same shot to 3.1s. Cover-sized, so no
+ * fit mode ever has to upscale it; the EXIF rotation is baked in, so the copy's
+ * orientation is 1. Returns null when the source is already close to size.
+ */
+async function shrinkStill(
+  srcPath: string,
+  info: { width: number; height: number; exifOrientation: number },
+  preset: RenderPresetKey,
+  outputPath: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  // EXIF orientations 5-8 are quarter turns: the upright image is h x w.
+  const quarterTurn = info.exifOrientation >= 5 && info.exifOrientation <= 8;
+  const w = quarterTurn ? info.height : info.width;
+  const h = quarterTurn ? info.width : info.height;
+  if (!(w > 0 && h > 0)) return null;
+  const scale = Math.max(preset.width / w, preset.height / h);
+  if (scale >= 0.75) return null;
+
+  const even = (n: number) => Math.max(2, Math.ceil(n / 2) * 2);
+  const rotate = exifTransposeFilter(info.exifOrientation);
+  const filter = [rotate, `scale=${even(w * scale)}:${even(h * scale)}`].filter(Boolean).join(",");
+  const target = `${outputPath}.still.jpg`;
+  await spawnFfmpeg(["-y", "-i", srcPath, "-vf", filter, "-frames:v", "1", "-q:v", "2", target], signal);
+  return fs.existsSync(target) && fs.statSync(target).size > 0 ? target : null;
+}
+
 export interface RenderImageOptions {
   segment: ImageSegment;
   outputPath: string;
   preset: RenderPresetKey;
   signal?: AbortSignal;
+  /**
+   * ffmpeg-lane effects to apply in the same encode (a photo story's camera
+   * move and grade). Rendering the still and then re-encoding it with the move
+   * cost 17.8s per 6s shot; one pass costs 4.4s.
+   */
+  effects?: FfmpegEffect[];
 }
+
+// A still compresses easily, so the slower presets buy almost nothing visible
+// here; veryfast halved the one-pass encode against fast (4.4s vs 8.2s a shot).
+const STILL_X264_PRESET = "veryfast";
 
 /**
  * Turns a still into a chunk of the canonical spec.
@@ -217,7 +259,10 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     ? ["-i", narrationFile]
     : ["-f", "lavfi", "-t", duration.toFixed(3), "-i", `anullsrc=r=${AUDIO_RATE}:cl=stereo`];
 
-  let videoFilter = buildImageFilter(segment.fit, preset, probeMedia(srcPath).exifOrientation);
+  const info = probeMedia(srcPath);
+  const shrunkPath = await shrinkStill(srcPath, info, preset, outputPath, signal);
+  const stillPath = shrunkPath ?? srcPath;
+  let videoFilter = buildImageFilter(segment.fit, preset, shrunkPath ? 1 : info.exifOrientation);
   if (assPath) {
     // Escaped for the FILTERGRAPH, not for the shell. Inside a filter argument a
     // Windows backslash and a drive colon both parse as syntax, so an un-escaped
@@ -229,6 +274,8 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
       .split("'").join("\\'");
     videoFilter += `,subtitles='${escaped}'`;
   }
+  const effectChain = ffmpegEffectFragments(opts.effects ?? [], preset, duration);
+  if (effectChain.length > 0) videoFilter += `,${effectChain.join(",")}`;
 
   const args: string[] = [
     "-y",
@@ -236,11 +283,11 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     // belong to the INPUT, so they precede -i.
     "-loop", "1",
     "-t", duration.toFixed(3),
-    "-i", srcPath,
+    "-i", stillPath,
     ...narrationInput,
     "-vf", videoFilter,
     "-c:v", "libx264",
-    "-preset", preset.ffmpegPreset,
+    "-preset", STILL_X264_PRESET,
     "-crf", String(preset.crf),
     "-c:a", "aac",
     "-b:a", AUDIO_BITRATE,
@@ -257,6 +304,7 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     await spawnFfmpeg(args, signal);
   } finally {
     if (assPath) { try { fs.unlinkSync(assPath); } catch { /* scratch */ } }
+    if (shrunkPath) { try { fs.unlinkSync(shrunkPath); } catch { /* scratch */ } }
   }
 
   if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
@@ -311,16 +359,15 @@ export { buildVideoFilter };
  * Filters are ordered by the registry's zIndex so stacking is deterministic
  * rather than dependent on the order effects happened to be added.
  */
-export async function applyFfmpegEffects(
-  inputPath: string,
-  outputPath: string,
-  effects: Array<{ type: string; at: number; duration?: number; params: Record<string, unknown>; z?: number }>,
-  preset: RenderPresetKey,
-  segmentDurationSeconds: number,
-  signal?: AbortSignal
-): Promise<void> {
-  const fragments: string[] = [];
+type FfmpegEffect = { type: string; at: number; duration?: number; params: Record<string, unknown>; z?: number };
 
+/** The ffmpeg filter fragments for a segment's effects, in stacking order. */
+export function ffmpegEffectFragments(
+  effects: FfmpegEffect[],
+  preset: RenderPresetKey,
+  segmentDurationSeconds: number
+): string[] {
+  const fragments: string[] = [];
   for (const eff of [...effects].sort((a, b) => (a.z ?? 0) - (b.z ?? 0))) {
     const d = getEffectDef(eff.type);
     if (!d?.ffmpeg) continue; // registry rejects these on the way in; belt and braces
@@ -334,6 +381,18 @@ export async function applyFfmpegEffects(
     };
     fragments.push(d.ffmpeg(eff.params as never, ctx));
   }
+  return fragments;
+}
+
+export async function applyFfmpegEffects(
+  inputPath: string,
+  outputPath: string,
+  effects: Array<{ type: string; at: number; duration?: number; params: Record<string, unknown>; z?: number }>,
+  preset: RenderPresetKey,
+  segmentDurationSeconds: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const fragments = ffmpegEffectFragments(effects, preset, segmentDurationSeconds);
 
   if (fragments.length === 0) {
     fs.copyFileSync(path.resolve(inputPath), path.resolve(outputPath));
