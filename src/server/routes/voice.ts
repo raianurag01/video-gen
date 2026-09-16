@@ -14,6 +14,8 @@ import { FFMPEG } from "../../core/ffmpeg";
 import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
 import { needsNarration } from "../../pipeline/deliverySpec";
 import { alignSceneTimings } from "../../pipeline/timingAligner";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -130,7 +132,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
   }
 
   // POST /api/jobs/generate-voice
-  router.post("/jobs/generate-voice", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/generate-voice", validate(Bodies.generateVoice), (req: Request, res: Response, next: NextFunction) => {
     try {
       console.log("[VOICEOVER TRACE] 1. request received, body:", req.body);
 

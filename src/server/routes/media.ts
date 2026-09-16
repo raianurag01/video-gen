@@ -26,6 +26,8 @@ import { refineMoments, type Moment } from "../../pipeline/moments";
 import type { Platform } from "../../pipeline/platformSpec";
 import type { Segment, Timeline } from "../../pipeline/timeline";
 import { reframeVideo, centerDetector, geminiVisionDetector } from "../../services/reframe";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 export const MEDIA_UPLOAD_DIR = path.resolve(__dirname, "../../../uploads/media");
 export const MEDIA_DERIVED_DIR = path.resolve(__dirname, "../../../uploads/media/derived");
@@ -155,7 +157,7 @@ export function createMediaRoutes(): Router {
   });
 
   // POST /api/media/:id/transcribe
-  router.post("/:id/transcribe", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/transcribe", validate(Bodies.transcribe), (req: Request, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
       const asset = store.get(id);
@@ -275,7 +277,7 @@ export function createMediaRoutes(): Router {
   // The bridge: an ingested clip (optionally a single extracted moment) becomes
   // a real, renderable timeline in one call. Without this, ingest, moment
   // extraction and the timeline are three APIs that never meet.
-  router.post("/:id/to-timeline", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/to-timeline", validate(Bodies.toTimeline), (req: Request, res: Response, next: NextFunction) => {
     try {
       const asset = store.get(String(req.params.id));
       if (!asset) { res.status(404).json({ error: "media not found" }); return; }
@@ -326,7 +328,7 @@ export function createMediaRoutes(): Router {
   });
 
   // POST /api/media/:id/reframe — 16:9 -> 9:16 with subject tracking
-  router.post("/:id/reframe", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/reframe", validate(Bodies.reframe), (req: Request, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
       const asset = store.get(id);

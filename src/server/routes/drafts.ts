@@ -20,6 +20,8 @@ import { validateScript, ScriptValidationResult } from "../../agents/scriptCriti
 import { logger } from "../../core/logger";
 import type { Script } from "../../agents/scriptWriter";
 import { PublisherAgent, Platform as PublishPlatform } from "../../agents/publisher";
+import { validate } from "../middleware/validate";
+import { Bodies, draftIdParam, isValidDraftId } from "../schemas";
 
 const VALID_PUBLISH_PLATFORMS: PublishPlatform[] = ["youtube", "instagram", "x"];
 function resolvePublishPlatform(v: unknown): PublishPlatform {
@@ -127,6 +129,7 @@ function draftScriptMismatch(draft: ScriptDraft): boolean {
 
 export function createDraftsRoutes(deps: RouteDependencies): Router {
   const router = Router();
+  router.param("id", draftIdParam);
   const publisher = new PublisherAgent();
   const researcher = new ResearcherAgent();
 
@@ -142,7 +145,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   // Records which variant the editor is showing, so render / style / voice /
   // patch all act on the SAME script instead of silently defaulting to the
   // first one in insertion order.
-  router.post("/jobs/draft/:id/active-variant", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/draft/:id/active-variant", validate(Bodies.activeVariant), (req: Request, res: Response, next: NextFunction) => {
     try {
       const draftId = String(req.params.id);
       const { variantId } = req.body as { variantId?: string };
@@ -177,7 +180,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/revise-script
-  router.post("/jobs/revise-script", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/revise-script", validate(Bodies.reviseScript), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, feedbackText, activeTab } = req.body as {
         draftId?: string;
@@ -228,7 +231,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/research — Runs ResearcherAgent and generates ResearchPack + Script Brief
-  router.post("/jobs/research", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/research", validate(Bodies.research), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { sourceText, draftId, platform, styleType, audienceHint, enableWebGrounding, deliveryPreset } = req.body as {
         sourceText?: string;
@@ -319,7 +322,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/draft-script
-  router.post("/jobs/draft-script", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/draft-script", validate(Bodies.draftScript), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { researchText, draftId, styleType, platform, forceRedraft, enableWebGrounding, deliveryPreset } = req.body as {
         researchText?: string; draftId?: string; styleType?: string; platform?: string; forceRedraft?: boolean; enableWebGrounding?: boolean; deliveryPreset?: string;
@@ -384,7 +387,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
   // POST /api/jobs/publish-draft — real script-grounded metadata generation.
   // Note: this generates publish-ready metadata only; no platform upload integration exists
   // anywhere in this codebase (no YouTube/Instagram/X API client), so nothing is actually posted.
-  router.post("/jobs/publish-draft", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/publish-draft", validate(Bodies.publishDraft), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, variantId, platform } = req.body as {
         draftId?: string; variantId?: string; platform?: string;
@@ -428,6 +431,10 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         }
 
         const { draftId, styleType, platform, forceRedraft, enableWebGrounding, deliveryPreset } = req.body as { draftId?: string; styleType?: string; platform?: string; forceRedraft?: string; enableWebGrounding?: string; deliveryPreset?: string };
+        if (draftId !== undefined && draftId !== "" && !isValidDraftId(draftId)) {
+          res.status(400).json({ error: "invalid draft id" });
+          return;
+        }
         const wantsForceRedraft = forceRedraft === "true" || forceRedraft === "1";
         const wantsWebGrounding = enableWebGrounding === "true" || enableWebGrounding === "1";
         const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;

@@ -10,6 +10,7 @@ import fs from "fs";
 import express from "express";
 import { requireAuth, loginHandler, assertSafeBinding } from "./middleware/auth";
 import { errorHandler } from "./middleware/errorHandler";
+import { rateLimitWrites } from "./middleware/rateLimit";
 import { logger } from "../core/logger";
 import { runPreflight } from "../core/healthCheck";
 import { registerProcessGuard, onShutdown } from "../core/processGuard";
@@ -87,8 +88,8 @@ export function startServer(opts: {
   const host = opts.host ?? process.env.HOST ?? "127.0.0.1";
   assertSafeBinding(host, process.env.API_SECRET);
 
-  // Global parser limits to handle large image/video base64 transfers
-  app.use(express.json({ limit: "50mb" }));
+  // Uploads go through multer, not here; JSON bodies are text and settings.
+  app.use(express.json({ limit: process.env.JSON_BODY_LIMIT ?? "2mb" }));
 
   // Serve the dashboard front-end files (HTML, CSS, JS)
   app.use(express.static(WEB_DIR));
@@ -96,7 +97,7 @@ export function startServer(opts: {
   // Everything that reads data or spends money sits behind auth, including
   // rendered output.
   app.get("/login", loginHandler);
-  app.use("/api", requireAuth);
+  app.use("/api", requireAuth, rateLimitWrites());
   app.use("/files", requireAuth);
   app.use("/output", requireAuth, express.static(opts.outputBase));
 

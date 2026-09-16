@@ -10,6 +10,8 @@ import {
 } from "../../pipeline/styleSpec";
 import { PLATFORM_SPECS } from "../../pipeline/platformSpec";
 import { resolveArtStyle } from "../../pipeline/artStyleSpec";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -27,7 +29,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
   const router = Router();
 
   // POST /api/jobs/configure-visuals — step 3: configure chosen style + art style
-  router.post("/jobs/configure-visuals", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/configure-visuals", validate(Bodies.configureVisuals), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, styleType, avatarId, themeColors, artStyle } = req.body as {
         draftId?: string;
@@ -93,7 +95,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/recommend-style-from-topic — step 1: suggest style before script exists
-  router.post("/jobs/recommend-style-from-topic", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/recommend-style-from-topic", validate(Bodies.recommendFromTopic), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { researchText } = req.body as { researchText?: string };
       if (!researchText || !researchText.trim()) {
@@ -108,7 +110,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/recommend-style — step 3: agent suggests a style for a draft
-  router.post("/jobs/recommend-style", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/recommend-style", validate(Bodies.draftOnly), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId } = req.body as { draftId?: string };
       if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }
@@ -124,7 +126,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/generate-style-plan — step 4 load: preview plan for chosen style
-  router.post("/jobs/generate-style-plan", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/generate-style-plan", validate(Bodies.draftOnly), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId } = req.body as { draftId?: string };
       if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }
@@ -153,7 +155,7 @@ export function createStyleRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/confirm-style — step 4 confirm: lock style plan, ready to render
-  router.post("/jobs/confirm-style", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/confirm-style", validate(Bodies.confirmStyle), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, plan } = req.body as { draftId?: string; plan?: Record<string, unknown> };
       if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }

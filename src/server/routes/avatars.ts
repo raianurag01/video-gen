@@ -6,6 +6,8 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { DraftsDB } from "../../pipeline/db";
 import { getStyleSpec } from "../../pipeline/styleSpec";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -121,7 +123,7 @@ export function createAvatarsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/avatars/map-local
-  router.post("/map-local", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/map-local", validate(Bodies.mapLocal), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { speakerId, filename } = req.body as { speakerId?: string; filename?: string };
       if (speakerId !== "host_A" && speakerId !== "host_B") {
@@ -150,7 +152,7 @@ export function createAvatarsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/avatars/animate-real
-  router.post("/animate-real", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/animate-real", validate(Bodies.animateReal), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, host } = req.body as { draftId?: string; host?: "A" | "B" };
       if (!draftId) {

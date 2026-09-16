@@ -37,6 +37,8 @@ import { exportMaster } from "../../services/exporter";
 import { createHash } from "crypto";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
+import { validate } from "../middleware/validate";
+import { Bodies, draftIdParam } from "../schemas";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -93,6 +95,7 @@ function draftScenesToRendererScenes(scenes: any[], totalSeconds: number) {
 
 export function createRenderRoutes(deps: RouteDependencies): Router {
   const router = Router();
+  router.param("draftId", draftIdParam);
   const WEB_DIR = path.resolve(__dirname, "../../../src/web");
 
   // In-flight full renders, so POST /jobs/cancel-render can actually stop one.
@@ -522,7 +525,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   }
 
   // POST /api/jobs/render-video
-  router.post("/jobs/render-video", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/render-video", validate(Bodies.renderVideo), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, size, preset, remarks, music, musicBrief, musicGainDb } = req.body as {
         draftId?: string;
@@ -620,7 +623,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/render-timeline — render the draft's explicit timeline
-  router.post("/jobs/render-timeline", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/render-timeline", validate(Bodies.draftOnly), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId } = req.body as { draftId?: string };
       if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }
@@ -653,7 +656,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   // Synchronous rather than queued: these are transcodes of an existing file,
   // measured in seconds, and making the caller poll for something that finishes
   // before the poll interval elapses is worse than making them wait.
-  router.post("/jobs/export/:draftId", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/export/:draftId", validate(Bodies.exportPresets), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const draftId = String(req.params.draftId);
       const draft = deps.draftsDb.getDraft(draftId);
@@ -700,7 +703,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/patch-timeline
-  router.post("/jobs/patch-timeline", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/patch-timeline", validate(Bodies.patchTimeline), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId, chatCommand } = req.body as { draftId?: string; chatCommand?: string };
       if (!draftId || !chatCommand?.trim()) {

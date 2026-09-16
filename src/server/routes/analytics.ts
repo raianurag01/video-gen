@@ -3,6 +3,8 @@ import { financialAnalytics } from "../../core/financialAnalytics";
 import { financialLedger } from "../../core/financialLedger";
 import { pricingCatalog, ProviderRateConfig } from "../../core/pricingCatalog";
 import { budgetGuard } from "../../core/budgetGuard";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 export function createAnalyticsRoutes(): Router {
   const router = Router();
@@ -77,7 +79,7 @@ export function createAnalyticsRoutes(): Router {
   });
 
   // POST /api/analytics/pricing/register — Endpoint to dynamically add or update provider unit pricing at runtime
-  router.post("/pricing/register", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/pricing/register", validate(Bodies.registerPricing), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { provider, modelOrAction, unitType, pricePerUnitUsd, displayName, notes } = req.body as ProviderRateConfig;
       if (!provider || !modelOrAction || !unitType || pricePerUnitUsd === undefined) {
@@ -111,7 +113,7 @@ export function createAnalyticsRoutes(): Router {
   });
 
   // POST /api/analytics/pricing/recalculate — Retroactively recalculate unpriced transactions
-  router.post("/pricing/recalculate", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/pricing/recalculate", validate(Bodies.recalculatePricing), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { provider, modelOrAction } = req.body as { provider: string; modelOrAction: string };
       if (!provider || !modelOrAction) {

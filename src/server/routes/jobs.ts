@@ -1,6 +1,8 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { JobQueueManager } from "../../pipeline/queue";
 import { PublisherAgent } from "../../agents/publisher";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 interface RouteDependencies {
   queue: JobQueueManager | null;
@@ -11,7 +13,7 @@ export function createJobsRoutes(deps: RouteDependencies): Router {
   const publisher = new PublisherAgent();
 
   // POST /api/jobs
-  router.post("/", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/", validate(Bodies.createJob), (req: Request, res: Response, next: NextFunction) => {
     try {
       const { topic } = req.body as { topic?: string };
       if (!topic) {
@@ -81,7 +83,7 @@ export function createJobsRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/jobs/:id/publish
-  router.post("/:id/publish", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/publish", validate(Bodies.publishJob), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const id = String(req.params.id);
       const platform = String((req.body as { platform?: string }).platform ?? "youtube") as

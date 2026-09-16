@@ -4,6 +4,8 @@ import path from "path";
 import fs from "fs";
 import { TopicPipeline, type PipelineProgress, type PipelineResult } from "../../pipeline/topicPipeline";
 import { logger } from "../../core/logger";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 // ── In-memory job store ───────────────────────────────────────────────────────
 // Jobs are short-lived (pipeline runs in a few minutes). No DB needed.
@@ -72,7 +74,7 @@ export function createTopicPipelineRoutes(opts: { outputBase: string }) {
    * Body: { topic: string, manualResearch?: [{ source: string, text: string }] }
    * Returns: { jobId: string }
    */
-  router.post("/topic-pipeline", (req: Request, res: Response) => {
+  router.post("/topic-pipeline", validate(Bodies.topicPipeline), (req: Request, res: Response) => {
     const { topic, manualResearch } = req.body as {
       topic?: string;
       manualResearch?: Array<{ source: string; text: string }>;

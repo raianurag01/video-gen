@@ -20,6 +20,8 @@ import { distillBuildLessons } from "../../pipeline/lessons";
 import { recordLessonsOnce } from "../../pipeline/agentMemory";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { segmentDuration, type ImageSegment } from "../../pipeline/timeline";
+import { validate } from "../middleware/validate";
+import { Bodies, draftIdParam } from "../schemas";
 import {
   applyOps,
   insertAtOps,
@@ -76,6 +78,7 @@ export function compileTimelineFromDraft(draftsDb: DraftsDB, draftId: string): T
 
 export function createTimelineRoutes(deps: RouteDependencies): Router {
   const router = Router();
+  router.param("draftId", draftIdParam);
 
   function loadTimeline(draftId: string): Timeline | null {
     const draft = deps.draftsDb.getDraft(draftId);
@@ -191,7 +194,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
   });
 
   // POST /api/timeline/:draftId/rhythm/apply — accept the proposed fixes
-  router.post("/:draftId/rhythm/apply", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:draftId/rhythm/apply", validate(Bodies.rhythmApply), (req: Request, res: Response, next: NextFunction) => {
     try {
       const draftId = String(req.params.draftId);
       const current = loadTimeline(draftId);
@@ -217,7 +220,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
 
   // POST /api/timeline/:draftId/remove-ranges
   // Applies a cut list (from a paper cut, or hand-authored) to a source segment.
-  router.post("/:draftId/remove-ranges", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:draftId/remove-ranges", validate(Bodies.removeRanges), (req: Request, res: Response, next: NextFunction) => {
     try {
       const draftId = String(req.params.draftId);
       const { segmentId, ranges } = (req.body ?? {}) as {
