@@ -15,7 +15,6 @@ export interface CapabilityFlags {
    * It now means what it says: ffmpeg and ffprobe are runnable.
    */
   renderCapable: boolean;
-  fireflyEnabled: boolean;
 }
 
 
@@ -66,7 +65,7 @@ export function checkFfmpeg(): { ok: boolean; version?: string } {
  * Call before app.listen().
  */
 export function runPreflight(outputBase: string): CapabilityFlags {
-  const flags: CapabilityFlags = { renderCapable: false, fireflyEnabled: false };
+  const flags: CapabilityFlags = { renderCapable: false };
 
   // 1. ffmpeg — the actual renderer
   const ff = checkFfmpeg();
@@ -79,15 +78,7 @@ export function runPreflight(outputBase: string): CapabilityFlags {
     );
   }
 
-  // 2. Firefly credentials
-  if (process.env.ADOBE_CLIENT_ID && process.env.ADOBE_CLIENT_SECRET) {
-    logger.info("Firefly credentials present");
-    flags.fireflyEnabled = true;
-  } else {
-    logger.warn("Firefly credentials missing — asset generation disabled");
-  }
-
-  // 4. Disk space
+  // 2. Disk space
   const freeBytes = getDiskFreeBytes(outputBase);
   const freeGB = freeBytes / 1e9;
   const minGB = parseInt(process.env.MIN_DISK_FREE_GB ?? "10", 10);

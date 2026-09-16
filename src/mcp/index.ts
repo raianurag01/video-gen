@@ -1,5 +1,4 @@
 import * as readline from "readline";
-import { QueueJobOptions } from "../pipeline/queue";
 import { buildCatalogue, describeTool, auditCatalogue, type McpTool } from "./schemaBudget";
 
 // Redirect console.log → console.error so nothing corrupts the stdout JSON-RPC stream.
@@ -125,7 +124,7 @@ export function mcpCatalogueAudit() {
   return { ...auditCatalogue(WIRE_TOOLS), beforeTokens, afterTokens };
 }
 
-export function startMcpServer(_opts: QueueJobOptions): void {
+export function startMcpServer(): void {
   const BASE = (process.env.VIDEO_GEN_SERVER_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
   async function api(pathname: string, method: "GET" | "POST", body?: unknown): Promise<any> {

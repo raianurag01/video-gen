@@ -1,5 +1,4 @@
 import { db, tx } from "../core/sqlite";
-import type { VideoJob } from "./queue";
 import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
@@ -167,53 +166,6 @@ export function resolveActiveVariantKey(draft: ScriptDraft): string | undefined 
 export function getActiveVariant(draft: ScriptDraft): Script | undefined {
   const key = resolveActiveVariantKey(draft);
   return key ? draft.variants[key] : undefined;
-}
-
-export class LocalDB {
-  read(): VideoJob[] {
-    try {
-      const rows = db.prepare("SELECT * FROM jobs").all() as any[];
-      return rows.map((r) => ({
-        id: r.id,
-        topic: r.topic,
-        status: r.status,
-        progress: r.progress,
-        outputPath: r.outputPath || undefined,
-        error: r.error || undefined,
-        publishedMetadata: r.publishedMetadata ? JSON.parse(r.publishedMetadata) : undefined,
-      }));
-    } catch {
-      return [];
-    }
-  }
-
-  write(jobs: VideoJob[]): void {
-    const insert = db.prepare(`
-      INSERT INTO jobs (id, topic, status, progress, outputPath, error, publishedMetadata)
-      VALUES (@id, @topic, @status, @progress, @outputPath, @error, @publishedMetadata)
-      ON CONFLICT(id) DO UPDATE SET
-        topic = excluded.topic,
-        status = excluded.status,
-        progress = excluded.progress,
-        outputPath = excluded.outputPath,
-        error = excluded.error,
-        publishedMetadata = excluded.publishedMetadata
-    `);
-
-    db.transaction(() => {
-      for (const job of jobs) {
-        insert.run({
-          id: job.id,
-          topic: job.topic,
-          status: job.status,
-          progress: job.progress,
-          outputPath: job.outputPath || null,
-          error: job.error || null,
-          publishedMetadata: job.publishedMetadata ? JSON.stringify(job.publishedMetadata) : null,
-        });
-      }
-    })();
-  }
 }
 
 export class DraftsDB {

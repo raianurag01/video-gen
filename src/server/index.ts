@@ -17,19 +17,17 @@ import { registerProcessGuard, onShutdown } from "../core/processGuard";
 import { drainRenders } from "../core/renderConcurrency";
 import { startEvictionTimer } from "../pipeline/diskManager";
 
-// Database, agent, and queue classes
+// Database and agent classes
 import { DraftsDB } from "../pipeline/db";
 import { ScriptwriterAgent } from "../agents/scriptWriter";
 import { AssetMatcherAgent } from "../agents/assetMatcher";
 import { StyleDirectorAgent } from "../agents/styleDirector";
-import { JobQueueManager } from "../pipeline/queue";
 
 // Modular route factories
 import { createDraftsRoutes } from "./routes/drafts";
 import { createStyleRoutes } from "./routes/style";
 import { createVoiceRoutes } from "./routes/voice";
 import { createRenderRoutes } from "./routes/render";
-import { createJobsRoutes } from "./routes/jobs";
 import { createMemoryRoutes } from "./routes/memory";
 import { createAvatarsRoutes } from "./routes/avatars";
 import { createFilesRoutes } from "./routes/files";
@@ -74,14 +72,6 @@ export function startServer(opts: {
   const scriptwriter = new ScriptwriterAgent();
   const assetMatcher = new AssetMatcherAgent();
   const styleDirector = new StyleDirectorAgent();
-  
-  const queue = new JobQueueManager({
-    voicePath: opts.voicePath,
-    outputBase: opts.outputBase,
-    mock: opts.mock,
-    voiceName: opts.voiceName,
-    capabilityFlags,
-  });
 
   const app = express();
   const port = opts.port ?? 3000;
@@ -110,7 +100,6 @@ export function startServer(opts: {
   app.use("/api", createStyleRoutes({ draftsDb, styleDirector, outputBase: opts.outputBase }));
   app.use("/api", createVoiceRoutes({ draftsDb, outputBase: opts.outputBase, voicePath: opts.voicePath, mock: opts.mock, voiceName: opts.voiceName }));
   app.use("/api", createRenderRoutes({ draftsDb, styleDirector, scriptwriter, assetMatcher, outputBase: opts.outputBase, mock: opts.mock }));
-  app.use("/api", createJobsRoutes({ queue }));
   app.use("/api/memory", createMemoryRoutes());
   app.use("/api/avatars", createAvatarsRoutes({ draftsDb }));
   app.use("/api/analytics", createAnalyticsRoutes());
@@ -124,21 +113,16 @@ export function startServer(opts: {
   app.use(errorHandler);
 
   // Start disk eviction timer (runs every 6 hours). An output directory is "active" —
-  // exempt from age-based eviction — if it belongs to a legacy queue job still pending/
-  // processing, or a draft still generating voice or rendering. Everything else (the
-  // draft-wizard's real output/<draftId>/ folders, which are the actual growth driver)
-  // is swept once past OUTPUT_RETENTION_DAYS, not just legacy queue jobs.
+  // exempt from age-based eviction — while its draft is generating voice or
+  // rendering. Everything else is swept once past OUTPUT_RETENTION_DAYS.
   const isOutputActive = (id: string): boolean => {
-    const job = queue.getJob(id);
-    if (job && (job.status === "pending" || job.status === "processing")) return true;
     const draft = draftsDb.getDraft(id);
-    if (draft && (draft.renderStatus === "rendering" || draft.audioStatus === "generating")) return true;
-    return false;
+    return !!draft && (draft.renderStatus === "rendering" || draft.audioStatus === "generating");
   };
   startEvictionTimer(opts.outputBase, isOutputActive);
 
   const server = app.listen(port, host, () => {
-    logger.info({ port, renderCapable: capabilityFlags.renderCapable, fireflyEnabled: capabilityFlags.fireflyEnabled },
+    logger.info({ port, renderCapable: capabilityFlags.renderCapable },
       "Video Gen server ready");
     logger.info({ host }, "Listening");
     logger.info(`  Dashboard → http://localhost:${port}/dashboard.html`);

@@ -14,7 +14,6 @@ process.on("uncaughtException", (error) => {
 });
 
 import { scaffoldLocalAssets } from "./test/setupAssets";
-import { JobQueueManager } from "./pipeline/queue";
 import { startServer } from "./server/index";
 import { startMcpServer } from "./mcp/index";
 
@@ -29,7 +28,6 @@ Options:
   --output       <string>   Directory for job state/assets (default: "./output")
   --voice-name   <string>   Label for cloned voice (default: "my-voice")
   --mock                    Bypass live API calls using hardcoded fixture data
-  --queue-test              Run queue test (creates 3 concurrent jobs)
 `);
   process.exit(1);
 }
@@ -45,9 +43,7 @@ function hasFlag(args: string[], flag: string): boolean {
 
 async function main(): Promise<void> {
   const args      = process.argv.slice(2);
-  const queueTest = hasFlag(args, "--queue-test");
-  const server    = hasFlag(args, "--server") || (!hasFlag(args, "--mcp") && !queueTest);
-  const mcp       = hasFlag(args, "--mcp");
+  const mcp    = hasFlag(args, "--mcp");
 
   const voice  = getArg(args, "--voice")  ?? "./samples/my-voice.mp3";
   const output = getArg(args, "--output") ?? "./output";
@@ -57,54 +53,9 @@ async function main(): Promise<void> {
     await scaffoldLocalAssets();
   }
 
-  if (queueTest) {
-    const TOPICS = [
-      "The Rise of WebAssembly",
-      "How Rust Rewrote Systems Programming",
-      "The Future of Edge Computing",
-    ];
-
-    const queue = new JobQueueManager({
-      voicePath:  path.resolve(voice),
-      outputBase: path.resolve(output),
-      mock,
-      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
-    });
-
-    console.log("\nQueue Test — enqueuing 3 jobs simultaneously\n");
-    const ids = TOPICS.map((topic) => {
-      const id = queue.addJob(topic);
-      console.log(`  enqueued [${id.slice(0, 8)}] "${topic}"`);
-      return id;
-    });
-
-    // Poll until all jobs are settled
-    await new Promise<void>((resolve) => {
-      const iv = setInterval(() => {
-        const jobs = queue.allJobs();
-        const done = jobs.every((j) => j.status === "completed" || j.status === "failed");
-        if (!done) return;
-        clearInterval(iv);
-        console.log("\nAll jobs settled:");
-        for (const j of jobs) {
-          const out = j.outputPath ?? j.error ?? "-";
-          console.log(`  [${j.id.slice(0, 8)}] ${j.status.padEnd(10)} ${out}`);
-        }
-        resolve();
-      }, 500);
-    });
-
-    return;
-  }
-
   if (mcp) {
-    startMcpServer({
-      voicePath:  path.resolve(voice),
-      outputBase: path.resolve(output),
-      mock,
-      voiceName:  getArg(args, "--voice-name") ?? "my-voice",
-    });
-  } else if (server) {
+    startMcpServer();
+  } else {
     startServer({
       voicePath:  path.resolve(voice),
       outputBase: path.resolve(output),
