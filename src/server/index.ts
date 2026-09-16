@@ -8,11 +8,12 @@ config({ path: path.resolve(__dirname, "../../.env") });
 
 import fs from "fs";
 import express from "express";
-import { requireAuth } from "./middleware/auth";
+import { requireAuth, loginHandler, assertSafeBinding } from "./middleware/auth";
 import { errorHandler } from "./middleware/errorHandler";
 import { logger } from "../core/logger";
 import { runPreflight } from "../core/healthCheck";
-import { registerProcessGuard } from "../core/processGuard";
+import { registerProcessGuard, onShutdown } from "../core/processGuard";
+import { drainRenders } from "../core/renderConcurrency";
 import { startEvictionTimer } from "../pipeline/diskManager";
 
 // Database, agent, and queue classes
@@ -56,6 +57,7 @@ export function startServer(opts: {
   mock: boolean;
   voiceName?: string;
   port?: number;
+  host?: string;
 }): void {
   // Run preflight checks and register process guard
   registerProcessGuard();
@@ -63,6 +65,10 @@ export function startServer(opts: {
 
   // Initialize shared agents/services
   const draftsDb = new DraftsDB();
+  const interrupted = draftsDb.failInterruptedWork();
+  if (interrupted.renders || interrupted.audio) {
+    logger.warn(interrupted, "Marked work interrupted by the last shutdown as failed");
+  }
   const scriptwriter = new ScriptwriterAgent();
   const assetMatcher = new AssetMatcherAgent();
   const styleDirector = new StyleDirectorAgent();
@@ -77,6 +83,9 @@ export function startServer(opts: {
 
   const app = express();
   const port = opts.port ?? 3000;
+  // Loopback by default: this server spends money on paid APIs.
+  const host = opts.host ?? process.env.HOST ?? "127.0.0.1";
+  assertSafeBinding(host, process.env.API_SECRET);
 
   // Global parser limits to handle large image/video base64 transfers
   app.use(express.json({ limit: "50mb" }));
@@ -84,12 +93,12 @@ export function startServer(opts: {
   // Serve the dashboard front-end files (HTML, CSS, JS)
   app.use(express.static(WEB_DIR));
 
-  // Mount Bearer authentication middleware to protect all /api/ and /files/ endpoints
+  // Everything that reads data or spends money sits behind auth, including
+  // rendered output.
+  app.get("/login", loginHandler);
   app.use("/api", requireAuth);
   app.use("/files", requireAuth);
-
-  // Expose output media as a relative static route
-  app.use("/output", express.static(opts.outputBase));
+  app.use("/output", requireAuth, express.static(opts.outputBase));
 
   // Expose avatars / assets
   app.use("/public", express.static(PUBLIC_DIR));
@@ -125,11 +134,19 @@ export function startServer(opts: {
   };
   startEvictionTimer(opts.outputBase, isOutputActive);
 
-  app.listen(port, () => {
+  const server = app.listen(port, host, () => {
     logger.info({ port, renderCapable: capabilityFlags.renderCapable, fireflyEnabled: capabilityFlags.fireflyEnabled },
       "Video Gen server ready");
+    logger.info({ host }, "Listening");
     logger.info(`  Dashboard → http://localhost:${port}/dashboard.html`);
     logger.info(`  API       → http://localhost:${port}/api/jobs`);
+  });
+
+  onShutdown(async () => {
+    server.close();
+    const graceMs = parseInt(process.env.SHUTDOWN_GRACE_MS ?? "30000", 10);
+    const finished = await drainRenders(graceMs);
+    if (!finished) logger.warn({ graceMs }, "Renders still running at shutdown; they will be marked failed on next start");
   });
 }
 

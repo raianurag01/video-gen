@@ -8,31 +8,24 @@ import type { Platform } from "./platformSpec";
 import { callGemini } from "../core/geminiRetry";
 import { z } from "zod";
 import { zodToGemini } from "../core/zodToGemini";
+import { db as sharedDb } from "../core/sqlite";
 
 /**
- * Where agent memory lives.
+ * Where agent memory lives: the shared application database.
  *
- * Overridable because it was not, and that had teeth: the test suite recorded
- * lessons into the REAL store, and those rows are then injected verbatim into
- * every scriptWriter prompt. A test fixture reaching a production prompt is a
- * worse outcome than a failing test.
- *
- * The default path (src/test/app.db) is a historical oddity worth moving, but
- * moving it silently would orphan whatever a running install has already
- * learned, so it stays until there is a migration to go with it.
+ * AGENT_MEMORY_DB still overrides it, because the test suite once recorded
+ * lessons into the REAL store, and those rows are injected verbatim into every
+ * scriptWriter prompt. A test fixture reaching a production prompt is a worse
+ * outcome than a failing test.
  */
-const DB_FILE = process.env.AGENT_MEMORY_DB
-  ? path.resolve(process.env.AGENT_MEMORY_DB)
-  : path.resolve(__dirname, "../../src/test/app.db");
-
-// Ensure data directory exists
-const dbDir = path.dirname(DB_FILE);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
+function openMemoryDb(): Database.Database {
+  if (!process.env.AGENT_MEMORY_DB) return sharedDb;
+  const file = path.resolve(process.env.AGENT_MEMORY_DB);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return new Database(file);
 }
 
-// Initialize Database connection
-const db = new Database(DB_FILE);
+const db = openMemoryDb();
 
 // Set up table structure for memories
 db.exec(`
@@ -51,6 +44,29 @@ db.exec(`
     data TEXT
   );
 `);
+
+/**
+ * Memory used to live in src/test/app.db, a different file from everything
+ * else. Copy those rows across once, the first time the shared store is empty,
+ * so moving the path does not orphan what a running install already learned.
+ */
+function importLegacyMemories(): void {
+  if (db !== sharedDb) return;
+  const legacy = path.resolve(__dirname, "../../src/test/app.db");
+  if (!fs.existsSync(legacy)) return;
+  const { c } = db.prepare("SELECT count(*) AS c FROM memories").get() as { c: number };
+  if (c > 0) return;
+  db.prepare("ATTACH DATABASE ? AS legacy").run(legacy);
+  try {
+    const hasTable = db.prepare(
+      "SELECT 1 FROM legacy.sqlite_master WHERE type = 'table' AND name = 'memories'"
+    ).get();
+    if (hasTable) db.exec("INSERT OR IGNORE INTO main.memories SELECT * FROM legacy.memories");
+  } finally {
+    db.exec("DETACH DATABASE legacy");
+  }
+}
+importLegacyMemories();
 
 export type MemorySource = "revise-script" | "patch-timeline" | "dev_note" | "explicit";
 export type MemoryAgent = "scriptWriter" | "styleDirector" | "imageGen" | "musicComposer" | "videoRenderer" | "assetMatcher" | "publisher" | "momentExtractor";

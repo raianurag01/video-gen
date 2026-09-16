@@ -9,17 +9,24 @@ import { logger } from "./logger";
 const MAX_CONCURRENT_RENDERS = parseInt(process.env.MAX_CONCURRENT_RENDERS ?? "2", 10);
 
 let active = 0;
-const waiting: Array<() => void> = [];
+let draining = false;
+const waiting: Array<{ start: () => void; reject: (err: Error) => void }> = [];
+
+const shuttingDown = () => new Error("Server is shutting down");
 
 function acquire(): Promise<void> {
+  if (draining) return Promise.reject(shuttingDown());
   if (active < MAX_CONCURRENT_RENDERS) {
     active++;
     return Promise.resolve();
   }
-  return new Promise<void>((resolve) => {
-    waiting.push(() => {
-      active++;
-      resolve();
+  return new Promise<void>((resolve, reject) => {
+    waiting.push({
+      start: () => {
+        active++;
+        resolve();
+      },
+      reject,
     });
   });
 }
@@ -27,7 +34,21 @@ function acquire(): Promise<void> {
 function release(): void {
   active--;
   const next = waiting.shift();
-  if (next) next();
+  if (next) next.start();
+}
+
+/**
+ * Shutdown: refuse new and queued renders, then wait for running ones to finish
+ * or for `timeoutMs` to pass. Resolves true when everything finished in time.
+ */
+export async function drainRenders(timeoutMs: number): Promise<boolean> {
+  draining = true;
+  for (const w of waiting.splice(0)) w.reject(shuttingDown());
+  const deadline = Date.now() + timeoutMs;
+  while (active > 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return active === 0;
 }
 
 /**

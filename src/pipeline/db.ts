@@ -375,4 +375,23 @@ export class DraftsDB {
       return undefined;
     }
   }
+
+  /**
+   * Renders and voice generation run in memory, so a restart kills them while
+   * their rows still say "rendering" / "generating". Left alone, the draft can
+   * never be rendered again and eviction treats its output as live forever.
+   * Call once at startup, before any work begins. Returns the rows changed.
+   */
+  failInterruptedWork(): { renders: number; audio: number } {
+    return tx(() => {
+      const renders = db.prepare(`
+        UPDATE drafts SET renderStatus = 'failed', renderError = 'Interrupted by server restart'
+        WHERE renderStatus = 'rendering'
+      `).run().changes;
+      const audio = db.prepare(`
+        UPDATE drafts SET audioStatus = 'failed' WHERE audioStatus = 'generating'
+      `).run().changes;
+      return { renders, audio };
+    });
+  }
 }

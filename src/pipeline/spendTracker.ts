@@ -1,8 +1,6 @@
 import Database from "better-sqlite3";
-import path from "path";
 import { logger } from "../core/logger";
-
-const DB_FILE = path.resolve(__dirname, "../../src/test/app.db");
+import { db as sharedDb } from "../core/sqlite";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS firefly_spend (
@@ -19,7 +17,8 @@ function openDb(file: string): Database.Database {
   return conn;
 }
 
-const db = openDb(DB_FILE);
+sharedDb.exec(SCHEMA);
+const db = sharedDb;
 
 /**
  * Tracks Firefly API credit usage per-job and per-day.
