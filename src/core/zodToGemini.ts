@@ -21,6 +21,14 @@ export function zodToGemini(zodSchema: z.ZodTypeAny): Schema {
   if (zodSchema instanceof z.ZodBoolean || typeName === "ZodBoolean") {
     return { type: Type.BOOLEAN };
   }
+  // Without this a literal fell through to STRING, so `z.literal(1)` came back
+  // as "1" and failed validation on every response.
+  if (zodSchema instanceof z.ZodLiteral || typeName === "ZodLiteral") {
+    const value = (zodSchema as any).value ?? def?.value ?? def?.values?.[0];
+    if (typeof value === "number") return { type: Type.NUMBER };
+    if (typeof value === "boolean") return { type: Type.BOOLEAN };
+    return { type: Type.STRING, enum: [String(value)] };
+  }
   if (zodSchema instanceof z.ZodEnum || typeName === "ZodEnum") {
     return { type: Type.STRING, enum: def?.values ?? (zodSchema as any).options };
   }

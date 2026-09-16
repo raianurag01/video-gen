@@ -16,6 +16,12 @@ const DEFAULT_RATES: ProviderRateConfig[] = [
   { provider: "gemini", modelOrAction: "gemini-2.5-flash:output", unitType: "output_tokens", pricePerUnitUsd: 0.30 / 1_000_000, displayName: "Gemini 2.5 Flash (Output)" },
   { provider: "gemini", modelOrAction: "gemini-1.5-pro:input", unitType: "input_tokens", pricePerUnitUsd: 1.25 / 1_000_000, displayName: "Gemini 1.5 Pro (Input)" },
   { provider: "gemini", modelOrAction: "gemini-1.5-pro:output", unitType: "output_tokens", pricePerUnitUsd: 5.00 / 1_000_000, displayName: "Gemini 1.5 Pro (Output)" },
+  // 2.5 Flash is closed to new API users, so GEMINI_MODEL points at these instead.
+  { provider: "gemini", modelOrAction: "gemini-3.5-flash:input", unitType: "input_tokens", pricePerUnitUsd: 1.50 / 1_000_000, displayName: "Gemini 3.5 Flash (Input)" },
+  { provider: "gemini", modelOrAction: "gemini-3.5-flash:output", unitType: "output_tokens", pricePerUnitUsd: 9.00 / 1_000_000, displayName: "Gemini 3.5 Flash (Output)" },
+  // Promotional price until 2026-12-31; list price from 2027-01-01 is $1.50 in / $7.50 out.
+  { provider: "gemini", modelOrAction: "gemini-3.6-flash:input", unitType: "input_tokens", pricePerUnitUsd: 0.75 / 1_000_000, displayName: "Gemini 3.6 Flash (Input)" },
+  { provider: "gemini", modelOrAction: "gemini-3.6-flash:output", unitType: "output_tokens", pricePerUnitUsd: 3.75 / 1_000_000, displayName: "Gemini 3.6 Flash (Output)" },
   { provider: "gemini", modelOrAction: "gemini-2.5-flash-image", unitType: "images", pricePerUnitUsd: 0.03, displayName: "Gemini Image Generation" },
 
   // ElevenLabs
@@ -136,12 +142,40 @@ export class PricingCatalogManager {
       "Unregistered provider usage detected! Using fallback rate."
     );
 
-    const costUsd = Math.max(0, quantity * UNREGISTERED_FALLBACK_RATE.pricePerUnitUsd);
+    const fallback = this.tokenFallbackRate(modelOrAction) ?? UNREGISTERED_FALLBACK_RATE;
+    const costUsd = Math.max(0, quantity * fallback.pricePerUnitUsd);
     return {
       costUsd,
       costInr: costUsd * USD_TO_INR_RATE,
       isUnregistered: true,
-      rateUsed: UNREGISTERED_FALLBACK_RATE,
+      rateUsed: fallback,
+    };
+  }
+
+  /**
+   * Token usage is logged as "<model>:input" / "<model>:output", so its quantity
+   * is a token count. Charging that at the per-request fallback booked every
+   * token at $0.005 — one unknown model's 1.7k-token answer came to ~₹760 and
+   * tripped the daily cap. Price it at the dearest known rate for that direction
+   * instead: still conservative, but the right order of magnitude.
+   */
+  private tokenFallbackRate(modelOrAction: string): ProviderRateConfig | null {
+    const direction = modelOrAction.toLowerCase().match(/:(input|output)$/)?.[1];
+    if (!direction) return null;
+    const unitType = direction === "input" ? "input_tokens" : "output_tokens";
+
+    let dearest = 0;
+    for (const rate of this.rates.values()) {
+      if (rate.unitType === unitType) dearest = Math.max(dearest, rate.pricePerUnitUsd);
+    }
+    if (dearest === 0) return null;
+
+    return {
+      provider: "unregistered",
+      modelOrAction: `unknown:${direction}`,
+      unitType,
+      pricePerUnitUsd: dearest,
+      displayName: `Unregistered Model (Fallback ${direction} token rate)`,
     };
   }
 

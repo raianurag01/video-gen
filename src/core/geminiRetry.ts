@@ -2,6 +2,25 @@ import { z } from "zod";
 import { getGeminiClient, getModelName } from "./gemini";
 import { logger } from "./logger";
 import { checkSpend, ESTIMATE } from "./budgetGuard";
+import { zodToGemini } from "./zodToGemini";
+
+/**
+ * Callers that pass only a Zod schema used to get JSON mode with no schema at
+ * all — the researcher's four calls did. Gemini 2.5 Flash guessed the shape
+ * well enough; 3.x models invent field names and occasionally emit malformed
+ * JSON, so every research run failed validation. Derive the response schema
+ * from the Zod schema instead, and fall back to schema-less JSON mode if a
+ * schema can't be converted.
+ */
+function deriveResponseSchema(zodSchema?: z.ZodTypeAny): unknown {
+  if (!zodSchema) return undefined;
+  try {
+    return zodToGemini(zodSchema);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message }, "Could not derive Gemini response schema — using plain JSON mode");
+    return undefined;
+  }
+}
 
 export interface GeminiCallConfig {
   model?: string;
@@ -30,6 +49,7 @@ export async function callGemini<T>(
   const maxRetries = config.maxRetries ?? 2;
   const timeoutMs = config.timeoutMs ?? 30_000;
   const modelName = config.model ?? getModelName();
+  const responseSchema = config.responseSchema ?? deriveResponseSchema(zodSchema);
 
   // Retries re-bill, so the estimate covers every attempt.
   const promptChars = config.contents.length + (config.systemInstruction?.length ?? 0);
@@ -50,7 +70,7 @@ export async function callGemini<T>(
           config: {
             systemInstruction: config.systemInstruction,
             responseMimeType: config.responseMimeType ?? "application/json",
-            responseSchema: config.responseSchema as any,
+            responseSchema: responseSchema as any,
             abortSignal: controller.signal,
           },
         });

@@ -35,6 +35,20 @@ test("Financial Engine — Dynamic Rate Card Registration for Future Services", 
   assert.equal(costCalc.costUsd, 0.20);
 });
 
+test("Financial Engine — Unregistered token usage is priced per token, not per request", () => {
+  const tokens = pricingCatalog.calculateCost("gemini", "gemini-99-flash:output", 1758);
+  assert.equal(tokens.isUnregistered, true);
+  assert.equal(tokens.rateUsed.unitType, "output_tokens");
+  // Priced at the dearest known output rate — cents, not the ~$8.79 the
+  // per-request fallback used to book for this one answer.
+  assert.ok(tokens.costUsd > 0 && tokens.costUsd < 0.05, `got $${tokens.costUsd}`);
+
+  const request = pricingCatalog.calculateCost("mystery_ai", "render_job", 10);
+  assert.equal(request.isUnregistered, true);
+  assert.equal(request.rateUsed.unitType, "requests");
+  assert.equal(Number(request.costUsd.toFixed(3)), 0.05);
+});
+
 test("Financial Engine — Ledger Recording and COGS Analytics Rollups", () => {
   const testDraftId = `test_draft_${Date.now()}`;
 
