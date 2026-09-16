@@ -4,7 +4,7 @@
 // and any future render-side duration logic all read the same numbers
 // instead of re-deriving them.
 
-export type Platform = "general" | "tiktok_reels" | "youtube_shorts" | "linkedin";
+export type Platform = "general" | "tiktok_reels" | "youtube_shorts" | "linkedin" | "lesson_overview";
 
 export interface PlatformSpec {
   id: Platform;
@@ -39,6 +39,14 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
     label: "LinkedIn",
     targetDurationRange: [30, 90],
     pacingNote: "A more patient, professional audience — you can spend a few extra seconds establishing credibility/context before the payoff, and the CTA should read as professional (e.g. \"follow for more insights\"), not hypey.",
+  },
+  // A chapter's overview video in a course. Short enough to generate in about
+  // two minutes; "general" (30-60s) consistently produced ~50s videos.
+  lesson_overview: {
+    id: "lesson_overview",
+    label: "Course lesson overview",
+    targetDurationRange: [30, 40],
+    pacingNote: "Students watching a chapter overview — a clear, calm teaching pace. Cover only the chapter's core idea, define each term once, no hype and no social-media calls to action.",
   },
 };
 

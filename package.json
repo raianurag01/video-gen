@@ -9,7 +9,8 @@
     "dev": "ts-node src/server/index.ts",
     "test": "node -r ts-node/register -r ./src/test/testEnv.ts --test src/tests/*.test.ts",
     "test:render": "RENDER_TESTS=1 node -r ts-node/register --test src/tests/goldenRender.test.ts",
-    "edit": "ts-node src/cli/edit.ts"
+    "edit": "ts-node src/cli/edit.ts",
+    "sharpen-demo": "ts-node src/cli/sharpenDemo.ts"
   },
   "keywords": [],
   "author": "",

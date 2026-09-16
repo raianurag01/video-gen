@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PlatformSchema = z.enum(["tiktok_reels", "youtube_shorts", "linkedin", "general"]);
+export const PlatformSchema = z.enum(["tiktok_reels", "youtube_shorts", "linkedin", "general", "lesson_overview"]);
 export type Platform = z.infer<typeof PlatformSchema>;
 
 export const StyleTypeSchema = z.enum(["presenter", "whiteboard", "typography", "stock_footage", "photo_story"]);
