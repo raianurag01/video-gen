@@ -1,5 +1,6 @@
 import { getGeminiClient, getModelName } from "../../core/gemini";
 import { logger } from "../../core/logger";
+import { checkSpend, ESTIMATE } from "../../core/budgetGuard";
 import { WebContext } from "./schemas";
 
 /**
@@ -16,6 +17,8 @@ export async function fetchWebContext(topic: string, draftId?: string): Promise<
   if (!topic || !topic.trim()) return null;
 
   try {
+    // Search grounding is billed on top of tokens; the flat allowance covers it.
+    checkSpend("gemini.webContext", draftId, ESTIMATE.llm(topic.length + 400) + 0.035);
     const res = await getGeminiClient().models.generateContent({
       model: getModelName(),
       contents: `Topic: "${topic.trim()}"\n\nIn 3-5 sentences, note anything currently notable, recently changed, or newly relevant about this topic — current stats, recent developments, present-day framing. If nothing meaningfully current applies, say so briefly rather than padding with generic background.`,

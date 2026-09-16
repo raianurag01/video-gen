@@ -1,8 +1,15 @@
-import path from "path";
 import { logger } from "./logger";
 import { USD_TO_INR_RATE } from "./pricingCatalog";
-
 import { db } from "./sqlite";
+import { currentSpendScope } from "./spendScope";
+import { financialLedger, type AgentCategory } from "./financialLedger";
+
+/** A cap from env, in rupees if the _INR variable is set, else dollars. */
+function capUsd(name: string, fallbackUsd: string): number {
+  const inr = process.env[`${name}_INR`];
+  if (inr) return parseFloat(inr) / USD_TO_INR_RATE;
+  return parseFloat(process.env[`${name}_USD`] ?? fallbackUsd);
+}
 
 export interface BudgetStatus {
   canProceed: boolean;
@@ -22,14 +29,14 @@ export class BudgetGuard {
   private maxPerDayUsd: number;
 
   constructor() {
-    this.maxPerDraftUsd = parseFloat(process.env.FINANCIAL_MAX_DRAFT_COST_USD ?? "1.50");
-    this.maxPerDayUsd = parseFloat(process.env.FINANCIAL_MAX_DAILY_COST_USD ?? "20.00");
+    this.maxPerDraftUsd = capUsd("FINANCIAL_MAX_DRAFT_COST", "1.50");
+    this.maxPerDayUsd = capUsd("FINANCIAL_MAX_DAILY_COST", "20.00");
   }
 
   /**
    * Check if adding `estimatedCostUsd` to a draft will exceed draft or daily spend caps.
    */
-  public evaluateBudget(draftId?: string, estimatedCostUsd: number = 0.05): BudgetStatus {
+  public evaluateBudget(draftId?: string, estimatedCostUsd: number = 0.05, maxPerDraftUsd = this.maxPerDraftUsd): BudgetStatus {
     let draftSpendUsd = 0;
     if (draftId) {
       const draftRow = db.prepare(`
@@ -45,19 +52,19 @@ export class BudgetGuard {
     const dailySpendUsd = dayRow?.total ?? 0;
 
     const draftSpendInr = draftSpendUsd * USD_TO_INR_RATE;
-    const maxDraftSpendInr = this.maxPerDraftUsd * USD_TO_INR_RATE;
+    const maxDraftSpendInr = maxPerDraftUsd * USD_TO_INR_RATE;
     const dailySpendInr = dailySpendUsd * USD_TO_INR_RATE;
     const maxDailySpendInr = this.maxPerDayUsd * USD_TO_INR_RATE;
 
-    if (draftId && draftSpendUsd + estimatedCostUsd > this.maxPerDraftUsd) {
+    if (draftId && draftSpendUsd + estimatedCostUsd > maxPerDraftUsd) {
       const reason = `Draft spend cap exceeded (₹${draftSpendInr.toFixed(2)} spent + ₹${(estimatedCostUsd * USD_TO_INR_RATE).toFixed(2)} estimated > ₹${maxDraftSpendInr.toFixed(2)} limit)`;
-      logger.warn({ draftId, draftSpendUsd, maxPerDraftUsd: this.maxPerDraftUsd }, reason);
+      logger.warn({ draftId, draftSpendUsd, maxPerDraftUsd: maxPerDraftUsd }, reason);
       return {
         canProceed: false,
         reason,
         draftSpendUsd,
         draftSpendInr,
-        maxDraftSpendUsd: this.maxPerDraftUsd,
+        maxDraftSpendUsd: maxPerDraftUsd,
         maxDraftSpendInr,
         dailySpendUsd,
         dailySpendInr,
@@ -74,7 +81,7 @@ export class BudgetGuard {
         reason,
         draftSpendUsd,
         draftSpendInr,
-        maxDraftSpendUsd: this.maxPerDraftUsd,
+        maxDraftSpendUsd: maxPerDraftUsd,
         maxDraftSpendInr,
         dailySpendUsd,
         dailySpendInr,
@@ -87,7 +94,7 @@ export class BudgetGuard {
       canProceed: true,
       draftSpendUsd,
       draftSpendInr,
-      maxDraftSpendUsd: this.maxPerDraftUsd,
+      maxDraftSpendUsd: maxPerDraftUsd,
       maxDraftSpendInr,
       dailySpendUsd,
       dailySpendInr,
@@ -130,12 +137,77 @@ export async function spend<T>(
   estimateUsd: number,
   fn: () => Promise<T>
 ): Promise<T> {
-  const status = budgetGuard.evaluateBudget(draftId, estimateUsd);
+  checkSpend(label, draftId, estimateUsd);
+  return fn();
+}
+
+/**
+ * The gate on its own, for call sites that cannot be wrapped in a closure.
+ * With no draftId, the active spend scope (see spendScope.ts) supplies the id
+ * and its cap; with neither, only the daily cap applies.
+ */
+export function checkSpend(label: string, draftId: string | undefined, estimateUsd: number): void {
+  const scope = currentSpendScope();
+  const id = draftId ?? scope?.id;
+  const cap = !draftId && scope?.maxUsd !== undefined ? scope.maxUsd : undefined;
+  const status = budgetGuard.evaluateBudget(id, estimateUsd, cap);
   if (!status.canProceed) {
-    logger.warn({ label, draftId, estimateUsd }, "Spend blocked by budget cap");
+    logger.warn({ label, draftId: id, estimateUsd }, "Spend blocked by budget cap");
     throw new Error(`[BUDGET_CAP_EXCEEDED] ${label}: ${status.reason}`);
   }
-  return fn();
+}
+
+/** Cap for one topic-pipeline run: research, script, narration and video clips. */
+export function topicRunCapUsd(): number {
+  return capUsd("FINANCIAL_MAX_TOPIC_RUN_COST", "8.00");
+}
+
+/** Records the token usage a Gemini response reports (`usageMetadata`). */
+export function recordGeminiUsage(
+  model: string,
+  usage: { promptTokenCount?: number; candidatesTokenCount?: number } | undefined,
+  agentName: AgentCategory,
+  action: string,
+  draftId?: string
+): void {
+  if (!usage) return;
+  const rows: Array<[number | undefined, "input" | "output"]> = [
+    [usage.promptTokenCount, "input"],
+    [usage.candidatesTokenCount, "output"],
+  ];
+  for (const [units, kind] of rows) {
+    if (!units) continue;
+    financialLedger.record({
+      draftId, agentName, provider: "gemini", action,
+      modelOrAction: `${model}:${kind}`,
+      unitsUsed: units,
+      unitType: kind === "input" ? "input_tokens" : "output_tokens",
+    });
+  }
+}
+
+/** Records the token usage an OpenAI-compatible (xAI) chat response reports. */
+export function recordChatUsage(
+  provider: string,
+  model: string,
+  usage: { prompt_tokens?: number; completion_tokens?: number } | undefined,
+  agentName: AgentCategory,
+  action: string
+): void {
+  if (!usage) return;
+  const rows: Array<[number | undefined, "input" | "output"]> = [
+    [usage.prompt_tokens, "input"],
+    [usage.completion_tokens, "output"],
+  ];
+  for (const [units, kind] of rows) {
+    if (!units) continue;
+    financialLedger.record({
+      agentName, provider, action,
+      modelOrAction: `${model}:${kind}`,
+      unitsUsed: units,
+      unitType: kind === "input" ? "input_tokens" : "output_tokens",
+    });
+  }
 }
 
 /** Rough pre-flight cost estimates, in USD. Deliberately pessimistic. */
@@ -162,6 +234,13 @@ export const ESTIMATE = {
    * whole-video budget every other style is held to. It ran ungated.
    */
   heygen: (seconds: number) => 0.10 * Math.max(1, seconds),
+  /**
+   * One LLM call: the prompt at a pessimistic $3/M tokens, plus a flat
+   * allowance for the reply, whose length is unknown until it arrives.
+   */
+  llm: (promptChars: number) => (promptChars / 4) * 3e-6 + 0.01,
+  /** xAI Imagine video, billed per second; $0.08/s is the 1.5 model's rate. */
+  xaiVideo: (seconds: number) => 0.08 * Math.max(1, seconds),
   /** Speech-to-text, per minute of audio. */
   transcribe: (seconds: number) => (seconds / 60) * 0.006,
 } as const;

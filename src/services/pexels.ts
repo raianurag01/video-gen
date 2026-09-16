@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 import { probeMedia } from "./mediaProbe";
-import { spend, ESTIMATE } from "../core/budgetGuard";
+import { spend, checkSpend, recordGeminiUsage, ESTIMATE } from "../core/budgetGuard";
 
 const PEXELS_SEARCH = "https://api.pexels.com/videos/search";
 const PEXELS_PHOTO_SEARCH = "https://api.pexels.com/v1/search";
@@ -36,6 +36,7 @@ async function pickMostRelevant(
   if (descriptions.length <= 1) return 0;
   try {
     const list = descriptions.map((d, i) => `${i}: ${d}`).join("\n");
+    checkSpend("pexels.pickVideo", undefined, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
       model: "gemini-2.5-flash",
       contents: `A short-form video scene needs a background stock clip.
@@ -47,6 +48,7 @@ ${list}
 
 Reply with ONLY the single index number (0-${descriptions.length - 1}) of the clip whose content best matches the scene intent. Just the number, nothing else.`,
     });
+    recordGeminiUsage("gemini-2.5-flash", response.usageMetadata, "videoRenderer", "pexels.pickVideo");
     const n = parseInt((response.text ?? "").replace(/[^0-9]/g, "").slice(0, 2), 10);
     return Number.isInteger(n) && n >= 0 && n < descriptions.length ? n : 0;
   } catch {
@@ -484,6 +486,7 @@ export async function rankByAltText(
     .map((p, i) => `${i}: ${p.alt?.trim() || "(no description)"}`)
     .join("\n");
   try {
+    checkSpend("pexels.rankAltText", undefined, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
       model: "gemini-2.5-flash",
       contents: `A short-form video scene needs a still photograph.
@@ -527,6 +530,7 @@ Reply with ONLY one of:
 
 Nothing else.`,
     });
+    recordGeminiUsage("gemini-2.5-flash", response.usageMetadata, "videoRenderer", "pexels.rankAltText");
     const raw = (response.text ?? "").trim();
     if (/none/i.test(raw)) return NO_ACCEPTABLE_PHOTO;
     const n = parseInt(raw.replace(/[^0-9]/g, "").slice(0, 2), 10);

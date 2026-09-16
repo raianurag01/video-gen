@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getGeminiClient, getModelName } from "./gemini";
 import { logger } from "./logger";
+import { checkSpend, ESTIMATE } from "./budgetGuard";
 
 export interface GeminiCallConfig {
   model?: string;
@@ -29,6 +30,10 @@ export async function callGemini<T>(
   const maxRetries = config.maxRetries ?? 2;
   const timeoutMs = config.timeoutMs ?? 30_000;
   const modelName = config.model ?? getModelName();
+
+  // Retries re-bill, so the estimate covers every attempt.
+  const promptChars = config.contents.length + (config.systemInstruction?.length ?? 0);
+  checkSpend(`gemini.${config.action ?? "llm_generate"}`, config.draftId, ESTIMATE.llm(promptChars) * (maxRetries + 1));
 
   let lastError: Error | null = null;
 

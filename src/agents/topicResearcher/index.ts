@@ -1,4 +1,5 @@
 import { logger } from "../../core/logger";
+import { checkSpend, recordChatUsage, ESTIMATE } from "../../core/budgetGuard";
 import {
   buildResearchPrompt,
   buildSynthesisPrompt,
@@ -52,8 +53,10 @@ interface XaiChatOptions {
 const DEFAULT_XAI_MODEL = process.env.XAI_CHAT_MODEL ?? "grok-4.20-non-reasoning";
 
 async function xaiChat(opts: XaiChatOptions): Promise<string> {
+  const model = opts.model ?? DEFAULT_XAI_MODEL;
+  checkSpend("xai.research", undefined, ESTIMATE.llm(opts.messages.reduce((n, m) => n + m.content.length, 0)));
   const body: Record<string, unknown> = {
-    model: opts.model ?? DEFAULT_XAI_MODEL,
+    model,
     messages: opts.messages,
     temperature: opts.temperature ?? 0.7,
   };
@@ -74,7 +77,9 @@ async function xaiChat(opts: XaiChatOptions): Promise<string> {
 
   const data = (await res.json()) as {
     choices: Array<{ message: { content: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
+  recordChatUsage("xai", model, data.usage, "researcher", "topic_research");
 
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error("xAI returned empty content");

@@ -6,6 +6,8 @@ import { VideoScriptWriterAgent, type DualScript } from "../agents/videoScriptWr
 import { AudioProducer, type AudioProducerResult } from "./audioProducer";
 import { VideoPromptExporter } from "./videoPromptExporter";
 import { XaiVideoGenerator, type GeneratedVideoClip } from "../services/xaiVideoGen";
+import { withSpendScope } from "../core/spendScope";
+import { topicRunCapUsd } from "../core/budgetGuard";
 import { VideoStitcher } from "./videoStitcher";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -87,6 +89,15 @@ export class TopicPipeline {
    * @param onProgress  Called whenever a stage advances (for SSE / UI updates)
    */
   async run(
+    input: PipelineInput,
+    onProgress?: (progress: PipelineProgress) => void
+  ): Promise<PipelineResult> {
+    // Every paid call below is charged to this run and held to its own cap.
+    const spendId = `topic:${slugify(input.topic)}:${Date.now()}`;
+    return withSpendScope({ id: spendId, maxUsd: topicRunCapUsd() }, () => this.runScoped(input, onProgress));
+  }
+
+  private async runScoped(
     input: PipelineInput,
     onProgress?: (progress: PipelineProgress) => void
   ): Promise<PipelineResult> {

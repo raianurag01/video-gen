@@ -562,7 +562,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       // said. Without this the critic blocks every frame for a missing host.
       const noPresenters = timeline.segments.every((seg) => seg.kind !== "generated");
       const report = await spend("vision.critique", draftId, ESTIMATE.vision(maxFrames ?? 8), () =>
-        critiqueVideo(rendered, shots, { maxFrames, noPresenters }));
+        critiqueVideo(rendered, shots, { draftId, maxFrames, noPresenters }));
 
       // See, then learn. The critic is the only thing in the pipeline that looks
       // at the result, so it is the only source of a lesson grounded in what was

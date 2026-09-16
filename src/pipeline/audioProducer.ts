@@ -3,6 +3,8 @@ import path from "path";
 import { getElevenLabsClient } from "../core/elevenlabs";
 import { spawnFfmpeg } from "../core/ffmpeg";
 import { logger } from "../core/logger";
+import { checkSpend, ESTIMATE } from "../core/budgetGuard";
+import { financialLedger } from "../core/financialLedger";
 import type { ScriptScene } from "../agents/videoScriptWriter";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -40,6 +42,7 @@ async function synthesizeSegment(
 ): Promise<void> {
   const client = getElevenLabsClient();
 
+  checkSpend("tts.topic", undefined, ESTIMATE.tts(text.length));
   const response = await client.textToSpeech.stream(voiceId, {
     text,
     modelId: "eleven_turbo_v2_5",
@@ -60,6 +63,15 @@ async function synthesizeSegment(
     if (done) break;
     chunks.push(Buffer.from(value));
   }
+
+  financialLedger.record({
+    agentName: "voice",
+    provider: "elevenlabs",
+    action: "topic_narration",
+    modelOrAction: "tts",
+    unitsUsed: text.length,
+    unitType: "characters",
+  });
 
   const dir = path.dirname(outputPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

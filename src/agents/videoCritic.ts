@@ -5,6 +5,7 @@ import { extractVisionFrames } from "../services/visionFrames";
 import { assess, type CritiqueResult, type Finding, type FindingKind } from "../pipeline/critique";
 import { extractJson } from "../core/extractJson";
 import { logger } from "../core/logger";
+import { recordGeminiUsage } from "../core/budgetGuard";
 
 // The agent that looks at the finished video.
 //
@@ -33,6 +34,8 @@ export interface ShotContext {
 }
 
 export interface CritiqueOptions {
+  /** Draft the vision call is charged to. */
+  draftId?: string;
   /** Cap on frames examined. Each one costs tokens. */
   maxFrames?: number;
   /**
@@ -230,6 +233,7 @@ export async function critiqueVideo(
       model: VISION_MODEL,
       contents: [{ role: "user", parts: parts as never }],
     });
+    recordGeminiUsage(VISION_MODEL, res.usageMetadata, "videoRenderer", "video_critique", opts.draftId);
     const parsed = extractJson<{ findings?: Array<Record<string, unknown>> }>(res.text ?? "");
     for (const f of parsed?.findings ?? []) {
       const kind = String(f.kind) as FindingKind;

@@ -1,4 +1,5 @@
 import { logger } from "../../core/logger";
+import { checkSpend, recordChatUsage, ESTIMATE } from "../../core/budgetGuard";
 import { buildScriptPrompt, SCRIPT_SYSTEM_PROMPT, type DualScript, type ScriptScene } from "./prompts";
 
 // ── xAI API helper (minimal, avoids importing the full xai.ts service) ────────
@@ -13,7 +14,18 @@ function xaiKey(): string {
 
 const DEFAULT_XAI_MODEL = process.env.XAI_CHAT_MODEL ?? "grok-4.20-non-reasoning";
 
+type ChatUsage = { prompt_tokens?: number; completion_tokens?: number };
+
+/** Gate before the request, record what the response says it used. */
+function gateScriptCall(systemPrompt: string, userPrompt: string): void {
+  checkSpend("xai.script", undefined, ESTIMATE.llm(systemPrompt.length + userPrompt.length));
+}
+function recordScriptCall(usage: ChatUsage | undefined): void {
+  recordChatUsage("xai", DEFAULT_XAI_MODEL, usage, "scriptWriter", "topic_script");
+}
+
 async function xaiChatJson<T>(systemPrompt: string, userPrompt: string): Promise<T> {
+  gateScriptCall(systemPrompt, userPrompt);
   const res = await fetch(`${XAI_BASE}/chat/completions`, {
     method: "POST",
     headers: {
@@ -38,7 +50,9 @@ async function xaiChatJson<T>(systemPrompt: string, userPrompt: string): Promise
 
   const data = (await res.json()) as {
     choices: Array<{ message: { content: string } }>;
+    usage?: ChatUsage;
   };
+  recordScriptCall(data.usage);
 
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error("xAI returned empty content");
@@ -113,6 +127,7 @@ export class VideoScriptWriterAgent {
     } catch (err) {
       // Retry once without JSON mode as a fallback (some edge cases)
       logger.warn({ topic, err }, "VideoScriptWriter: JSON mode failed, retrying without");
+      gateScriptCall(SCRIPT_SYSTEM_PROMPT, userPrompt);
       const res = await fetch(`${XAI_BASE}/chat/completions`, {
         method: "POST",
         headers: {
@@ -129,7 +144,8 @@ export class VideoScriptWriterAgent {
         }),
       });
       if (!res.ok) throw new Error(`xAI retry failed (${res.status})`);
-      const data = (await res.json()) as { choices: Array<{ message: { content: string } }> };
+      const data = (await res.json()) as { choices: Array<{ message: { content: string } }>; usage?: ChatUsage };
+      recordScriptCall(data.usage);
       const text = data.choices?.[0]?.message?.content ?? "";
       // Extract JSON from the response (model may wrap in markdown)
       const match = text.match(/\{[\s\S]*\}/);

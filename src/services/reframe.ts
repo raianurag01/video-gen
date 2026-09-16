@@ -4,6 +4,7 @@ import { z } from "zod";
 import { spawnFfmpeg } from "../core/ffmpeg";
 import { getGeminiClient, getModelName } from "../core/gemini";
 import { logger } from "../core/logger";
+import { checkSpend, recordGeminiUsage, ESTIMATE } from "../core/budgetGuard";
 import {
   targetCropSize,
   computeCropPath,
@@ -105,6 +106,7 @@ export function geminiVisionDetector(batchSize = 12): SubjectDetector {
         if (imageParts.length === 0) continue;
 
         try {
+          checkSpend("vision.reframe", undefined, ESTIMATE.vision(imageParts.length));
           const response = await getGeminiClient().models.generateContent({
             model: getModelName(),
             contents: [{
@@ -125,6 +127,7 @@ export function geminiVisionDetector(batchSize = 12): SubjectDetector {
             }],
             config: { responseMimeType: "application/json" },
           });
+          recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "reframe_subject");
 
           const parsed = JSON.parse(response.text ?? "{}") as { frames?: unknown[] };
           (parsed.frames ?? []).forEach((raw, idx) => {

@@ -3,6 +3,7 @@ import { logger } from "./logger";
 import { pricingCatalog, ProviderRateConfig } from "./pricingCatalog";
 
 import { db } from "./sqlite";
+import { currentSpendScope } from "./spendScope";
 
 // Initialize financial database tables
 db.exec(`
@@ -100,6 +101,10 @@ export class FinancialLedger {
    * Record a financial transaction into the ledger
    */
   public record(input: FinancialTransactionInput): FinancialTransactionRecord {
+    if (!input.draftId) {
+      const scope = currentSpendScope();
+      if (scope) input = { ...input, draftId: scope.id };
+    }
     const id = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const timestamp = new Date().toISOString();
 

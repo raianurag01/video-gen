@@ -1,6 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { logger } from "../core/logger";
+import { checkSpend, ESTIMATE } from "../core/budgetGuard";
+import { financialLedger } from "../core/financialLedger";
 import type { ScriptScene } from "../agents/videoScriptWriter";
 import type { AudioSegment } from "../pipeline/audioProducer";
 
@@ -38,8 +40,10 @@ interface XaiVideoStatusResponse {
 /**
  * Initiates video generation for a single prompt via xAI Video API.
  */
+const videoModel = () => process.env.XAI_VIDEO_MODEL ?? "grok-imagine-video-1.5";
+
 async function submitVideoGeneration(prompt: string): Promise<string> {
-  const model = process.env.XAI_VIDEO_MODEL ?? "grok-imagine-video-1.5";
+  const model = videoModel();
   const res = await fetch(`${XAI_BASE}/videos/generations`, {
     method: "POST",
     headers: {
@@ -69,7 +73,11 @@ async function submitVideoGeneration(prompt: string): Promise<string> {
 /**
  * Polls xAI video status until completion or timeout.
  */
-async function pollVideoUntilDone(requestId: string, maxWaitMs = 240000, pollIntervalMs = 5000): Promise<string> {
+async function pollVideoUntilDone(
+  requestId: string,
+  maxWaitMs = 240000,
+  pollIntervalMs = 5000
+): Promise<{ url: string; duration?: number }> {
   const startTime = Date.now();
 
   while (Date.now() - startTime < maxWaitMs) {
@@ -90,7 +98,7 @@ async function pollVideoUntilDone(requestId: string, maxWaitMs = 240000, pollInt
     const data = (await res.json()) as XaiVideoStatusResponse;
 
     if (data.status === "done" && data.video?.url) {
-      return data.video.url;
+      return { url: data.video.url, duration: data.video.duration };
     }
 
     if (data.status === "failed" || data.status === "error") {
@@ -137,6 +145,12 @@ export class XaiVideoGenerator {
 
     logger.info({ scenes: scenes.length }, "XaiVideoGenerator: starting clip generation");
 
+    // Clips run three at a time, so three per-clip checks can all pass before
+    // any of them is recorded. Check the whole set once before starting.
+    const plannedSeconds = scenes.reduce(
+      (n, scene) => n + (audioSegments.find((s) => s.sceneId === scene.sceneId)?.durationSeconds ?? 10), 0);
+    checkSpend("xai.video.batch", undefined, ESTIMATE.xaiVideo(plannedSeconds));
+
     let completed = 0;
     const total = scenes.length;
 
@@ -151,10 +165,21 @@ export class XaiVideoGenerator {
 
       logger.info({ sceneId: scene.sceneId, prompt: scene.videoPrompt.slice(0, 60) }, "Submitting video prompt to xAI");
 
+      checkSpend("xai.video", undefined, ESTIMATE.xaiVideo(targetDuration));
       const requestId = await submitVideoGeneration(scene.videoPrompt);
       logger.info({ sceneId: scene.sceneId, requestId }, "xAI video request submitted, polling status");
 
-      const videoUrl = await pollVideoUntilDone(requestId);
+      const { url: videoUrl, duration } = await pollVideoUntilDone(requestId);
+      // Billed once generated, whether or not the download below succeeds.
+      financialLedger.record({
+        agentName: "videoRenderer",
+        provider: "xai",
+        action: "topic_video_clip",
+        modelOrAction: videoModel(),
+        unitsUsed: duration ?? targetDuration,
+        unitType: "seconds",
+        metadata: { sceneId: scene.sceneId, requestId },
+      });
       logger.info({ sceneId: scene.sceneId, videoUrl }, "xAI video ready, downloading to disk");
 
       await downloadVideo(videoUrl, outputPath);
