@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { logger } from "./logger";
 import { FFMPEG, FFPROBE } from "./ffmpeg";
 
@@ -19,25 +19,20 @@ export interface CapabilityFlags {
 
 
 /**
- * Get free disk space in bytes for the volume containing `dirPath`.
- * Windows-only implementation using wmic.
+ * Free disk space in bytes, available to this user, on the volume holding
+ * `dirPath` (or its nearest existing parent).
+ *
+ * This shelled out to wmic, which current Windows 11 no longer ships: the call
+ * failed, the catch returned Infinity, and the low-disk guard never fired.
  */
 export function getDiskFreeBytes(dirPath: string): number {
   try {
-    const resolved = path.resolve(dirPath);
-    const drive = resolved.charAt(0).toUpperCase();
-    if (process.platform === "win32") {
-      const out = execSync(
-        `wmic logicaldisk where "DeviceID='${drive}:'" get FreeSpace /format:value`,
-        { encoding: "utf8" }
-      );
-      const match = out.match(/FreeSpace=(\d+)/);
-      return match ? parseInt(match[1], 10) : Infinity;
-    }
-    // Unix fallback
-    const out = execSync(`df -B1 "${resolved}" | tail -1 | awk '{print $4}'`, { encoding: "utf8" });
-    return parseInt(out.trim(), 10) || Infinity;
-  } catch {
+    let dir = path.resolve(dirPath);
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    const s = fs.statfsSync(dir);
+    return s.bavail * s.bsize;
+  } catch (err) {
+    logger.warn({ dirPath, error: (err as Error).message }, "Could not read free disk space");
     return Infinity; // Can't determine — don't block startup
   }
 }
@@ -51,8 +46,8 @@ export function getDiskFreeBytes(dirPath: string): number {
  */
 export function checkFfmpeg(): { ok: boolean; version?: string } {
   try {
-    const out = execSync(`"${FFMPEG}" -version`, { stdio: "pipe", timeout: 10_000 }).toString();
-    execSync(`"${FFPROBE}" -version`, { stdio: "pipe", timeout: 10_000 });
+    const out = execFileSync(FFMPEG, ["-version"], { stdio: "pipe", timeout: 10_000 }).toString();
+    execFileSync(FFPROBE, ["-version"], { stdio: "pipe", timeout: 10_000 });
     const firstLine = out.split(/\r?\n/)[0] ?? "";
     return { ok: true, version: firstLine.replace(/^ffmpeg version /, "").split(" ")[0] };
   } catch {
