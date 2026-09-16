@@ -74,6 +74,11 @@ npm run dev            # starts the Express server + dashboard
 # open http://localhost:3000/dashboard.html
 ```
 
+The server listens on `127.0.0.1` only, because it spends money on paid APIs.
+To reach it from another device, set `HOST=0.0.0.0` and `API_SECRET` in `.env`
+(it refuses to start on the network without a secret), then open
+`http://<this-machine>:3000/login?token=<API_SECRET>` once on that device.
+
 Mock mode (no live API calls; uses tone audio and placeholder assets):
 
 ```bash
@@ -99,7 +104,7 @@ output/<draftId>/
 npm run dev     # ts-node src/server/index.ts (dashboard)
 npm run build   # tsc -> dist/
 npm start       # node dist/index.js
-npm test        # unit tests (no ffmpeg, no browser)
+npm test        # unit tests (needs ffmpeg, no browser; uses a throwaway database)
 npm run test:render  # golden render checks — real ffmpeg, asserts on the output file
 ```
 
@@ -118,6 +123,12 @@ npm run test:render  # golden render checks — real ffmpeg, asserts on the outp
 | `HOST_A_NAME` / `HOST_B_NAME` | no | Host display names in generated scripts |
 | `FFMPEG_PATH` | no | Absolute path to ffmpeg if not on `PATH` |
 | `VIDEO_GEN_DB` | no | SQLite file location (default `data/app.db`) |
-| `FINANCIAL_MAX_DRAFT_COST_USD` | no | Per-draft spend cap, enforced on every paid call (default 1.50) |
-| `FINANCIAL_MAX_DAILY_COST_USD` | no | Daily spend cap across all drafts (default 20.00) |
+| `HOST` | no | Listen address (default `127.0.0.1`) |
+| `API_SECRET` | off-machine | Required when `HOST` is not loopback; Bearer token or `/login` cookie |
+| `FINANCIAL_MAX_DRAFT_COST_INR` / `_USD` | no | Per-draft spend cap, checked before every paid call (default $1.50) |
+| `FINANCIAL_MAX_TOPIC_RUN_COST_INR` / `_USD` | no | Cap for one topic-pipeline run (default $8) |
+| `FINANCIAL_MAX_DAILY_COST_INR` / `_USD` | no | Daily cap across everything (default $20) |
+| `JSON_BODY_LIMIT` / `RATE_LIMIT_PER_MIN` | no | Request size (default `2mb`) and write requests per client per minute (default 120) |
 | `USD_TO_INR_RATE` | no | FX rate for INR display (default 86.5 — set it, the default goes stale) |
+
+Design notes and research material live in [`docs/`](docs/).
