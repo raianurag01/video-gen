@@ -5,6 +5,7 @@ import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 import { probeMedia } from "./mediaProbe";
 import { spend, checkSpend, recordGeminiUsage, ESTIMATE } from "../core/budgetGuard";
+import { logger } from "../core/logger";
 
 const PEXELS_SEARCH = "https://api.pexels.com/videos/search";
 const PEXELS_PHOTO_SEARCH = "https://api.pexels.com/v1/search";
@@ -94,7 +95,7 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     const url = `${PEXELS_SEARCH}?query=${encodeURIComponent(keyword)}&per_page=${perPage}&orientation=portrait`;
     const res = await fetch(url, { headers: { Authorization: apiKey } });
     if (!res.ok) {
-      console.error("[PEXELS SEARCH ERROR]:", res.status, await res.text());
+      logger.error({ status: res.status, body: (await res.text()).slice(0, 500) }, "Pexels video search failed");
       return null;
     }
     const data = (await res.json()) as {
@@ -108,7 +109,7 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     if (sceneContext && videos.length > 1) {
       const descriptions = videos.map((v) => slugPhrase(v.url ?? keyword));
       chosenIdx = await pickMostRelevant(descriptions, keyword, sceneContext);
-      console.log(`[PEXELS RELEVANCE] "${keyword}" → picked candidate ${chosenIdx}: "${descriptions[chosenIdx]}"`);
+      logger.info(`[PEXELS RELEVANCE] "${keyword}" → picked candidate ${chosenIdx}: "${descriptions[chosenIdx]}"`);
     }
 
     const link = pickBestFile(videos[chosenIdx].video_files) ?? pickBestFile(videos[0].video_files);
@@ -122,7 +123,7 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     );
     return fs.existsSync(dest) && fs.statSync(dest).size > 0 ? dest : null;
   } catch (err) {
-    console.error("[PEXELS FETCH ERROR]:", (err as Error).message);
+    logger.error({ error: (err as Error).message }, "Pexels video fetch failed");
     return null;
   }
 }
@@ -576,7 +577,7 @@ export async function fetchStockPhoto(
     const url = `${PEXELS_PHOTO_SEARCH}?query=${encodeURIComponent(keyword)}&per_page=15&orientation=${orientation}`;
     const res = await fetch(url, { headers: { Authorization: apiKey } });
     if (!res.ok) {
-      console.error("[PEXELS PHOTO SEARCH ERROR]:", res.status, await res.text());
+      logger.error({ status: res.status, body: (await res.text()).slice(0, 500) }, "Pexels photo search failed");
       return null;
     }
     const data = (await res.json()) as { photos?: PexelsPhoto[] };
@@ -591,7 +592,7 @@ export async function fetchStockPhoto(
     // Returning null hands the scene to generation, which is the correct and
     // much cheaper outcome than shipping a confidently wrong photograph.
     if (idx === NO_ACCEPTABLE_PHOTO) {
-      console.log(`[PEXELS PHOTO] "${keyword}" -> rejected all ${candidates.length} candidates`);
+      logger.info(`[PEXELS PHOTO] "${keyword}" -> rejected all ${candidates.length} candidates`);
       return null;
     }
 
@@ -619,7 +620,7 @@ export async function fetchStockPhoto(
     // which is exactly how six 867x1300 downloads were mistaken for 4000px
     // sources.
     const actual = probeMedia(dest);
-    console.log(
+    logger.info(
       `[PEXELS PHOTO] "${keyword}" -> #${chosen.id} ${actual.width}x${actual.height} ` +
       `"${chosen.alt?.slice(0, 60) ?? ""}"`
     );
@@ -633,7 +634,7 @@ export async function fetchStockPhoto(
       sourceUrl: chosen.url,
     };
   } catch (err) {
-    console.error("[PEXELS PHOTO FETCH ERROR]:", (err as Error).message);
+    logger.error({ error: (err as Error).message }, "Pexels photo fetch failed");
     return null;
   }
 }

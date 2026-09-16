@@ -495,7 +495,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         deps.draftsDb.saveDraft(draft);
         res.json(draft);
       } catch (err) {
-        console.error("[upload-research]", err);
+        logger.error({ err }, "Research upload failed");
         next(err);
       } finally {
         if (file) fs.unlink(file.path, () => {});

@@ -8,6 +8,7 @@ import { DraftsDB } from "../../pipeline/db";
 import { getStyleSpec } from "../../pipeline/styleSpec";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
+import { logger } from "../../core/logger";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -201,13 +202,13 @@ export function createAvatarsRoutes(deps: RouteDependencies): Router {
           body: form,
         });
         if (!createRes.ok) {
-          console.error("[SYNC.SO CREATE ERROR]:", createRes.status, await createRes.text());
+          logger.error({ status: createRes.status, body: (await createRes.text()).slice(0, 500) }, "Sync.so create failed");
           res.status(502).json({ error: "Sync Labs failed" });
           return;
         }
         created = await createRes.json();
       } catch (gatewayErr) {
-        console.error("[SYNC.SO GATEWAY ERROR]:", gatewayErr);
+        logger.error({ err: gatewayErr }, "Sync.so request failed");
         res.status(502).json({ error: "Sync Labs failed" });
         return;
       }

@@ -16,6 +16,7 @@ import { needsNarration } from "../../pipeline/deliverySpec";
 import { alignSceneTimings } from "../../pipeline/timingAligner";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
+import { logger } from "../../core/logger";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -134,7 +135,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
   // POST /api/jobs/generate-voice
   router.post("/jobs/generate-voice", validate(Bodies.generateVoice), (req: Request, res: Response, next: NextFunction) => {
     try {
-      console.log("[VOICEOVER TRACE] 1. request received, body:", req.body);
+      logger.info({ draftId: req.body?.draftId, variantId: req.body?.variantId }, "Voiceover requested");
 
       const { draftId, variantId, voiceId: requestedVoiceId, force, vocalFx } = req.body as {
         draftId?: string;
@@ -250,7 +251,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
                   sceneVoiceId = hostBVoice;
                 }
 
-                console.log(`[VOICEOVER TRACE] 2. scene ${scene.sceneId}: calling ElevenLabs textToSpeech.convertWithTimestamps`);
+                logger.info(`[VOICEOVER TRACE] 2. scene ${scene.sceneId}: calling ElevenLabs textToSpeech.convertWithTimestamps`);
                 const isEdgeScene = idx === 0 || idx === variant.scenes.length - 1;
                 const sceneTtsText = applyEmphasisMarkup(scene.audio.text, scene.audio.emphasis);
                 const result = await spend("tts.scene", draftId, ESTIMATE.tts(sceneTtsText.length), () =>
@@ -297,7 +298,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
                 // you heard in the dashboard and nothing about the finished video.
                 await polishNarrationClip(scenePath, { speakerId: scene.speakerId });
 
-                console.log(`[VOICEOVER TRACE] 4. scene ${scene.sceneId}: wrote ${scenePath}`);
+                logger.info(`[VOICEOVER TRACE] 4. scene ${scene.sceneId}: wrote ${scenePath}`);
                 return scenePath;
               }
             );
@@ -321,7 +322,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
 
           deps.draftsDb.updateDraft(draftId, { audioStatus: "ready", audioPath });
         } catch (err) {
-          console.error("ElevenLabs Error Trace:", err);
+          logger.error({ err, draftId }, "ElevenLabs TTS failed");
           // Keep the reason. Discarding it and resetting to "idle" is what made
           // a plan-permission error look like a network timeout.
           deps.draftsDb.updateDraft(draftId, {
@@ -332,7 +333,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
         }
       })();
 
-      console.log("[VOICEOVER TRACE] 5. sending initial response, draftId:", draftId);
+      logger.info({ draftId }, "Voiceover started");
       res.status(202).json({ success: true, message: "Voice generation initiated", audioStatus: "generating" });
     } catch (err) {
       next(err);
@@ -410,7 +411,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
           if (clonePath !== file.path) fs.unlink(clonePath, () => {});
         }
       } catch (err) {
-        console.error("ElevenLabs Error Trace:", err);
+        logger.error({ err }, "ElevenLabs voice cloning failed");
         res.status(500).json({
           error: "Voice cloning failed",
           detail: (err as Error).message,

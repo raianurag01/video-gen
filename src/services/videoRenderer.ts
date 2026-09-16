@@ -9,6 +9,7 @@ import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDurat
 import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
+import { logger } from "../core/logger";
 
 export interface NarratedLine {
   sceneId: number;
@@ -122,11 +123,11 @@ const MIN_SUBTITLE_PX     = 30;
 function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
   const size = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
   if (size === 0) {
-    console.error("[FFMPEG COMPILATION CRASH]:", ffmpegStderr);
+    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene encode failed");
     throw new Error("FFmpeg generated an empty 0-byte video container.");
   }
   if (size < MIN_CHUNK_BYTES) {
-    console.error("[FFMPEG CHUNK TOO SMALL]:", ffmpegStderr);
+    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene output too small");
     throw new Error(`FFmpeg chunk '${outputPath}' is suspiciously small (${size} bytes) — halting.`);
   }
 }
@@ -298,7 +299,7 @@ export class VideoRenderer {
       const events = computeSfxEvents(scenes, durations);
       await overlaySoundEffects(finalOutputFile, events, signal);
     } catch (sfxErr) {
-      console.error("[RENDER ENGINE] SFX pass failed (non-fatal):", (sfxErr as Error).message);
+      logger.warn({ error: (sfxErr as Error).message }, "SFX pass failed (non-fatal)");
     }
   }
 
@@ -336,7 +337,7 @@ export class VideoRenderer {
     if (!fs.existsSync(cacheDir)) fs.mkdirSync(cacheDir, { recursive: true });
 
     const { toRender, cached } = partitionPlan(plan, (p) => fs.existsSync(p));
-    console.log(
+    logger.info(
       `[TIMELINE RENDER] ${plan.length} segment(s): ${toRender.length} to render, ${cached.length} cache hit(s)`
     );
 
@@ -419,7 +420,7 @@ export class VideoRenderer {
       // pass, which is a genuinely misleading thing for this line to imply.
       const ff = unit.ffmpegEffects.map((e) => e.type);
       const st = unit.stageEffects.map((e) => e.type);
-      console.log(
+      logger.info(
         `[TIMELINE RENDER] ${unit.segmentId}: ${ff.length + st.length} effect(s)` +
         (ff.length ? ` — ffmpeg: ${ff.join(", ")}` : "") +
         (st.length ? ` — stage: ${st.join(", ")}` : "")
@@ -833,7 +834,7 @@ export class VideoRenderer {
       const stderr = await ff.end();
       await context.close();
       assertChunkOutput(outputPath, stderr);
-      console.log(`[FRAME LOCK] scene ${scene.sceneId}: ${frameCount} frames @ ${fps}fps (${duration.toFixed(2)}s)`);
+      logger.info(`[FRAME LOCK] scene ${scene.sceneId}: ${frameCount} frames @ ${fps}fps (${duration.toFixed(2)}s)`);
       await context.close();
     });
   }
@@ -909,14 +910,14 @@ export class VideoRenderer {
     while (!preflight.success && shrinkAttempts < MAX_SHRINK_ATTEMPTS) {
       shrinkAttempts++;
       fontOverridePx = Math.max(MIN_SUBTITLE_PX, Math.round(preflight.fontPx * SHRINK_FACTOR));
-      console.warn(
+      logger.warn(
         `[LAYOUT DEGRADE] scene ${scene.sceneId}: shrinking subtitle to ${fontOverridePx}px ` +
         `(attempt ${shrinkAttempts}/${MAX_SHRINK_ATTEMPTS}) after: ${preflight.errors.join("; ")}`
       );
       preflight = await this.preflightSubtitleLayout(videoData, fontOverridePx, stage, preset);
     }
     if (!preflight.success) {
-      console.warn(
+      logger.warn(
         `[LAYOUT DEGRADE] scene ${scene.sceneId}: proceeding with best-effort layout after ${shrinkAttempts} attempts:\n  ` +
         preflight.errors.join("\n  ")
       );
@@ -971,7 +972,7 @@ export class VideoRenderer {
       // failure here no longer aborts the job; it's just logged for review.
       const layout = await validateVideoLayout(page, preset.width, preset.height);
       if (!layout.success) {
-        console.warn(`[LAYOUT WARNING] scene ${scene.sceneId} recorded with residual issues:\n  ${layout.errors.join("\n  ")}`);
+        logger.warn(`[LAYOUT WARNING] scene ${scene.sceneId} recorded with residual issues:\n  ${layout.errors.join("\n  ")}`);
       }
 
       // recordVideo flushes the file on CONTEXT close, so this must happen

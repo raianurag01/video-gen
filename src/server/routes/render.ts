@@ -39,6 +39,7 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
+import { logger } from "../../core/logger";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -331,10 +332,10 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "assets.json"), JSON.stringify(manifest, null, 2), "utf8");
       fs.writeFileSync(path.join(dir, "CREDITS.txt"), renderCredits(manifest), "utf8");
-      console.log(`[VIDEO RENDER] draft ${draftId} — wrote assets.json and CREDITS.txt`);
+      logger.info(`[VIDEO RENDER] draft ${draftId} — wrote assets.json and CREDITS.txt`);
     } catch (err) {
       // Never fail a finished render over a bookkeeping file.
-      console.error("[VIDEO RENDER] manifest write failed:", (err as Error).message);
+      logger.error({ draftId, error: (err as Error).message }, "Asset manifest write failed");
     }
   }
 
@@ -359,12 +360,12 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
           file: path.basename(musicPath),
           origin: { kind: "music", provider: "elevenlabs", brief: brief ?? "" },
         });
-        console.log(`[VIDEO RENDER] draft ${draftId} — background score mixed in`);
+        logger.info(`[VIDEO RENDER] draft ${draftId} — background score mixed in`);
       } else {
-        console.log(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
+        logger.info(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
       }
     } catch (musicErr) {
-      console.error(`[VIDEO RENDER] draft ${draftId} — music step failed, shipping without music:`, (musicErr as Error).message);
+      logger.error({ draftId, error: (musicErr as Error).message }, "Music step failed; shipping without music");
     }
   }
 
@@ -484,7 +485,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
 
     writeManifest(draftId);
     deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
-    console.log(`[TIMELINE RENDER] draft ${draftId} — done (${timelineDuration(timeline).toFixed(2)}s)`);
+    logger.info(`[TIMELINE RENDER] draft ${draftId} — done (${timelineDuration(timeline).toFixed(2)}s)`);
   }
 
   async function renderRealVideoPatch(draftId: string, targetSceneId: string): Promise<string> {
@@ -576,7 +577,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const resolvedSize = size ?? spec.allowedCanvasSizes[0] ?? "9:16";
       const resolvedPreset = preset ?? spec.allowedQualityPresets[spec.allowedQualityPresets.length - 1] ?? "hq";
 
-      console.log("[VIDEO RENDER OVERRIDE REMARKS]:", remarks);
+      if (remarks) logger.info({ draftId, remarks: remarks.slice(0, 500) }, "Render remarks");
 
       deps.draftsDb.updateDraft(draftId, {
         renderStatus: "rendering",
@@ -594,7 +595,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       // has none, so a plain generate-and-render is unchanged from the user's
       // side, while an edited draft renders its actual edit.
       runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
-        console.error("[VIDEO RENDER CRASH]:", err);
+        logger.error({ err, draftId }, "Video render failed");
         deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
       });
 
@@ -636,7 +637,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
 
       deps.draftsDb.updateDraft(draftId, { renderStatus: "rendering", renderError: null });
       runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
-        console.error("[TIMELINE RENDER CRASH]:", err);
+        logger.error({ err, draftId }, "Timeline render failed");
         deps.draftsDb.updateDraft(draftId, { renderStatus: "failed", renderError: (err as Error).message });
       });
 
@@ -778,7 +779,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
 
         deps.draftsDb.updateDraft(draftId, { audioStatus: "ready" });
       } catch (ttsErr) {
-        console.error("ElevenLabs Error Trace:", ttsErr);
+        logger.error({ err: ttsErr, draftId }, "ElevenLabs TTS failed");
         deps.draftsDb.updateDraft(draftId, { audioStatus: "idle" });
         res.status(500).json({ error: `ElevenLabs synthesis failed: ${(ttsErr as Error).message}` });
         return;

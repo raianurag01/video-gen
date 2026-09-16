@@ -9,6 +9,7 @@ import { callGemini } from "../core/geminiRetry";
 import { z } from "zod";
 import { zodToGemini } from "../core/zodToGemini";
 import { db as sharedDb } from "../core/sqlite";
+import { logger } from "../core/logger";
 
 /**
  * Where agent memory lives: the shared application database.
@@ -354,7 +355,7 @@ export async function distillAndStore(input: DistillInput): Promise<void> {
       });
     }
   } catch (err) {
-    console.error("[AGENT MEMORY] distillAndStore failed:", (err as Error).message);
+    logger.error({ error: (err as Error).message }, "Lesson distillation failed");
   }
 }
 

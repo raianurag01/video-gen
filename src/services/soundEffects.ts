@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { FFMPEG, spawnFfmpeg } from "../core/ffmpeg";
+import { logger } from "../core/logger";
 
 // Self-contained SFX layer: the effects are SYNTHESIZED with ffmpeg (a soft
 // noise "whoosh" for transitions, a short low "impact" for zoom pushes) and
@@ -120,7 +121,7 @@ export async function overlaySoundEffects(
       try { fs.unlinkSync(tmpOut); } catch { /* nothing to clean up */ }
     }
   } catch (err) {
-    console.error("[SFX] overlay failed (non-fatal):", (err as Error).message);
+    logger.warn({ error: (err as Error).message }, "SFX overlay failed (non-fatal)");
   }
 }
 

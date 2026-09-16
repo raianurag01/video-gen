@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { getElevenLabsClient } from "../core/elevenlabs";
+import { logger } from "../core/logger";
 
 
 
@@ -64,7 +65,7 @@ export async function composeScore(prompt: string, durationMs: number, draftId?:
 
     return cacheFile;
   } catch (err) {
-    console.error("[musicComposer] compose failed:", (err as Error).message);
+    logger.error({ error: (err as Error).message }, "Music compose failed");
     return null;
   }
 }
