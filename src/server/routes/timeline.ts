@@ -311,7 +311,9 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const body = req.body as { imageSource?: string; seed?: number; secondsPerImage?: number };
+      // `captions: false` leaves the photos clean, for players that show the
+      // transcript beside the video instead of on it.
+      const body = req.body as { imageSource?: string; seed?: number; secondsPerImage?: number; captions?: boolean };
       const imageSource = resolveImageSource(body.imageSource ?? draft.visualConfig.imageSource);
       const target = getDeliveryTarget(draft.visualConfig.deliveryPreset);
 
@@ -329,7 +331,7 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
         keyword: sceneKeyword(s.visual.asset, s.visual.action, hostNames) ?? "",
         // The spoken line, burned in. Most of Instagram and Facebook watch
         // muted, so an uncaptioned photo story is a photo story nobody reads.
-        caption: s.audio?.text ?? "",
+        caption: body.captions === false ? "" : s.audio?.text ?? "",
         // Both halves. The sensitive term, and the real subject, routinely
         // appear in only one of them.
         text: `${s.visual.action ?? ""} ${s.audio?.text ?? ""}`.trim(),

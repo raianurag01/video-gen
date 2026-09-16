@@ -79,7 +79,9 @@ const LEGACY_STYLE_MAP: Record<string, StyleType> = {
 function migrateDraft(d: ScriptDraft): ScriptDraft {
   const vc = d.visualConfig ?? { ...DEFAULT_VISUAL_CONFIG };
   const styleType =
-    (["presenter", "whiteboard", "typography", "stock_footage"] as string[]).includes(vc.styleType)
+    // photo_story was missing here, so every photo-story draft silently read
+    // back as typography and failed confirm-style with a typography error.
+    (["presenter", "whiteboard", "typography", "stock_footage", "photo_story"] as string[]).includes(vc.styleType)
       ? vc.styleType
       : (LEGACY_STYLE_MAP[vc.styleType as string] ?? DEFAULT_VISUAL_CONFIG.styleType);
   return {
