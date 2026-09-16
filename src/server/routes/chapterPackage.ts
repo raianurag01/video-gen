@@ -8,6 +8,8 @@ import { TranscriptSchema, type Transcript } from "../../pipeline/transcript";
 import { transcribeMedia } from "../../services/transcribe";
 import { callGemini } from "../../core/geminiRetry";
 import { logger } from "../../core/logger";
+import { validate } from "../middleware/validate";
+import { Bodies } from "../schemas";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /api/jobs/chapter-package { draftId }
@@ -61,7 +63,7 @@ const clean = (items: string[], max: number): string[] => {
 export function createChapterPackageRoutes(deps: RouteDependencies): Router {
   const router = Router();
 
-  router.post("/jobs/chapter-package", async (req: Request, res: Response, next: NextFunction) => {
+  router.post("/jobs/chapter-package", validate(Bodies.draftOnly), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { draftId } = req.body as { draftId?: string };
       if (!draftId) {
