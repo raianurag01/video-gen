@@ -1,4 +1,6 @@
+import fs from "fs";
 import { spawnSync, spawn } from "child_process";
+import { logger } from "./logger";
 
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH ?? "ffprobe";
@@ -117,5 +119,20 @@ export function probeVideoStreamDuration(filePath: string): number {
     return match ? Number(match[0]) || 0 : 0;
   } catch {
     return 0;
+  }
+}
+
+const MIN_CHUNK_BYTES = 10 * 1024;
+
+/** Throws when an encode produced nothing, or too little to be a real video. */
+export function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
+  const size = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
+  if (size === 0) {
+    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene encode failed");
+    throw new Error("FFmpeg generated an empty 0-byte video container.");
+  }
+  if (size < MIN_CHUNK_BYTES) {
+    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene output too small");
+    throw new Error(`FFmpeg chunk '${outputPath}' is suspiciously small (${size} bytes) — halting.`);
   }
 }

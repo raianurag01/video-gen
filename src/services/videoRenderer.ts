@@ -2,14 +2,16 @@ import fs from "fs";
 import path from "path";
 import { withBrowser } from "../core/browserPool";
 import { z } from "zod";
-import { validateVideoLayout } from "../test/layoutValidator";
+import { validateVideoLayout } from "./layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
-import { FFMPEG, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
+import { FFMPEG, assertChunkOutput, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
 import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
 import { logger } from "../core/logger";
+import { shouldFrameLock, DEFAULT_RENDER_PRESET, type RenderPreset } from "./renderPresets";
+import { buildTransitionFilter } from "./transitionFilter";
 
 export interface NarratedLine {
   sceneId: number;
@@ -23,56 +25,6 @@ export interface NarrationOutput {
   style: string;
   lines: NarratedLine[];
   totalEstimatedSeconds: number;
-}
-
-export interface RenderPreset {
-  width: number;
-  height: number;
-  ffmpegPreset: string;
-  crf: number;
-  /** Canonical output framerate. Every chunk joining a concat must share it. */
-  fps: number;
-}
-
-// width/height/ffmpeg encode settings per (canvas size, quality preset)
-// combination. The 9:16/hq entry intentionally matches the values this file
-// hardcoded before render options were wired up, so any caller that omits a
-// preset (the legacy CLI pipeline, mock mode) keeps identical output.
-const RENDER_PRESETS: Record<CanvasSize, Record<QualityPreset, RenderPreset>> = {
-  "9:16": {
-    fast: { width: 720, height: 1280, ffmpegPreset: "veryfast", crf: 28, fps: 30 },
-    hq:   { width: 1080, height: 1920, ffmpegPreset: "fast", crf: 23, fps: 30 },
-  },
-  "16:9": {
-    fast: { width: 1280, height: 720, ffmpegPreset: "veryfast", crf: 28, fps: 30 },
-    hq:   { width: 1920, height: 1080, ffmpegPreset: "fast", crf: 23, fps: 30 },
-  },
-};
-
-export const DEFAULT_RENDER_PRESET: RenderPreset = RENDER_PRESETS["9:16"].hq;
-
-/**
- * Whether a chunk must be rendered on the frame-locked path.
- *
- * Compositing a source clip REQUIRES it. The legacy recordVideo path captures
- * the page as it plays and never seeks the <video>, so the clip stays pinned on
- * its first frame while the overlays animate correctly over the top. That looks
- * like a real edit and passes duration and size checks, which is exactly why it
- * has to be decided here rather than left to an env var someone forgets to set.
- *
- * Default is now ON. recordVideo captures at whatever rate it manages (measured
- * at 25fps for a 30fps request) and starts the clock at page load rather than at
- * `canplaythrough`, which is the audio/video drift at its root. Frame-lock is
- * deterministic, faster than real time, and verified byte-identical across runs
- * on all three stages. `STAGE_FRAME_LOCK=0` reinstates the old path for a
- * side-by-side comparison; it is scheduled for removal.
- */
-export function shouldFrameLock(opts: { envFlag?: string; hasSourceComposite: boolean }): boolean {
-  return opts.envFlag !== "0" || opts.hasSourceComposite;
-}
-
-export function resolveRenderPreset(size?: CanvasSize, preset?: QualityPreset): RenderPreset {
-  return RENDER_PRESETS[size ?? "9:16"]?.[preset ?? "hq"] ?? DEFAULT_RENDER_PRESET;
 }
 
 const SceneSchema = z.object({
@@ -109,166 +61,13 @@ export interface RenderResult {
 
 const HTML_PATH = path.resolve(__dirname, "../web/index.html");
 
-const MIN_CHUNK_BYTES = 10 * 1024;
-
 // Blend length for a scripted dissolve/wipe on the legacy scene path.
 const TRANSITION_DURATION = 0.5;  // seconds — scripted dissolve/wipe blend length
-const HARD_CUT_DURATION = 0.04;   // seconds — near-zero blend for cut/smash_cut/ping boundaries
 
 // Subtitle layout degrade-and-retry tuning — see preflightSubtitleLayout().
 const MAX_SHRINK_ATTEMPTS = 3;
 const SHRINK_FACTOR       = 0.85;
 const MIN_SUBTITLE_PX     = 30;
-
-function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
-  const size = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
-  if (size === 0) {
-    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene encode failed");
-    throw new Error("FFmpeg generated an empty 0-byte video container.");
-  }
-  if (size < MIN_CHUNK_BYTES) {
-    logger.error({ stderr: ffmpegStderr }, "ffmpeg scene output too small");
-    throw new Error(`FFmpeg chunk '${outputPath}' is suspiciously small (${size} bytes) — halting.`);
-  }
-}
-
-
-
-
-/**
- * Builds the filter graph for a split edit (J/L cuts): video concatenates in
- * order while each segment's audio is placed independently at
- * `segmentStart + audioOffset`, then mixed.
- *
- * Pure and exported so the graph — the part that is actually easy to get subtly
- * wrong — is unit-testable without invoking ffmpeg.
- *
- * amix runs with normalize=0 on purpose: normalising attenuates wherever tracks
- * overlap, and overlap at the seam is exactly what a split edit IS. A limiter
- * catches the resulting peaks instead.
- */
-/**
- * One graph for BOTH crossfades and split-edit audio offsets.
- *
- * These used to be mutually exclusive paths, and the comment claiming a split
- * edit "takes precedence" was documenting a silent quality loss: a timeline
- * carrying a J-cut and a dissolve rendered the J-cut and dropped the dissolve
- * with no warning. They are not competing features — a scene can plainly have
- * both — so they are compiled together.
- *
- * Video: chained xfade, each one starting `overlap` before the running end, so
- * the total shortens by exactly the sum of the overlaps. That subtraction is
- * the same one `timelineDuration()` performs, which is what finally makes the
- * model and the file agree.
- *
- * Audio: each track is delayed to its own segment start and mixed, exactly as
- * the split-edit graph already did. Audio starts are computed against the
- * OVERLAPPED video timeline, or every track after the first dissolve would sit
- * late by the accumulated blend.
- *
- * `normalize=0` on the mix is deliberate and predates this: normalising ducks
- * both tracks precisely where the overlap lives, which is the one place a
- * crossfade must not dip.
- */
-export function buildTransitionFilter(
-  durations: number[],
-  transitions: Array<{ type: string; duration: number } | null>,
-  audioOffsets: number[],
-  fps = 30
-): { filter: string; totalSeconds: number } {
-  const n = durations.length;
-  const parts: string[] = [];
-
-  const overlapAt = (i: number): number => {
-    const t = transitions[i];
-    if (!t || t.type === "cut") return 0;
-    // Never let a blend eat more than 40% of either neighbour — the same bound
-    // applyOps enforces, repeated here because this function is also reachable
-    // from the legacy scene path, which has no schema behind it.
-    return Math.max(0, Math.min(t.duration, durations[i] * 0.4, durations[i + 1] * 0.4));
-  };
-
-  const xfadeName = (type: string): string =>
-    type === "wipe" ? "wiperight" : type === "fade_black" ? "fadeblack" : "dissolve";
-
-  // ── Video ────────────────────────────────────────────────────────────────
-  //
-  // Every input is re-based before it reaches xfade. This is not defensive
-  // boilerplate — without it the chain silently loses content. zoompan (which
-  // is how ken_burns is rendered) emits frames whose presentation timestamps do
-  // not start at zero on a common timebase, and xfade fed such a stream drops
-  // everything before the offset: two 2.3s and 2.6s chunks produced 79 frames
-  // where 146 were expected. settb pins a shared timebase, setpts re-bases each
-  // stream to zero, and fps guarantees the frame counts the offsets assume.
-  for (let i = 0; i < n; i++) {
-    parts.push(`[${i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps=${fps}[nv${i}]`);
-  }
-
-  let vLabel = "nv0";
-  let cum = durations[0] ?? 0;
-  const starts: number[] = [0];
-
-  for (let i = 1; i < n; i++) {
-    const ov = overlapAt(i - 1);
-    // The blend actually applied — a cut still costs one frame, and recording 0
-    // here would let the audio start a frame later than its picture on every
-    // cut, a drift that accumulates through the video.
-    const applied = ov <= 0.0005 ? 1 / fps : ov;
-    starts.push(cum - applied);
-    if (ov <= 0.0005) {
-      // A hard cut is a CONCAT, not a very short crossfade.
-      //
-      // The first attempt faked it as a 1ms xfade so the chain could be uniform.
-      // At 30fps that is three hundredths of a frame, and ffmpeg collapsed the
-      // whole chain: a six-segment render reported 17.22s in the container while
-      // the video stream held 109 frames — 3.6 seconds. Worse, the duration came
-      // from the silent audio track, so every duration check passed.
-      //
-      // Pairwise concat takes two inputs and yields one, exactly like xfade, so
-      // the chain stays uniform without inventing a blend that is shorter than a
-      // frame.
-      // ONE FRAME, not one millisecond and not a concat.
-      //
-      // 1ms was the first attempt: at 30fps that is three hundredths of a frame,
-      // and ffmpeg collapsed the whole chain — a six-segment render reported
-      // 17.22s in the container while the video stream held 109 frames. Worse,
-      // the duration came from the silent audio track, so every check passed.
-      //
-      // Pairwise `concat` was the second attempt and ffmpeg rejects it mid-chain
-      // (invalid argument) once xfade has changed the stream's timebase. A
-      // single-frame fade keeps the chain uniformly xfade, is above the
-      // sub-frame limit that broke the first attempt, and is invisible.
-      const frame = 1 / fps;
-      const out = `v${i}`;
-      parts.push(
-        `[${vLabel}][nv${i}]xfade=transition=fade:duration=${frame.toFixed(4)}:offset=${Math.max(0, cum - frame).toFixed(4)}[${out}]`
-      );
-      vLabel = out;
-      cum = cum - frame + durations[i];
-    } else {
-      const out = `v${i}`;
-      const t = transitions[i - 1]!;
-      parts.push(
-        `[${vLabel}][nv${i}]xfade=transition=${xfadeName(t.type)}:duration=${ov.toFixed(3)}:offset=${(cum - ov).toFixed(3)}[${out}]`
-      );
-      vLabel = out;
-      cum = cum - ov + durations[i];
-    }
-  }
-
-  // ── Audio ────────────────────────────────────────────────────────────────
-  const labels: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const startMs = Math.max(0, Math.round((starts[i] + (audioOffsets[i] ?? 0)) * 1000));
-    parts.push(`[${i}:a]adelay=${startMs}|${startMs},aformat=channel_layouts=stereo[sa${i}]`);
-    labels.push(`[sa${i}]`);
-  }
-  parts.push(
-    `${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,alimiter=limit=0.95[aout]`
-  );
-
-  return { filter: `${parts.join(";")};[${vLabel}]null[vout]`, totalSeconds: cum };
-}
 
 
 export class VideoRenderer {
@@ -569,14 +368,6 @@ export class VideoRenderer {
   }
 
 
-
-  // Builds a chained xfade (video) + acrossfade (audio) filter_complex graph
-  // across every scene boundary. Boundaries scripted "dissolve"/"wipe" get a
-  // real TRANSITION_DURATION blend; boundaries scripted cut/smash_cut/ping
-  // (or unscripted) still go through the same graph but with a near-zero
-  // HARD_CUT_DURATION so they still read as an ordinary cut — this keeps one
-  // uniform, always-correctly-offset filter graph instead of branching
-  // per-boundary between stream-copy and filter segments.
   /** Runs buildTransitionFilter's graph. */
   private async concatUnified(
     scenePaths: string[],
@@ -998,215 +789,5 @@ export class VideoRenderer {
     });
 
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  }
-}
-
-// Final master pass: mixes a composed instrumental UNDER the video's narration
-// like a human editor — the music ducks when the voice speaks (sidechain
-// compression keyed by the narration), is EQ-carved out of the voice band,
-// mastered to broadcast loudness (~-14 LUFS), and faded in/out. Video is
-// stream-copied; only the audio is re-encoded. Writes to a temp file then
-// renames over the input, so the final path is unchanged for callers.
-/** Music level, in dB relative to the default bed. */
-export const MUSIC_GAIN_RANGE = { min: -12, max: 6, default: 0 };
-
-/**
- * The music bed, before ducking, as a linear multiplier.
- *
- * 0.06, and it was 0.6 — twenty decibels too loud, which is why the narration
- * was hard to make out. Measured on a real narration clip against a real
- * generated score, the old value put the music BETWEEN the lines at -0.4 dB
- * relative to the speech: the bed was as loud as the voice.
- *
- * Separation measured across a sweep at this geometry:
- *
- *     bed 0.60  ->   -0.4 dB   (the old default: unusable)
- *     bed 0.18  ->    5.9 dB
- *     bed 0.12  ->    8.7 dB
- *     bed 0.06  ->   13.4 dB   (here)
- *     bed 0.05  ->   15.0 dB
- *
- * Speech over music wants the bed roughly 12-18 dB down, so 0.06 sits in the
- * middle of the band and leaves the gain control room in both directions.
- *
- * Worth recording: the sidechain duck was NOT the fault and was not changed. It
- * measures 7.6 dB of duck under speech, which is healthy. An initial reading
- * suggested it did nothing, but that was the measurement — during speech the
- * voice dominates the meter, so ducking is invisible unless the music is
- * isolated.
- */
-export const MUSIC_BED = 0.06;
-
-/** dB offset to a linear multiplier on the bed. */
-export function musicVolumeFor(gainDb: number): number {
-  const clamped = Math.max(MUSIC_GAIN_RANGE.min, Math.min(MUSIC_GAIN_RANGE.max, gainDb || 0));
-  return Number((MUSIC_BED * Math.pow(10, clamped / 20)).toFixed(4));
-}
-
-/** Loudness statistics from loudnorm's analysis pass. */
-interface LoudnessStats {
-  input_i: string;
-  input_tp: string;
-  input_lra: string;
-  input_thresh: string;
-  target_offset: string;
-}
-
-const LOUDNESS_TARGET = "I=-14:TP=-1.5:LRA=11";
-
-/**
- * Pass 1: run the mix through loudnorm in analysis mode and read the JSON it
- * prints to stderr. Decodes to null — no encoding, so it costs a decode of the
- * audio and nothing else.
- *
- * Returns null on any failure, in which case the caller falls back to the
- * single-pass filter. A slightly-off master beats a failed render.
- */
-async function measureLoudness(
-  videoPath: string,
-  musicPath: string,
-  premix: string,
-  durationSeconds: number,
-  signal?: AbortSignal
-): Promise<LoudnessStats | null> {
-  try {
-    const stderr = await spawnFfmpeg([
-      "-y",
-      "-i", videoPath,
-      "-stream_loop", "-1", "-i", musicPath,
-      "-filter_complex", `${premix},loudnorm=${LOUDNESS_TARGET}:print_format=json[a]`,
-      "-map", "[a]",
-      "-t", String(durationSeconds),
-      "-f", "null", "-",
-    ], signal);
-
-    // loudnorm prints its JSON as the LAST object in the stderr stream.
-    const start = stderr.lastIndexOf("{");
-    const end = stderr.lastIndexOf("}");
-    if (start === -1 || end <= start) return null;
-    const parsed = JSON.parse(stderr.slice(start, end + 1)) as LoudnessStats;
-    return parsed.input_i !== undefined ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Pass 2's filter. With measurements, `linear=true` applies ONE constant gain
- * across the whole programme — transparent, no pumping. Without them this
- * degrades to the old single-pass behaviour rather than failing.
- */
-function loudnormFilter(m: LoudnessStats | null): string {
-  if (!m) return `loudnorm=${LOUDNESS_TARGET}`;
-  return (
-    `loudnorm=${LOUDNESS_TARGET}` +
-    `:measured_I=${m.input_i}:measured_TP=${m.input_tp}` +
-    `:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}` +
-    `:offset=${m.target_offset}:linear=true:print_format=summary`
-  );
-}
-
-export async function masterMixMusic(
-  videoPath: string,
-  musicPath: string,
-  durationSeconds: number,
-  signal?: AbortSignal,
-  gainDb = 0
-): Promise<void> {
-  const resolvedVideo = path.resolve(videoPath);
-  const resolvedMusic = path.resolve(musicPath);
-  if (!fs.existsSync(resolvedVideo)) throw new Error(`master mix: video not found ${resolvedVideo}`);
-  if (!fs.existsSync(resolvedMusic)) throw new Error(`master mix: music not found ${resolvedMusic}`);
-
-  const fadeOutStart = Math.max(0, durationSeconds - 2);
-  const tmpOut = resolvedVideo.replace(/\.mp4$/i, `_mastered_${Date.now()}.mp4`);
-
-  // [1:a] music: high/low-pass to carve space for the voice, then ducked by the
-  // narration [0:a] via sidechaincompress; mixed back with the narration; whole
-  // mix normalized to -14 LUFS; fade in at the top and out at the tail.
-  // release=600ms matches the 500-800ms "organic, not glitchy" range documented
-  // for professional ducking (Premiere Essential Sound fade guidance) — the
-  // original 350ms recovered from a duck slightly faster than that.
-  // The mix, up to but not including loudness normalisation. Built once and
-  // reused by both loudnorm passes so the measurement describes exactly the
-  // signal the second pass normalises.
-  const premix =
-    `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=${musicVolumeFor(gainDb)}[mraw];` +
-    `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=600[mduck];` +
-    `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0`;
-
-  // Two passes, not one. Single-pass loudnorm is a DYNAMIC normaliser: it
-  // gain-rides the programme in real time, which pumps under a ducked music bed
-  // and does not reliably land on the target it was asked for. Measuring first
-  // and then applying a linear gain with those measurements is the only mode
-  // that actually delivers -14 LUFS / -1.5 dBTP, which is what this function
-  // claims to do and what every platform normalises against.
-  const measured = await measureLoudness(resolvedVideo, resolvedMusic, premix, durationSeconds, signal);
-
-  const filter =
-    `${premix},` +
-    `${loudnormFilter(measured)},` +
-    `afade=t=in:st=0:d=1.5,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2[a]`;
-
-  const args = [
-    "-y",
-    "-i", resolvedVideo,
-    "-stream_loop", "-1", "-i", resolvedMusic, // loop music in case it's shorter than the video
-    "-filter_complex", filter,
-    "-map", "0:v", "-map", "[a]",
-    "-c:v", "copy",
-    "-c:a", "aac", "-b:a", "192k",
-    "-t", String(durationSeconds),
-    tmpOut,
-  ];
-
-  const stderr = await spawnFfmpeg(args, signal);
-  assertChunkOutput(tmpOut, stderr);
-  fs.renameSync(tmpOut, resolvedVideo);
-}
-
-// Trims dead air off the END of a narration clip — "professional editors
-// systematically trim the microseconds of silence... before a cut." Only the
-// TAIL is trimmed (never the head): our scenes are concatenated back-to-back,
-// so trailing silence is exactly the dead air sitting right before the hard
-// cut to the next scene, and trimming it doesn't require shifting the
-// per-word timestamp JSON already written alongside this file (every
-// timestamp is relative to t=0 at the start, which is untouched). Leaves a
-// small `stop_silence` buffer so the cut isn't a razor-abrupt clip. Silently
-// no-ops (keeps the original) on any failure or if the result looks
-// over-trimmed, so a misfire never damages narration.
-export async function trimTrailingSilence(mp3Path: string, signal?: AbortSignal): Promise<void> {
-  const resolved = path.resolve(mp3Path);
-  if (!fs.existsSync(resolved)) return;
-
-  const originalDuration = probeDuration(resolved);
-  if (originalDuration <= 0) return;
-
-  const tmpOut = resolved.replace(/\.mp3$/i, `_trimmed_${Date.now()}.mp3`);
-  try {
-    await spawnFfmpeg([
-      "-y", "-i", resolved,
-      "-af", "silenceremove=stop_periods=1:stop_duration=0.3:stop_threshold=-45dB:stop_silence=0.15",
-      // VBR ~245kbps, not the old CBR 128k. This re-encode exists only to shave
-      // dead air off a tail; doing it at half the source bitrate degraded every
-      // narration clip in the pipeline before it had even been muxed once.
-      "-c:a", "libmp3lame", "-q:a", "0",
-      tmpOut,
-    ], signal);
-
-    const trimmedDuration = probeDuration(tmpOut);
-    // Safety clamp: real speech should never be mostly silence. If the trim
-    // removed more than a couple seconds or a large fraction of the clip,
-    // trust the original over a probable false-positive VAD cut.
-    const removed = originalDuration - trimmedDuration;
-    const overTrimmed = trimmedDuration <= 0 || removed > 2.5 || trimmedDuration < originalDuration * 0.5;
-    if (overTrimmed) {
-      try { fs.unlinkSync(tmpOut); } catch { /* nothing to clean up */ }
-      return;
-    }
-    fs.renameSync(tmpOut, resolved);
-  } catch {
-    try { fs.unlinkSync(tmpOut); } catch { /* nothing to clean up */ }
-    // Non-fatal — the render proceeds with the untrimmed (still valid) audio.
   }
 }

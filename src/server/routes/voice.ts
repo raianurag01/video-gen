@@ -5,7 +5,7 @@ import multer from "multer";
 import { spawnSync } from "child_process";
 import { randomUUID } from "crypto";
 import { DraftsDB } from "../../pipeline/db";
-import { trimTrailingSilence } from "../../services/videoRenderer";
+import { trimTrailingSilence } from "../../services/audioMaster";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { getElevenLabsClient } from "../../core/elevenlabs";

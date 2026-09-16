@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildManifest, creditLine, renderCredits, type AssetRecord } from "../pipeline/provenance";
-import { MUSIC_BED, MUSIC_GAIN_RANGE, musicVolumeFor } from "../services/videoRenderer";
+import { MUSIC_BED, MUSIC_GAIN_RANGE, musicVolumeFor } from "../services/audioMaster";
 
 const stock: AssetRecord = {
   role: "scene 1", file: "pexels_7862507.jpg",

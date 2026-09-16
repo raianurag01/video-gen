@@ -5,13 +5,9 @@ import { DraftsDB, StyleType, ScriptDraft, resolveActiveVariantKey, getActiveVar
 import { StyleDirectorAgent } from "../../agents/styleDirector";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { AssetMatcherAgent } from "../../agents/assetMatcher";
-import {
-  VideoRenderer,
-  resolveRenderPreset,
-  masterMixMusic,
-  trimTrailingSilence,
-  type NarrationOutput,
-} from "../../services/videoRenderer";
+import { VideoRenderer, type NarrationOutput } from "../../services/videoRenderer";
+import { resolveRenderPreset } from "../../services/renderPresets";
+import { masterMixMusic, trimTrailingSilence } from "../../services/audioMaster";
 import { composeScore } from "../../services/musicComposer";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";

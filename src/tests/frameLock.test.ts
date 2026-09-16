@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { shouldFrameLock } from "../services/videoRenderer";
+import { shouldFrameLock } from "../services/renderPresets";
 
 // Regression cover for a bug that produced a 22-second freeze-frame with
 // correctly animating overlays on top of it. The chunk had the right duration,

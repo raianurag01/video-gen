@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { spawnFfmpeg, FFMPEG } from "../core/ffmpeg";
-import { buildTransitionFilter } from "../services/videoRenderer";
+import { buildTransitionFilter } from "../services/transitionFilter";
 import { execFileSync } from "child_process";
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildTransitionFilter } from "../services/videoRenderer";
+import { buildTransitionFilter } from "../services/transitionFilter";
 
 const cut = { type: "cut", duration: 0 };
 const dis = (d = 0.5) => ({ type: "dissolve", duration: d });

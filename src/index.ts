@@ -13,7 +13,7 @@ process.on("uncaughtException", (error) => {
   console.error("[CRITICAL] Uncaught Exception:", error);
 });
 
-import { scaffoldLocalAssets } from "./test/setupAssets";
+import { scaffoldLocalAssets } from "./core/mockAssets";
 import { startServer } from "./server/index";
 import { startMcpServer } from "./mcp/index";
 
