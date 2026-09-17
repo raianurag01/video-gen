@@ -31,6 +31,10 @@ const DEFAULT_RATES: ProviderRateConfig[] = [
   // Adobe Firefly
   { provider: "firefly", modelOrAction: "image_gen", unitType: "images", pricePerUnitUsd: 0.04, displayName: "Adobe Firefly Image" },
 
+  // PixVerse bills in credits. $1 buys 225 on the Starter pack (5 x 5s v6 720p
+  // clips at 9 credits/s); bigger packs are cheaper, so this errs high.
+  { provider: "pixverse", modelOrAction: "credits", unitType: "credits", pricePerUnitUsd: 1 / 225, displayName: "PixVerse Video Credits" },
+
   // HeyGen Avatar Video
   { provider: "heygen", modelOrAction: "avatar_render", unitType: "seconds", pricePerUnitUsd: 0.10, displayName: "HeyGen Avatar Render" },
 

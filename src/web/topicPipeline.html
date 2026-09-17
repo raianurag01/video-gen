@@ -422,7 +422,7 @@ audio { width: 100%; accent-color: var(--accent); }
   <header class="header">
     <div class="badge">⚡ Full AI Video Pipeline</div>
     <h1>Topic → YouTube Short</h1>
-    <p class="tagline">Deep research · ElevenLabs narration · xAI Video Generation · 60s Final Video</p>
+    <p class="tagline">Deep research · ElevenLabs narration · AI video clips · 60s Final Video</p>
   </header>
 
   <!-- ── Input card ── -->
@@ -435,6 +435,11 @@ audio { width: 100%; accent-color: var(--accent); }
       placeholder="e.g. Esports in India, Dark Matter, SpaceX Starship…"
       autocomplete="off"
     />
+
+    <label class="field-label" for="provider-select" style="margin-top:14px">Video clips made by</label>
+    <select id="provider-select" class="topic-input">
+      <option value="">Loading…</option>
+    </select>
 
     <button class="manual-toggle" id="manual-toggle" onclick="toggleManual()">
       <span id="manual-toggle-icon">＋</span> Add research from Claude / ChatGPT (optional)
@@ -647,6 +652,21 @@ function applyProgress(progress) {
   document.getElementById('progress-bar').style.width = percent + '%';
 }
 
+/* ── Video provider picker ── */
+const PROVIDER_LABELS = { xai: 'xAI Grok Imagine (~$0.08/s)', pixverse: 'PixVerse v6 (~$0.04/s)' };
+(async function loadProviders() {
+  const select = document.getElementById('provider-select');
+  try {
+    const res = await fetch('/api/topic-pipeline/providers');
+    const { providers, default: def } = await res.json();
+    select.innerHTML = providers.length
+      ? providers.map((p) => `<option value="${p}"${p === def ? ' selected' : ''}>${PROVIDER_LABELS[p] || p}</option>`).join('')
+      : '<option value="">No video provider has an API key</option>';
+  } catch {
+    select.innerHTML = '<option value="">Server default</option>';
+  }
+})();
+
 /* ── Start pipeline ── */
 async function startPipeline() {
   const topic = document.getElementById('topic-input').value.trim();
@@ -682,7 +702,7 @@ async function startPipeline() {
     const startRes = await fetch('/api/topic-pipeline', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer dev' },
-      body: JSON.stringify({ topic, manualResearch }),
+      body: JSON.stringify({ topic, manualResearch, videoProvider: document.getElementById('provider-select').value || undefined }),
     });
     if (!startRes.ok) throw new Error('Failed to start pipeline: ' + (await startRes.text()));
     const { jobId } = await startRes.json();

@@ -127,10 +127,6 @@ export const Bodies = {
   mapLocal: z.looseObject({ speakerId: Label.optional(), filename: z.string().max(255).optional() }),
   animateReal: z.looseObject({ draftId: DraftId.optional(), host: z.enum(["A", "B"]).optional() }),
 
-  // jobs
-  createJob: z.looseObject({ topic: z.string().max(1_000).optional() }),
-  publishJob: z.looseObject({ platform: Label.optional() }),
-
   // analytics
   registerPricing: z.looseObject({
     provider: Label,
@@ -145,6 +141,7 @@ export const Bodies = {
   // topic pipeline
   topicPipeline: z.looseObject({
     topic: z.string().max(1_000).optional(),
+    videoProvider: Label.optional(),
     manualResearch: z.array(z.looseObject({ source: Short, text: LongText })).max(20).optional(),
   }),
 };

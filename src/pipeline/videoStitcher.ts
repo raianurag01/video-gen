@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { spawnFfmpeg, probeVideoStreamDuration } from "../core/ffmpeg";
 import { logger } from "../core/logger";
-import type { GeneratedVideoClip } from "../services/xaiVideoGen";
+import type { GeneratedVideoClip } from "../services/video/clipGenerator";
 import type { AudioProducerResult } from "./audioProducer";
 import { generateBgmTrack } from "../services/bgmService";
 

@@ -106,6 +106,7 @@ npm run build   # tsc -> dist/
 npm start       # node dist/index.js
 npm test        # unit tests (needs ffmpeg, no browser; uses a throwaway database)
 npm run test:render  # golden render checks — real ffmpeg, asserts on the output file
+npm run video-probe -- --provider pixverse --seconds 5   # one real clip (costs ~$0.20)
 ```
 
 ## Environment variables
@@ -128,6 +129,8 @@ npm run test:render  # golden render checks — real ffmpeg, asserts on the outp
 | `FINANCIAL_MAX_DRAFT_COST_INR` / `_USD` | no | Per-draft spend cap, checked before every paid call (default $1.50) |
 | `FINANCIAL_MAX_TOPIC_RUN_COST_INR` / `_USD` | no | Cap for one topic-pipeline run (default $8) |
 | `FINANCIAL_MAX_DAILY_COST_INR` / `_USD` | no | Daily cap across everything (default $20) |
+| `VIDEO_PROVIDER` | no | AI clip backend for the topic pipeline: `xai` (default) or `pixverse` |
+| `PIXVERSE_API_KEY` | for pixverse | PixVerse platform key; `PIXVERSE_MODEL` (default `v6`), `PIXVERSE_QUALITY` (default `720p`) |
 | `JSON_BODY_LIMIT` / `RATE_LIMIT_PER_MIN` | no | Request size (default `2mb`) and write requests per client per minute (default 120) |
 | `USD_TO_INR_RATE` | no | FX rate for INR display (default 86.5 — set it, the default goes stale) |
 

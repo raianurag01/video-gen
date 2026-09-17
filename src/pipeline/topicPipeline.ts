@@ -5,7 +5,7 @@ import { TopicResearcherAgent, type ManualResearch } from "../agents/topicResear
 import { VideoScriptWriterAgent, type DualScript } from "../agents/videoScriptWriter";
 import { AudioProducer, type AudioProducerResult } from "./audioProducer";
 import { VideoPromptExporter } from "./videoPromptExporter";
-import { XaiVideoGenerator, type GeneratedVideoClip } from "../services/xaiVideoGen";
+import { VideoClipGenerator, getVideoProvider, type GeneratedVideoClip } from "../services/video/clipGenerator";
 import { withSpendScope } from "../core/spendScope";
 import { topicRunCapUsd } from "../core/budgetGuard";
 import { VideoStitcher } from "./videoStitcher";
@@ -36,6 +36,8 @@ export interface PipelineProgress {
 export interface PipelineInput {
   topic: string;
   manualResearch?: ManualResearch[];
+  /** Video backend for the clips ("xai", "pixverse"). Defaults to VIDEO_PROVIDER. */
+  videoProvider?: string;
 }
 
 export interface PipelineResult {
@@ -103,6 +105,9 @@ export class TopicPipeline {
   ): Promise<PipelineResult> {
     const { topic, manualResearch = [] } = input;
     const slug = slugify(topic);
+    // Resolved before anything is spent: a missing key should fail now, not
+    // after research and narration have been paid for.
+    const videoGen = new VideoClipGenerator(getVideoProvider(input.videoProvider));
     const outputDir = path.join(this.outputBase, slug);
 
     if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
@@ -159,13 +164,12 @@ export class TopicPipeline {
       }
     );
 
-    // ── Step 4: Video Clip Generation (xAI Video API) ─────────────────────────
-    emit("generating_videos", "Generating AI video clips via xAI (grok-imagine-video)…", 52, {
+    // ── Step 4: Video clip generation ─────────────────────────────────────────
+    emit("generating_videos", `Generating AI video clips via ${videoGen.provider.id}…`, 52, {
       itemsDone: 0,
       itemsTotal: script.scenes.length,
     });
 
-    const videoGen = new XaiVideoGenerator();
     let clips: GeneratedVideoClip[] = [];
 
     try {

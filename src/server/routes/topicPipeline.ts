@@ -6,6 +6,7 @@ import { TopicPipeline, type PipelineProgress, type PipelineResult } from "../..
 import { logger } from "../../core/logger";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
+import { getVideoProvider, VIDEO_PROVIDER_IDS } from "../../services/video/clipGenerator";
 
 // ── In-memory job store ───────────────────────────────────────────────────────
 // Jobs are short-lived (pipeline runs in a few minutes). No DB needed.
@@ -69,19 +70,35 @@ export function createTopicPipelineRoutes(opts: { outputBase: string }) {
   const router = Router();
   const pipeline = new TopicPipeline(opts.outputBase);
 
+  /** GET /api/topic-pipeline/providers — which video backends have a key, and the default. */
+  router.get("/topic-pipeline/providers", (_req: Request, res: Response) => {
+    const configured = VIDEO_PROVIDER_IDS.filter((id) => {
+      try { getVideoProvider(id); return true; } catch { return false; }
+    });
+    res.json({ providers: configured, default: (process.env.VIDEO_PROVIDER ?? "xai").toLowerCase() });
+  });
+
   /**
    * POST /api/topic-pipeline
    * Body: { topic: string, manualResearch?: [{ source: string, text: string }] }
    * Returns: { jobId: string }
    */
   router.post("/topic-pipeline", validate(Bodies.topicPipeline), (req: Request, res: Response) => {
-    const { topic, manualResearch } = req.body as {
+    const { topic, manualResearch, videoProvider } = req.body as {
       topic?: string;
       manualResearch?: Array<{ source: string; text: string }>;
+      videoProvider?: string;
     };
 
     if (!topic || typeof topic !== "string" || topic.trim().length < 3) {
       res.status(400).json({ error: "topic must be at least 3 characters" });
+      return;
+    }
+
+    try {
+      getVideoProvider(videoProvider);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
       return;
     }
 
@@ -100,7 +117,7 @@ export function createTopicPipelineRoutes(opts: { outputBase: string }) {
     // Start pipeline asynchronously
     job.status = "running";
     pipeline
-      .run({ topic: job.topic, manualResearch }, (progress) => {
+      .run({ topic: job.topic, manualResearch, videoProvider }, (progress) => {
         broadcastProgress(job, progress);
       })
       .then((result) => {
