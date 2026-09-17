@@ -4,6 +4,9 @@ AI short-form (1080×1920) video generator. Upload research (or paste text), and
 dual-host scripts, clones/uses a voice, synthesises per-scene narration with word-level
 timestamps, and renders a final MP4 — all from a web dashboard.
 
+> **Product direction →** [`docs/STRATEGY.md`](docs/STRATEGY.md) — positioning, phases,
+> go/no-go thresholds, and the breadth freeze.
+
 ## Pipeline
 
 ```
