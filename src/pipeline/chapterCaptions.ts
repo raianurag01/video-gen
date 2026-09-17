@@ -166,7 +166,7 @@ function vttTime(seconds: number): string {
   return `${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms % 1000, 3)}`;
 }
 
-/** WebVTT, the format Sharpen's smart captions and video players read. */
+/** WebVTT, the caption format YouTube and web video players read. */
 export function toVtt(cues: CaptionCue[]): string {
   const body = cues
     .map((cue, i) => `${i + 1}\n${vttTime(cue.start)} --> ${vttTime(cue.end)}\n${cue.text.replace(/-->/g, "->")}`)

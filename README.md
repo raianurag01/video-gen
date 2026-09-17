@@ -102,7 +102,7 @@ output/<draftId>/
 
 ```bash
 npm run dev     # ts-node src/server/index.ts (dashboard)
-npm run build   # tsc -> dist/
+npm run build   # tsc -> dist/, then copies src/web -> dist/web
 npm start       # node dist/index.js
 npm test        # unit tests (needs ffmpeg, no browser; uses a throwaway database)
 npm run test:render  # golden render checks — real ffmpeg, asserts on the output file

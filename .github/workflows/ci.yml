@@ -29,3 +29,18 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+      # `npm run build && npm start` is the documented production path; build it
+      # on every push so a missing asset copy fails here, not on first deploy.
+      - name: Build
+        run: npm run build
+
+      - name: Built app serves the dashboard
+        run: |
+          node dist/index.js --server &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3000/dashboard.html > /dev/null && exit 0
+            sleep 1
+          done
+          echo "dist build did not serve /dashboard.html" >&2
+          exit 1

@@ -16,7 +16,7 @@ import { Bodies } from "../schemas";
 //
 // Everything an overview-video editor needs once a chapter video has rendered:
 // smart captions timed to the audio actually in the video, plus a title,
-// learning objectives and keywords. Built for the Sharpen demo.
+// learning objectives and keywords, ready to publish an educational video.
 //
 // The transcript and the metadata are cached next to the video and rebuilt only
 // when the video file changes, so reopening a chapter costs nothing.
