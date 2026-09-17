@@ -310,7 +310,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack: researchResult.pack,
-          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
         };
         deps.draftsDb.saveDraft(draft);
       }
@@ -375,7 +375,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         variants,
         activeVariantId: Object.keys(variants)[0] ?? null,
         researchPack,
-        visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+        visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
       };
       deps.draftsDb.saveDraft(draft);
       res.json(draft);
@@ -490,7 +490,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack,
-          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform },
+          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
         };
         deps.draftsDb.saveDraft(draft);
         res.json(draft);

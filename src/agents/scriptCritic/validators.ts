@@ -62,7 +62,7 @@ export function validateScript(script: Script, styleType: StyleType, platform?: 
   }
 
   const lastScene = script.scenes[script.scenes.length - 1];
-  if (!lastScene || !hasCtaMarker(lastScene.audio.text)) {
+  if (platformSpec.requiresCta && (!lastScene || !hasCtaMarker(lastScene.audio.text))) {
     softWarnings.push("S_CTA_UNCLEAR: final scene doesn't contain a recognizable call-to-action phrase — verify manually");
   }
 

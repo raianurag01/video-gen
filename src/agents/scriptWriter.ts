@@ -295,7 +295,7 @@ ${cfg.instructions}
 
 Target platform: ${platformSpec.label}.
 - Aim for a total video length (speech + pauses) between ${minSeconds} and ${maxSeconds} seconds — pick a scene count within this style's own range (${minScenes}-${maxScenes} scenes) that naturally lands your total duration in that window, favoring the low end of the scene-count range if the platform's window is short.
-- ${platformSpec.pacingNote}
+- ${platformSpec.pacingNote}${platformSpec.requiresCta ? "" : "\n- Ending rule for this platform (overrides the CTA rule above): the final scene recaps the key ideas and gives no call to action."}
 - Use this duration window (not the raw scene-count range alone) to pick the nearest row in the word-count budget table above.
 
 ${spec.promptGuidance()}
