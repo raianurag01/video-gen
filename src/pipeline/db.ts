@@ -112,6 +112,14 @@ export interface ScriptDraft {
   activeVariantId: string | null;
   researchPack?: ResearchPack | null;
   /**
+   * True when the script was written from a research pack that passed
+   * verification; false when research failed and the script came from the raw
+   * text. Absent on older drafts (see isGrounded in grounding.ts).
+   */
+  grounded?: boolean;
+  /** Web source URLs the research cited, for the published description. */
+  sources?: string[];
+  /**
    * "failed" is distinct from "idle" on purpose. Resetting a failed run to
    * "idle" is indistinguishable from one that never started, so the dashboard
    * polled a status that could never say no, waited out its own 60s limit, and
@@ -191,17 +199,22 @@ export class DraftsDB {
       ...draft,
     };
 
+    // Excludes the real columns rather than listing the JSON fields, for the
+    // same reason as updateDraft: a listed blob silently drops new fields.
+    const {
+      id: _id, createdAt: _createdAt, topic: _topic,
+      audioStatus: _audioStatus, audioPath: _audioPath,
+      renderStatus: _renderStatus, renderError: _renderError,
+      voiceId: _voiceId, customVoiceId: _customVoiceId,
+      styleSetupComplete: _styleSetupComplete,
+      ...rest
+    } = fullDraft;
     const extra = {
-      visualConfig: fullDraft.visualConfig,
-      variants: fullDraft.variants,
-      activeVariantId: fullDraft.activeVariantId ?? null,
-      researchPack: fullDraft.researchPack ?? null,
-      stylePlan: fullDraft.stylePlan,
-      renderConfig: fullDraft.renderConfig,
-      musicBrief: fullDraft.musicBrief,
-      musicEnabled: fullDraft.musicEnabled,
-      timeline: fullDraft.timeline ?? null,
-      timelineHistory: fullDraft.timelineHistory ?? [],
+      ...rest,
+      activeVariantId: rest.activeVariantId ?? null,
+      researchPack: rest.researchPack ?? null,
+      timeline: rest.timeline ?? null,
+      timelineHistory: rest.timelineHistory ?? [],
     };
 
     db.prepare(`

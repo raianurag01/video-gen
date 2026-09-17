@@ -11,9 +11,20 @@ export interface PublishMetadata {
   tags: string[];
   firstCommentHook: string;
   chapters?: { time: string; label: string }[];
+  /** Web sources the script's research cited. Empty when there were none. */
+  sources?: string[];
 }
 
 export type Platform = "youtube" | "instagram" | "x";
+
+// Only YouTube descriptions have room for a source list; the short-form
+// platforms get the list in `sources` for the uploader to place.
+export function attachSources(meta: PublishMetadata, sources: string[], platform: Platform): PublishMetadata {
+  const description = platform === "youtube" && sources.length > 0
+    ? `${meta.description}\n\nSources:\n${sources.map((s) => `- ${s}`).join("\n")}`
+    : meta.description;
+  return { ...meta, description, sources: [...sources] };
+}
 
 // ── Zod schemas for Gemini output ──
 const ChapterSchema = z.object({

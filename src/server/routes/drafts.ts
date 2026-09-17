@@ -12,6 +12,7 @@ import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform } from "../../pipeline/platformSpec";
+import { collectSources, publishBlockReason } from "../../pipeline/grounding";
 import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
@@ -19,7 +20,7 @@ import type { ResearchPack } from "../../agents/researcher/schemas";
 import { validateScript, ScriptValidationResult } from "../../agents/scriptCritic/validators";
 import { logger } from "../../core/logger";
 import type { Script } from "../../agents/scriptWriter";
-import { PublisherAgent, Platform as PublishPlatform } from "../../agents/publisher";
+import { PublisherAgent, Platform as PublishPlatform, attachSources } from "../../agents/publisher";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam, isValidDraftId } from "../schemas";
 
@@ -101,7 +102,7 @@ async function researchThenGenerate(
   draftId: string,
   enableWebGrounding?: boolean,
   deliveryPreset?: string
-): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null }> {
+): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null; grounded: boolean; sources: string[] }> {
   try {
     const researchResult = await researcher.run(
       { sourceText, platform: resolvedPlatform as any, styleHint: resolvedStyle as any },
@@ -111,14 +112,18 @@ async function researchThenGenerate(
       const { topic, variants } = await scriptwriter.generateVariants(
         researchResult.pack, resolvedStyle, resolvedPlatform, researchResult.webContext, deliveryPreset, draftId
       );
-      return { topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack };
+      return {
+        topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack,
+        grounded: true, sources: collectSources(researchResult.webContext),
+      };
     }
     logger.warn({ error: researchResult.error }, "ResearcherAgent failed verification — falling back to raw-text script generation");
   } catch (err) {
     logger.warn({ error: (err as Error).message }, "ResearcherAgent threw — falling back to raw-text script generation");
   }
   const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform, null, deliveryPreset, draftId);
-  return { topic, variants, researchPack: null };
+  // Nothing verified this script's claims; publish-draft refuses it.
+  return { topic, variants, researchPack: null, grounded: false, sources: [] };
 }
 
 function draftScriptMismatch(draft: ScriptDraft): boolean {
@@ -293,6 +298,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack: researchResult.pack,
+          grounded: true,
+          sources: collectSources(researchResult.webContext),
           visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
           audioStatus: "idle",
           audioPath: null,
@@ -310,6 +317,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack: researchResult.pack,
+          grounded: true,
+          sources: collectSources(researchResult.webContext),
           visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
         };
         deps.draftsDb.saveDraft(draft);
@@ -344,7 +353,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       // Minted before the first paid call so research + scriptwriting are
       // charged to this draft rather than to nobody.
       const newDraftId = mintDraftId(existing?.id ?? draftId);
-      const { topic, variants, researchPack } = await researchThenGenerate(
+      const { topic, variants, researchPack, grounded, sources } = await researchThenGenerate(
         researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, enableWebGrounding, resolvedDelivery
       );
       validateVariants(variants, resolvedStyle, resolvedPlatform);
@@ -355,6 +364,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack,
+          grounded,
+          sources,
           visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
           audioStatus: "idle",
           audioPath: null,
@@ -375,6 +386,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         variants,
         activeVariantId: Object.keys(variants)[0] ?? null,
         researchPack,
+        grounded,
+        sources,
         visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
       };
       deps.draftsDb.saveDraft(draft);
@@ -408,9 +421,16 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         return;
       }
 
+      const blocked = publishBlockReason(draft);
+      if (blocked) {
+        res.status(409).json({ error: "draft is not grounded", detail: blocked });
+        return;
+      }
+
       const resolvedPlatform = resolvePublishPlatform(platform);
       const researchSnippet = draft.researchPack?.scriptBrief;
-      const metadata = await publisher.generateMetadata(draft.topic, script, resolvedPlatform, researchSnippet);
+      const generated = await publisher.generateMetadata(draft.topic, script, resolvedPlatform, researchSnippet);
+      const metadata = attachSources(generated, draft.sources ?? [], resolvedPlatform);
 
       res.json({ success: true, draftId, variantId, platform: resolvedPlatform, metadata });
     } catch (err) {
@@ -460,7 +480,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         const resolvedPlatform = resolvePlatform(platform);
         const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
         const newDraftId = mintDraftId(existing?.id ?? draftId);
-        const { topic, variants, researchPack } = await researchThenGenerate(
+        const { topic, variants, researchPack, grounded, sources } = await researchThenGenerate(
           researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, wantsWebGrounding, resolvedDelivery
         );
         validateVariants(variants, resolvedStyle, resolvedPlatform);
@@ -470,6 +490,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
             topic,
             variants,
             researchPack,
+            grounded,
+            sources,
             visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
             audioStatus: "idle",
             audioPath: null,
@@ -490,6 +512,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
           variants,
           activeVariantId: Object.keys(variants)[0] ?? null,
           researchPack,
+          grounded,
+          sources,
           visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
         };
         deps.draftsDb.saveDraft(draft);
