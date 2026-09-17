@@ -19,6 +19,30 @@ export function hasEnoughDiskSpace(outputBase: string): boolean {
 }
 
 /**
+ * Does this output directory contain paid/finished work product that should
+ * never be evicted? Checks for rendered videos, captions and export packages.
+ */
+export function hasFinishedArtifacts(dirPath: string): boolean {
+  try {
+    const entries = fs.readdirSync(dirPath);
+    for (const entry of entries) {
+      // Rendered video
+      if (entry.endsWith(".mp4")) return true;
+      // Captions (paid TTS word-timestamps)
+      if (entry === "captions.vtt" || entry === "captions.srt") return true;
+      // Export package directory
+      if (entry === "export") {
+        const full = path.join(dirPath, entry);
+        try { if (fs.statSync(full).isDirectory()) return true; } catch { /* skip */ }
+      }
+    }
+  } catch {
+    // Can't read the directory — treat as no finished artifacts.
+  }
+  return false;
+}
+
+/**
  * Evict old output directories that are older than the retention period.
  *
  * Sweeps every directory under outputBase — not just ones a caller already knows about
@@ -47,6 +71,14 @@ export function evictOldOutputs(
       if (isActive(entry.name)) continue;
 
       const dirPath = path.join(outputBase, entry.name);
+
+      // Finished work product (rendered videos, captions, export packages) is
+      // never evicted — these represent paid renders and are the portfolio.
+      if (hasFinishedArtifacts(dirPath)) {
+        logger.debug({ dir: entry.name }, "Skipping eviction — directory contains finished artifacts");
+        continue;
+      }
+
       try {
         const stat = fs.statSync(dirPath);
         if (stat.mtimeMs < cutoff) {
