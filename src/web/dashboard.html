@@ -402,6 +402,14 @@
             </div>
             <p class="text-[10px] text-zinc-600 mb-4">This draft renders as the style above — change it back on the Type step.</p>
 
+            <!-- The render trigger lives in the Setup step's panel, which is
+                 hidden on the Render step — so a finished draft had no way to
+                 render again without stepping back. -->
+            <button id="btn-render-again" data-steps="5"
+              class="w-full mb-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-2xl text-xs tracking-wide transition">
+              🎬 Render Again
+            </button>
+
             <!-- 9:16 smartphone-mock review card -->
             <div id="studio-review-section" class="mb-6">
               <div class="flex items-center gap-2 mb-3">
@@ -1199,6 +1207,7 @@
           const rs = await (await fetch('/api/jobs/render-status/' + data.id)).json();
           if (rs.renderPath) mountStudioPlayer(rs.renderPath);
         } catch { /* non-fatal */ }
+        restoreRegenerateButton();
       }
     } catch {
       localStorage.removeItem('activeVideoJobId');
@@ -1720,6 +1729,8 @@
   const themeParent = document.getElementById('theme-presets-container')?.parentElement;
   if (themeParent) themeParent.setAttribute('data-steps', '4');
 
+  document.getElementById('btn-render-again')?.addEventListener('click', triggerRender);
+
   renderStepper();
   applyStep();
 
@@ -2188,6 +2199,23 @@
     }
   });
 
+  // The "render again" button. Shown both when a live render finishes and when
+  // a finished draft is reopened — it used to exist only inside the poll, so
+  // reloading a done draft left no way to render it again, which is the one
+  // thing you need after changing anything.
+  function showRegenerateButton(vsCta) {
+    vsCta.innerHTML = `
+            <p class="text-xs text-emerald-400 font-semibold text-center mb-2">✓ Render complete — see monitor above</p>
+            <button id="btn-regenerate-video" class="w-full mt-4 bg-emerald-600 text-white font-bold p-3 rounded hover:bg-emerald-700 transition">🎬 Regenerate Video</button>
+          `;
+    document.getElementById('btn-regenerate-video').addEventListener('click', triggerRender);
+  }
+
+  function restoreRegenerateButton() {
+    const vsCta = document.getElementById('vs-cta-zone');
+    if (vsCta) showRegenerateButton(vsCta);
+  }
+
   function startRenderPoll(id, vsCta) {
     stopRenderPoll();
     let dots = 0;
@@ -2203,11 +2231,7 @@
           if (lbl) lbl.textContent = 'Assembling Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
         } else if (data.renderStatus === 'done') {
           stopRenderPoll();
-          vsCta.innerHTML = `
-            <p class="text-xs text-emerald-400 font-semibold text-center mb-2">✓ Render complete — see monitor above</p>
-            <button id="btn-regenerate-video" class="w-full mt-4 bg-emerald-600 text-white font-bold p-3 rounded hover:bg-emerald-700 transition">🎬 Regenerate Video</button>
-          `;
-          document.getElementById('btn-regenerate-video').addEventListener('click', triggerRender);
+          showRegenerateButton(vsCta);
           if (data.renderPath) mountStudioPlayer(data.renderPath);
         } else if (data.renderStatus === 'failed') {
           stopRenderPoll();
