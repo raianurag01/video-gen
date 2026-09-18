@@ -392,6 +392,16 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
     // Everything that affects a generated chunk's pixels but does NOT live on the
     // timeline. Omitting anything here means the cache will happily serve a stale
     // chunk after that input changes.
+    // The stage is a file whose PATH never changes while its CONTENTS do.
+    // Fingerprinting the path alone meant every edit to whiteboard.html or the
+    // shared stage scripts served chunks rendered by the old page — a fix to
+    // the stage appeared to do nothing until the cache was deleted by hand.
+    const stageStamp = [stagePath, ...["stage-core.js", "stage-effects.js", "stage-effects.css"]
+      .map((f) => path.join(path.dirname(stagePath), f))]
+      .map((f) => {
+        try { const st = fs.statSync(f); return `${path.basename(f)}:${st.size}:${st.mtimeMs}`; } catch { return `${path.basename(f)}:missing`; }
+      }).join("|");
+
     const fingerprints: Record<string, string> = {};
     for (const seg of timeline.segments) {
       if (seg.kind !== "generated") continue;
@@ -406,7 +416,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
         scene: scene ?? null,
         line: narration.lines.find((l) => l.sceneId === seg.sceneId) ?? null,
         audioStamp,
-        stagePath,
+        stageStamp,
         themeColors,
         artStyle,
       })).digest("hex");
@@ -473,38 +483,23 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
   async function renderRealVideoPatch(draftId: string, targetSceneId: string): Promise<string> {
     const draft = deps.draftsDb.getDraft(draftId);
     if (!draft) throw new Error(`Draft ${draftId} not found`);
-    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, scenesDir, finalOutputPath } =
-      await buildRealRenderInputs(draftId);
-
-    const targetIdx = matchedScenes.findIndex((s) => String(s.sceneId) === String(targetSceneId));
-    if (targetIdx === -1) throw new Error(`Scene ${targetSceneId} not found in draft ${draftId}`);
-
-    if (!fs.existsSync(scenesDir)) fs.mkdirSync(scenesDir, { recursive: true });
-
-    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
-
-    const renderer = new VideoRenderer({});
-    const targetChunkPath = path.join(scenesDir, `scene_${matchedScenes[targetIdx].sceneId}.mp4`);
-    await renderer.renderSceneChunk(
-      matchedScenes[targetIdx], audioPaths[targetIdx], targetChunkPath, narration, timestamps, matchedScenes, undefined, stagePath, renderPreset, themeColors, resolveArtStyle(draft.visualConfig.artStyle)
-    );
-
-    const scenePaths = matchedScenes.map((s: any) => path.join(scenesDir, `scene_${s.sceneId}.mp4`));
-    const missingChunk = scenePaths.find((p) => !fs.existsSync(p));
-    if (missingChunk) {
-      throw new Error(`Missing rendered chunk '${missingChunk}' — run a full render before patching individual scenes.`);
+    const { matchedScenes } = await buildRealRenderInputs(draftId);
+    if (!matchedScenes.some((s: any) => String(s.sceneId) === String(targetSceneId))) {
+      throw new Error(`Scene ${targetSceneId} not found in draft ${draftId}`);
     }
 
-    await renderer.concatScenes(scenePaths, scenesDir, finalOutputPath, undefined, matchedScenes.map((s: any) => s.transitionIn), renderPreset);
+    // This used to render the one scene into scenes/scene_<id>.mp4 and re-concat
+    // that directory, which only worked while full renders wrote the same
+    // layout. They go through the timeline now and cache chunks by fingerprint,
+    // so patching a draft rendered that way always failed on a missing chunk.
+    //
+    // The timeline render is already surgical: the patched scene's script and
+    // audio changed, so its fingerprint changed and it alone is re-rendered,
+    // while every other chunk is served from cache. It also re-applies the sound
+    // effects and music that the old path had to redo by hand.
+    await renderFromTimeline(draftId);
 
-    // The re-concat above rebuilt final_render.mp4 from raw chunks, discarding
-    // the SFX and music the previous pass had baked in — re-apply both so a
-    // timeline patch doesn't silently strip the whole video's sound design.
-    await renderer.applySoundEffects(matchedScenes, scenePaths, finalOutputPath);
-    await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType);
-
-    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
-    return targetChunkPath;
+    return path.resolve(deps.outputBase, draftId, "final_render.mp4");
   }
 
   return { activeRenders, toOutputUrl, renderFromTimeline, renderRealVideoPatch };
