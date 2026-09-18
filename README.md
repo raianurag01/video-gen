@@ -1,8 +1,10 @@
 # Video Gen
 
-AI short-form (1080×1920) video generator. Upload research (or paste text), and it drafts
-dual-host scripts, clones/uses a voice, synthesises per-scene narration with word-level
-timestamps, and renders a final MP4 — all from a web dashboard.
+AI explainer video generator. Upload research (or paste text), and it drafts dual-host
+scripts, clones/uses a voice, synthesises per-scene narration with word-level timestamps,
+and renders a final MP4 — all from a web dashboard. It covers both long-form explainers
+(5–10 minutes) and short-form cuts (1080×1920); the target platform sets the length and
+pacing.
 
 > **Product direction →** [`docs/STRATEGY.md`](docs/STRATEGY.md) — positioning, phases,
 > go/no-go thresholds, and the breadth freeze.
@@ -19,7 +21,9 @@ Research (PDF/DOCX/text) → Researcher (verified ResearchPack, Gemini) → Scri
    over the uploaded research text, producing a verified `ResearchPack`: a primary angle + retention
    hook, a role-tagged narrative spine (hook/context/tension/insight/proof/turn/cta beats), claims
    grounded against the source text (anti-hallucination check), and platform-fit constraints. Failed
-   verification blocks the pipeline rather than passing through ungrounded content.
+   verification blocks the pipeline rather than passing through ungrounded content. Where a route
+   still falls back to writing from the raw text, the draft is marked `grounded: false` and
+   `publish-draft` refuses it (see [Grounding](#grounding)).
 2. **Scriptwriter** (`agents/scriptWriter.ts`) — Gemini generates three framework variants
    (Parveen Kumar / Kallaway / AniThing) as a dual-host (host_A / host_B) conversational AV matrix,
    built from the verified ResearchPack above (angle, spine, claims, guardrails), not just raw text.
@@ -35,7 +39,7 @@ Research (PDF/DOCX/text) → Researcher (verified ResearchPack, Gemini) → Scri
 ### Video styles
 
 The dashboard is a guided flow (Script → Voice → Style → Setup → Render). At the Style step an agent
-(`agents/styleDirector.ts`) recommends one of four styles; you confirm or override:
+(`agents/styleDirector.ts`) recommends one of five styles; you confirm or override:
 
 | Style | Renders via | Needs |
 |---|---|---|
@@ -43,10 +47,43 @@ The dashboard is a guided flow (Script → Voice → Style → Setup → Render)
 | **whiteboard** | in-house `web/whiteboard.html` — icons + text drawn on a whiteboard | — |
 | **typography** | in-house `web/typography.html` — kinetic animated text | — |
 | **stock_footage** | in-house `web/index.html` + real Pexels clips behind subtitles | `PEXELS_API_KEY` |
+| **photo_story** | composed straight in ffmpeg — one still photo per scene, slow camera move | — |
 
-Three styles render through the local Playwright→ffmpeg pipeline; only `presenter` calls an external
+Four styles render through the local Playwright→ffmpeg pipeline; only `presenter` calls an external
 service. The chosen style is stored on the draft (`visualConfig.styleType`) and `render-video`
 dispatches on it.
+
+### Target platforms
+
+The platform picked on the Script step sets the script's length, its pacing, and whether it has
+to end on a call to action. The numbers live in one place (`pipeline/platformSpec.ts`) and are
+read by the script writer's prompt and by both validators.
+
+| Platform | Length | Ends on a CTA |
+|---|---|---|
+| `general` | 30–60s | yes |
+| `tiktok_reels` | 7–20s | yes |
+| `youtube_shorts` | 15–30s | yes |
+| `linkedin` | 30–90s | yes |
+| `lesson_overview` | 30–40s | no — recap |
+| `lesson_explainer` | 5–10 min | no — recap |
+
+The two lesson platforms end on a recap instead, because "follow for more" is wrong in front of
+students. Styles cap a script at 12–24 scenes, so `lesson_explainer` reaches its length with
+longer scenes (15–30s of narration each), not more of them.
+
+### Grounding
+
+A draft is *grounded* when its script was written from a `ResearchPack` that passed verification.
+When research fails, some routes still write the script from the raw source text; those drafts are
+saved with `grounded: false`, and `POST /api/jobs/publish-draft` answers `409` rather than produce
+metadata for claims nothing checked. Drafts saved before this flag existed count as grounded only
+if they carry a research pack.
+
+Web citations from the research are stored on the draft as `sources` and returned in the publish
+metadata. YouTube descriptions end with a `Sources:` list; the shorter platforms get the list in
+the metadata for the uploader to place. Note that publish metadata is generated, never posted —
+there is no upload integration in this codebase.
 
 ### MCP server
 
