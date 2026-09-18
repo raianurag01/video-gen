@@ -25,7 +25,14 @@
     /* Vector illustration drawn stroke-by-stroke (preferred). */
     .wb-draw { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
     .wb-draw svg { display: block; width: 100%; height: 100%; }
-    .wb-draw svg path { fill: none; stroke: var(--wb-stroke, #16324f); stroke-width: var(--wb-stroke-w, 4); stroke-linecap: round; stroke-linejoin: var(--wb-stroke-join, round); }
+    /* potrace traces FILLED regions — the silhouette of each marker line, i.e.
+       an outline running down both sides of it. Stroking those paths (what this
+       used to do) drew every line as two thin parallel lines with a gap down the
+       middle: a lightbulb came out as a hollow bubble-letter outline of a
+       lightbulb. The ink is the fill; the drawn-in reveal is a mask (see
+       setupVectorDraw), which is what keeps the stroke-by-stroke animation. */
+    .wb-draw svg path { fill: var(--wb-stroke, #16324f); stroke: none; }
+    .wb-draw svg path.wb-mask-stroke { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: var(--wb-stroke-join, round); }
     .wb-draw-hand {
       position: absolute; width: 200px; height: 200px; left: 0; top: 0;
       transform: translate(-9999px, -9999px); pointer-events: none; z-index: 5;
@@ -236,11 +243,73 @@
     } catch {}
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
 
+    // Each shape gets its own mask: a copy of its outline, stroked thick in
+    // white, with the dash offset animated. White reveals, so the solid ink
+    // appears along the pen's path. The mask stroke is deliberately wider than
+    // the traced line (2.5% of the frame) so it covers the line's whole width
+    // as the pen passes; once a shape is fully drawn its mask is filled in too,
+    // which pops the interior of any solid blob the outline alone wouldn't cover.
+    const vb = (svgEl.getAttribute('viewBox') || '0 0 1000 1000').split(/\s+/).map(Number);
+    const vbMin = Math.min(vb[2] || 1000, vb[3] || 1000);
+
+    // How thick is this traced line, in viewBox units? A traced marker stroke is
+    // a long thin closed region, so area / (perimeter / 2) recovers its width.
+    // Guessing instead (a fixed percentage of the frame) gets it wrong in both
+    // directions: too thin and the shape stays hollow until it pops in at the
+    // end, too fat and the whole shape appears the moment the pen starts.
+    function strokeThickness(el, len) {
+      if (!len) return vbMin * 0.02;
+      const n = Math.max(40, Math.min(240, Math.round(len / 2)));
+      let area = 0, prev = el.getPointAtLength(0);
+      for (let k = 1; k <= n; k++) {
+        const pt = el.getPointAtLength((len * k) / n);
+        area += prev.x * pt.y - pt.x * prev.y; // shoelace
+        prev = pt;
+      }
+      const t = (Math.abs(area) / 2) / (len / 2);
+      // Fall back to the frame-relative guess if the shape isn't line-like.
+      return (isFinite(t) && t > 0) ? t : vbMin * 0.02;
+    }
+    const svgNS = 'http://www.w3.org/2000/svg';
+    let defs = svgEl.querySelector('defs');
+    if (!defs) { defs = document.createElementNS(svgNS, 'defs'); svgEl.insertBefore(defs, svgEl.firstChild); }
+    const uid = 'wbm' + Math.random().toString(36).slice(2, 8);
+
     const segs = []; let total = 0;
-    for (const el of paths) {
+    for (let i = 0; i < paths.length; i++) {
+      const el = paths[i];
       const len = el.getTotalLength() || 0;
-      el.style.strokeDasharray = len; el.style.strokeDashoffset = len;
-      segs.push({ el, len, cum: total }); total += len;
+      // 1.25x the measured thickness, so the pen covers the line's full width
+      // as it passes. The art style's own weight nudges it: a kids-book marker
+      // lays down a broader nib than a fine pen.
+      const maskW = Math.max(1, strokeThickness(el, len) * 1.25 * (0.85 + (stroke.w / 4) * 0.15));
+
+      const mask = document.createElementNS(svgNS, 'mask');
+      mask.setAttribute('id', `${uid}-${i}`);
+      mask.setAttribute('maskUnits', 'userSpaceOnUse');
+      // The region must be stated explicitly. Its default is a percentage of
+      // the viewport measured from user-space origin 0, and the trimmed viewBox
+      // above usually starts somewhere else entirely — leaving the artwork
+      // outside the mask box, which hides all of it.
+      const pad = maskW * 2;
+      mask.setAttribute('x', String((vb[0] || 0) - pad));
+      mask.setAttribute('y', String((vb[1] || 0) - pad));
+      mask.setAttribute('width', String((vb[2] || 1000) + pad * 2));
+      mask.setAttribute('height', String((vb[3] || 1000) + pad * 2));
+      const maskPath = document.createElementNS(svgNS, 'path');
+      maskPath.setAttribute('d', el.getAttribute('d') || '');
+      maskPath.setAttribute('class', 'wb-mask-stroke');
+      maskPath.setAttribute('stroke-width', String(maskW));
+      maskPath.style.strokeDasharray = len;
+      maskPath.style.strokeDashoffset = len;
+      mask.appendChild(maskPath);
+      defs.appendChild(mask);
+      el.setAttribute('mask', `url(#${uid}-${i})`);
+
+      // Geometry (pen position) comes from the rendered path, not the mask
+      // copy: an element inside <defs> has no screen box to measure.
+      segs.push({ el, maskPath, len, cum: total, filled: false });
+      total += len;
     }
 
     // Camera pan targets: normalized (0-1) position of the FIRST stroke's start
@@ -272,9 +341,15 @@
       const drawn = d.total * p;
       let cur = null, localLen = 0;
       for (const s of d.segs) {
-        if (drawn >= s.cum + s.len) { s.el.style.strokeDashoffset = 0; }
-        else if (drawn > s.cum) { const l = drawn - s.cum; s.el.style.strokeDashoffset = s.len - l; cur = s; localLen = l; }
-        else { s.el.style.strokeDashoffset = s.len; }
+        if (drawn >= s.cum + s.len) {
+          s.maskPath.style.strokeDashoffset = 0;
+          // Shape finished: fill the mask so a solid region isn't left hollow.
+          // Inline, because the class rule that sets fill:none would win over
+          // a presentation attribute.
+          if (!s.filled) { s.maskPath.style.fill = '#fff'; s.filled = true; }
+        }
+        else if (drawn > s.cum) { const l = drawn - s.cum; s.maskPath.style.strokeDashoffset = s.len - l; cur = s; localLen = l; }
+        else { s.maskPath.style.strokeDashoffset = s.len; }
       }
       // Camera: a gentle push-in (Ken Burns) whose focus drifts from where the
       // drawing starts toward where it ends. Subtle on purpose (max ~11% zoom)

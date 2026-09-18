@@ -278,13 +278,18 @@ ${JSON.stringify(scenes, null, 2)}`,
 
     const outScenes = script.scenes.map((s) => {
       const hit = byId.get(s.sceneId);
-      const keyword = firstMeaningfulWord(s.audio.text, excluded);
+      // The script already says what to show: visual.action is a concrete
+      // present-tense description, visual.asset names the subject in 2-4 words.
+      // Both fall back ahead of the spoken line, which describes nothing
+      // visual — handing an image model a sentence of narration is how a scene
+      // ends up as generic symbols and drawn-in text.
+      const keyword = s.visual.asset?.trim() || firstMeaningfulWord(s.audio.text, excluded);
       return {
         sceneId: s.sceneId,
         cards: [{
           keyword,
           text: hit?.caption || s.audio.text.split(/\s+/).slice(0, 4).join(" "),
-          illustration: hit?.illustration || s.audio.text,
+          illustration: hit?.illustration || s.visual.action?.trim() || s.audio.text,
         }] as WhiteboardCard[],
       };
     });
