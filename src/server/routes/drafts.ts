@@ -285,7 +285,8 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         resolvedStyle,
         resolvedPlatform,
         researchResult.webContext,
-        resolvedDelivery
+        resolvedDelivery,
+        newDraftId
       );
       const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
 
