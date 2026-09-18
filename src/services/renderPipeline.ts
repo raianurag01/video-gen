@@ -68,6 +68,9 @@ function draftScenesToRendererScenes(scenes: any[], totalSeconds: number) {
       text: s.audio.text,
       visualCue: s.visual.action,
       durationEstimate,
+      // Held as silence after this scene's narration. The last scene has
+      // nothing to separate from, so it ends when the narration does.
+      pauseAfter: next ? (s.audio?.pauseAfter ?? 0) : 0,
       actionMarker,
       speakerId: s.speakerId,
       transitionIn: s.visual.transition,
