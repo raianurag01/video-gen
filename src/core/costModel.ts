@@ -131,7 +131,7 @@ export function estimateVideoCost(profile: VideoProfile, stack: StackChoice): Co
 
   // ── Agents
   const llmMap: Record<StackChoice["llm"], [string, string, string]> = {
-    "gemini-flash": ["gemini", "gemini-2.5-flash:input", "gemini-2.5-flash:output"],
+    "gemini-flash": ["gemini", "gemini-3.6-flash:input", "gemini-3.6-flash:output"],
     "grok-4.3": ["xai", "grok-4.3:input", "grok-4.3:output"],
     "grok-4.6": ["xai", "grok-4.6:input", "grok-4.6:output"],
   };
