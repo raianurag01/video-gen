@@ -327,6 +327,9 @@
           <!-- AV Script Workspace (hidden until draft returns) -->
           <div id="av-workspace" class="hidden fade-in">
 
+            <!-- Whether this draft's claims were checked against its sources. Render, export and publish refuse an unchecked one. -->
+            <p id="grounding-badge" class="hidden mb-4 text-xs"></p>
+
             <!-- Variant tab bar (underline style) -->
             <div class="flex gap-6 mb-5 border-b border-zinc-800">
               <button class="tab-btn active text-sm" data-variant="variant_1_suspense">Suspense (140 WPM)</button>
@@ -1058,9 +1061,21 @@
   const artstyleSelect = document.getElementById('artstyle-select');
   if (artstyleSelect) artstyleSelect.addEventListener('change', () => { vsConfig.artStyle = artstyleSelect.value; });
 
+  // Same rule as isGrounded() in src/pipeline/grounding.ts: drafts older than
+  // the flag count as grounded only if they carry a research pack.
+  function showGrounding(data) {
+    const badge = document.getElementById('grounding-badge');
+    const grounded = data.grounded ?? !!data.researchPack;
+    badge.textContent = grounded
+      ? '✓ Grounded: every claim was checked against the sources'
+      : '✗ Not grounded: claims not checked against the sources. Render, export and publish are blocked.';
+    badge.className = 'mb-4 text-xs ' + (grounded ? 'text-emerald-400' : 'text-amber-400');
+  }
+
   function applyDraftResponse(data) {
     draftData = data;
     draftId   = data.id;
+    showGrounding(data);
     localStorage.setItem('activeVideoJobId', draftId);
     avWorkspace.classList.remove('hidden');
     avWorkspace.classList.add('fade-in');
@@ -1180,6 +1195,7 @@
 
       draftData = data;
       draftId   = data.id;
+      showGrounding(data);
 
       avWorkspace.classList.remove('hidden');
       avWorkspace.classList.add('fade-in');

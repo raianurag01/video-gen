@@ -12,7 +12,7 @@ import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform } from "../../pipeline/platformSpec";
-import { collectSources, publishBlockReason } from "../../pipeline/grounding";
+import { collectSources, assertPublishable } from "../../pipeline/grounding";
 import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
@@ -422,11 +422,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const blocked = publishBlockReason(draft);
-      if (blocked) {
-        res.status(409).json({ error: "draft is not grounded", detail: blocked });
-        return;
-      }
+      assertPublishable(draft);
 
       const resolvedPlatform = resolvePublishPlatform(platform);
       const researchSnippet = draft.researchPack?.scriptBrief;

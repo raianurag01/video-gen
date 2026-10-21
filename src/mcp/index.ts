@@ -1,5 +1,6 @@
 import * as readline from "readline";
 import { buildCatalogue, describeTool, auditCatalogue, type McpTool } from "./schemaBudget";
+import { assertPublishable } from "../pipeline/grounding";
 
 // Redirect console.log → console.error so nothing corrupts the stdout JSON-RPC stream.
 console.log = console.error.bind(console);
@@ -177,6 +178,8 @@ export function startMcpServer(): void {
       return { styleType: a.styleType, status: conf.status, plan: planResp.plan };
     },
     async video_gen_render(a) {
+      // The server refuses too; checking here gives the agent the reason before it polls.
+      assertPublishable(await api(`/api/jobs/draft/${String(a.draftId)}`, "GET"));
       return api("/api/jobs/render-video", "POST", { draftId: a.draftId });
     },
     async video_gen_render_status(a) {

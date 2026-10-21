@@ -8,6 +8,7 @@ import { AssetMatcherAgent } from "../../agents/assetMatcher";
 import { trimTrailingSilence } from "../../services/audioMaster";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
+import { assertPublishable } from "../../pipeline/grounding";
 import {
   getStyleSpec,
   assertNarratorModeMatches,
@@ -68,6 +69,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         res.status(409).json({ error: `renderStatus is '${draft.renderStatus}', must be 'ready_to_render'` });
         return;
       }
+      assertPublishable(draft);
 
       const styleType = draft.visualConfig.styleType;
       const spec = getStyleSpec(styleType);
@@ -151,6 +153,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         res.status(409).json({ error: "a render is already in flight for this draft" });
         return;
       }
+      assertPublishable(draft);
 
       deps.draftsDb.updateDraft(draftId, { renderStatus: "rendering", renderError: null });
       runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
@@ -179,6 +182,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const draftId = String(req.params.draftId);
       const draft = deps.draftsDb.getDraft(draftId);
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      assertPublishable(draft);
 
       const master = path.resolve(deps.outputBase, draftId, "final_render.mp4");
       if (!fs.existsSync(master)) {
@@ -231,6 +235,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
 
       const draft = deps.draftsDb.getDraft(draftId);
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      assertPublishable(draft);
 
       const { targetSceneId, updatedScript } = await deps.scriptwriter.interpretTimelinePatch(draft, chatCommand);
 

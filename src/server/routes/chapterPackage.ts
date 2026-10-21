@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import { DraftsDB, getActiveVariant } from "../../pipeline/db";
+import { assertPublishable } from "../../pipeline/grounding";
 import { buildCaptionCues, toVtt, type CaptionCue } from "../../pipeline/chapterCaptions";
 import { TranscriptSchema, type Transcript } from "../../pipeline/transcript";
 import { transcribeMedia } from "../../services/transcribe";
@@ -75,6 +76,7 @@ export function createChapterPackageRoutes(deps: RouteDependencies): Router {
         res.status(404).json({ error: "draft not found" });
         return;
       }
+      assertPublishable(draft);
       const outputDir = path.resolve(deps.outputBase, draftId);
       const videoFile = path.join(outputDir, "final_render.mp4");
       if (draft.renderStatus !== "done" || !fs.existsSync(videoFile)) {

@@ -22,6 +22,25 @@ export function publishBlockReason(draft: GroundingState): string | null {
     : "This draft was not written from verified research, so its claims were never checked against the source. Regenerate it with research before publishing.";
 }
 
+/** Refusal from assertPublishable. `statusCode` makes the error handler answer 409. */
+export class NotGroundedError extends Error {
+  readonly statusCode = 409;
+  constructor(reason: string) {
+    super(`Draft is not grounded: ${reason}`);
+    this.name = "NotGroundedError";
+  }
+}
+
+/**
+ * The one gate on every path that turns a draft into a video or a listing:
+ * render, timeline render, scene patch, export, chapter package, MCP render
+ * and publish. Throws NotGroundedError when nothing has checked the claims.
+ */
+export function assertPublishable(draft: GroundingState): void {
+  const blocked = publishBlockReason(draft);
+  if (blocked) throw new NotGroundedError(blocked);
+}
+
 // Web citations go into a public description, so only real http(s) URLs pass.
 export function collectSources(webContext: WebContext | null | undefined): string[] {
   const seen = new Set<string>();

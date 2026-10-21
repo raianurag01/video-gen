@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isGrounded, publishBlockReason, collectSources } from "../pipeline/grounding";
+import { isGrounded, publishBlockReason, collectSources, assertPublishable, NotGroundedError } from "../pipeline/grounding";
 import { attachSources, type PublishMetadata } from "../agents/publisher";
 import { DraftsDB } from "../pipeline/db";
 
@@ -90,4 +90,11 @@ test("grounding", async (t) => {
     assert.equal(updated.grounded, true);
     assert.deepEqual(updated.sources, []);
   });
+});
+
+test("assertPublishable refuses an ungrounded draft with a 409", () => {
+  assert.doesNotThrow(() => assertPublishable({ grounded: true }));
+  assert.throws(() => assertPublishable({ grounded: false }), (err: NotGroundedError) =>
+    err instanceof NotGroundedError && err.statusCode === 409 && /not grounded/.test(err.message));
+  assert.throws(() => assertPublishable({}), NotGroundedError, "a legacy draft with no research pack is ungrounded");
 });
