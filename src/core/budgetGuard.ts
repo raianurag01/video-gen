@@ -1,5 +1,6 @@
 import { logger } from "./logger";
-import { USD_TO_INR_RATE } from "./pricingCatalog";
+import { USD_TO_INR_RATE, pricingCatalog } from "./pricingCatalog";
+import { getModelName } from "./gemini";
 import { db } from "./sqlite";
 import { currentSpendScope } from "./spendScope";
 import { financialLedger, type AgentCategory, type FinancialTransactionInput } from "./financialLedger";
@@ -244,22 +245,39 @@ export function recordChatUsage(
   }
 }
 
-/** Rough pre-flight cost estimates, in USD. Deliberately pessimistic. */
+/** Today's catalog price for one unit; an unpriced key gets the catalog's own fallback. */
+function unitUsd(provider: string, modelOrAction: string): number {
+  return pricingCatalog.getRate(provider, modelOrAction)?.pricePerUnitUsd
+    ?? pricingCatalog.calculateCost(provider, modelOrAction, 1).costUsd;
+}
+
+/** The default Gemini model's token price, so estimates move when the model or its price does. */
+const llmTokenUsd = (kind: "input" | "output") => unitUsd("gemini", `${getModelName()}:${kind}`);
+
+/** Gemini bills an image as a flat 258 input tokens at any resolution (measured against the API). */
+const IMAGE_TOKENS = 258;
+
+/**
+ * Pre-flight cost estimates, in USD, from the price catalog (pricingCatalog.ts)
+ * rather than hand-set rates, which went stale when the default model changed.
+ * Token counts that are unknown before the call (reply length, prompt overhead)
+ * are pessimistic allowances.
+ */
 export const ESTIMATE = {
-  /** ElevenLabs TTS, ~$0.30 per 1k characters on the creator tier. */
-  tts: (chars: number) => Math.max(0.002, (chars / 1000) * 0.3),
+  /** ElevenLabs TTS, per character. */
+  tts: (chars: number) => Math.max(0.002, chars * unitUsd("elevenlabs", "tts")),
   /** ElevenLabs Music, billed per request. */
-  music: () => 0.15,
+  music: () => unitUsd("elevenlabs", "music"),
   /** Gemini image generation, per image. */
-  image: (n = 1) => 0.04 * n,
-  /** Gemini vision, per frame examined. */
-  vision: (frames: number) => 0.002 * frames,
+  image: (n = 1) => n * unitUsd("gemini", "gemini-2.5-flash-image"),
+  /** Gemini vision, per frame examined: the image, a share of the prompt, and its notes on it. */
+  vision: (frames: number) => frames * ((IMAGE_TOKENS + 500) * llmTokenUsd("input") + 300 * llmTokenUsd("output")),
   /**
-   * Ranking stock candidates visually: one call per candidate, and an image is
-   * a flat 258 tokens at any resolution (measured against the API, not assumed).
-   * At Flash's $0.30/M that is ~$0.00008 per photo before the text prompt.
+   * Ranking stock candidates visually: one call per candidate, each the image
+   * plus a ~1,500-token judging prompt and a three-line reply.
    */
-  rankPhotos: (candidates: number) => 0.0002 * candidates,
+  rankPhotos: (candidates: number) =>
+    candidates * ((IMAGE_TOKENS + 1500) * llmTokenUsd("input") + 100 * llmTokenUsd("output")),
   /**
    * HeyGen avatar render, billed per second of finished video.
    *
@@ -267,14 +285,14 @@ export const ESTIMATE = {
    * 30-second presenter video is $3.00, roughly Rs 264 — about six times the
    * whole-video budget every other style is held to. It ran ungated.
    */
-  heygen: (seconds: number) => 0.10 * Math.max(1, seconds),
+  heygen: (seconds: number) => Math.max(1, seconds) * unitUsd("heygen", "avatar_render"),
   /**
-   * One LLM call: the prompt at a pessimistic $3/M tokens, plus a flat
+   * One LLM call: the prompt at ~4 characters per token, plus a 4,000-token
    * allowance for the reply, whose length is unknown until it arrives.
    */
-  llm: (promptChars: number) => (promptChars / 4) * 3e-6 + 0.01,
-  /** xAI Imagine video, billed per second; $0.08/s is the 1.5 model's rate. */
-  xaiVideo: (seconds: number) => 0.08 * Math.max(1, seconds),
-  /** Speech-to-text, per minute of audio. */
-  transcribe: (seconds: number) => (seconds / 60) * 0.006,
+  llm: (promptChars: number) => (promptChars / 4) * llmTokenUsd("input") + 4000 * llmTokenUsd("output"),
+  /** xAI Imagine video, billed per second, at the 1.5 model's rate. */
+  xaiVideo: (seconds: number) => Math.max(1, seconds) * unitUsd("xai", "grok-imagine-video-1.5"),
+  /** Speech-to-text, per second of audio, at the dearer of the two providers. */
+  transcribe: (seconds: number) => seconds * Math.max(unitUsd("xai", "stt"), unitUsd("elevenlabs", "stt")),
 } as const;

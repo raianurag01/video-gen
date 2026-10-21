@@ -9,6 +9,10 @@ import {
   USD_TO_INR_RATE,
   type StackChoice,
 } from "../core/costModel";
+import { getModelName } from "../core/gemini";
+import { pricingCatalog } from "../core/pricingCatalog";
+import { ESTIMATE } from "../core/budgetGuard";
+import { financialLedger } from "../core/financialLedger";
 
 const base: StackChoice = { tts: "elevenlabs", llm: "gemini-flash", broll: "none", images: "firefly", stt: "none" };
 
@@ -39,12 +43,16 @@ test("unit prices", async (t) => {
     assert.ok(xai * 9 < eleven, `expected ~10x gap, got ${eleven} vs ${xai}`);
   });
 
-  await t.test("Grok text is far dearer than Gemini Flash", () => {
-    // The point of pinning this: it stops anyone "consolidating on Grok"
-    // without noticing the agents get ~16x more expensive.
-    const gemini = unitPriceInr("gemini", "gemini-2.5-flash:input", 1_000_000);
-    const grok = unitPriceInr("xai", "grok-4.3:input", 1_000_000);
-    assert.ok(grok > gemini * 10, `Grok ${grok} vs Gemini ${gemini}`);
+  await t.test("Grok 4.3 text costs about the same as the default Gemini model", () => {
+    // This used to pin Grok at ~16x Gemini, which was true of the retired
+    // 2.5 Flash rate. Against the default model the gap is gone (Grok is dearer
+    // in, cheaper out), so the comparison is pinned as it now stands: a catalog
+    // change that reopens a big gap should make someone look again.
+    for (const kind of ["input", "output"]) {
+      const gemini = unitPriceInr("gemini", `${getModelName()}:${kind}`, 1_000_000);
+      const grok = unitPriceInr("xai", `grok-4.3:${kind}`, 1_000_000);
+      assert.ok(grok < gemini * 2 && gemini < grok * 2, `${kind}: Grok ${grok} vs Gemini ${gemini}`);
+    }
   });
 
   await t.test("STT is priced per second, so short clips cost almost nothing", () => {
@@ -106,5 +114,43 @@ test("stack comparison", async (t) => {
       { label: "grok", stack: { ...base, tts: "xai", broll: "xai-video", llm: "grok-4.6" } },
     ]);
     assert.ok(grok.perVideoInr > gem.perVideoInr);
+  });
+});
+
+test("estimates come from the catalog, at the default model's rate", async (t) => {
+  const model = getModelName();
+  const input = pricingCatalog.getRate("gemini", `${model}:input`);
+  const output = pricingCatalog.getRate("gemini", `${model}:output`);
+
+  await t.test("the default model is priced in the catalog", () => {
+    assert.ok(input && output, `no catalog rate for the default model ${model}`);
+  });
+
+  await t.test("an LLM estimate is the prompt plus a reply allowance at that rate", () => {
+    const expected = (40_000 / 4) * input!.pricePerUnitUsd + 4000 * output!.pricePerUnitUsd;
+    assert.ok(Math.abs(ESTIMATE.llm(40_000) - expected) < 1e-12);
+  });
+
+  await t.test("TTS is estimated at the rate the ledger books", () => {
+    const rate = pricingCatalog.getRate("elevenlabs", "tts")!.pricePerUnitUsd;
+    assert.ok(Math.abs(ESTIMATE.tts(10_000) - 10_000 * rate) < 1e-12);
+  });
+});
+
+test("a promotional rate falls back to list price after its validUntil date", async (t) => {
+  const key = "gemini-3.6-flash:output";
+  await t.test("on the last promotional day, the promo price applies", () => {
+    const rate = pricingCatalog.getRate("gemini", key, new Date("2026-12-31T23:59:59Z"))!;
+    assert.strictEqual(rate.pricePerUnitUsd, 3.75 / 1_000_000);
+  });
+
+  await t.test("with the clock at 2027-01-02, the ledger books the list price", (st) => {
+    st.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-02T09:00:00Z") });
+    const row = financialLedger.record({
+      agentName: "scriptWriter", provider: "gemini", action: "llm_generate",
+      modelOrAction: key, unitsUsed: 1_000_000, unitType: "output_tokens",
+    });
+    assert.strictEqual(row.unitPriceUsd, 7.50 / 1_000_000);
+    assert.ok(Math.abs(row.totalCostUsd - 7.50) < 1e-9);
   });
 });

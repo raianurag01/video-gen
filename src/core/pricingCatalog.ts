@@ -7,6 +7,12 @@ export interface ProviderRateConfig {
   pricePerUnitUsd: number;        // e.g. 0.000000075 for per-input-token ($0.075 / 1M)
   displayName?: string;
   notes?: string;
+  /**
+   * Last day (UTC, YYYY-MM-DD) that pricePerUnitUsd applies, for a promotional
+   * price. After it, the rate is listPricePerUnitUsd.
+   */
+  validUntil?: string;
+  listPricePerUnitUsd?: number;
 }
 
 // Standard Default Pricing Rates
@@ -20,8 +26,8 @@ const DEFAULT_RATES: ProviderRateConfig[] = [
   { provider: "gemini", modelOrAction: "gemini-3.5-flash:input", unitType: "input_tokens", pricePerUnitUsd: 1.50 / 1_000_000, displayName: "Gemini 3.5 Flash (Input)" },
   { provider: "gemini", modelOrAction: "gemini-3.5-flash:output", unitType: "output_tokens", pricePerUnitUsd: 9.00 / 1_000_000, displayName: "Gemini 3.5 Flash (Output)" },
   // Promotional price until 2026-12-31; list price from 2027-01-01 is $1.50 in / $7.50 out.
-  { provider: "gemini", modelOrAction: "gemini-3.6-flash:input", unitType: "input_tokens", pricePerUnitUsd: 0.75 / 1_000_000, displayName: "Gemini 3.6 Flash (Input)" },
-  { provider: "gemini", modelOrAction: "gemini-3.6-flash:output", unitType: "output_tokens", pricePerUnitUsd: 3.75 / 1_000_000, displayName: "Gemini 3.6 Flash (Output)" },
+  { provider: "gemini", modelOrAction: "gemini-3.6-flash:input", unitType: "input_tokens", pricePerUnitUsd: 0.75 / 1_000_000, validUntil: "2026-12-31", listPricePerUnitUsd: 1.50 / 1_000_000, displayName: "Gemini 3.6 Flash (Input)" },
+  { provider: "gemini", modelOrAction: "gemini-3.6-flash:output", unitType: "output_tokens", pricePerUnitUsd: 3.75 / 1_000_000, validUntil: "2026-12-31", listPricePerUnitUsd: 7.50 / 1_000_000, displayName: "Gemini 3.6 Flash (Output)" },
   { provider: "gemini", modelOrAction: "gemini-2.5-flash-image", unitType: "images", pricePerUnitUsd: 0.03, displayName: "Gemini Image Generation" },
 
   // ElevenLabs
@@ -118,9 +124,16 @@ export class PricingCatalogManager {
   /**
    * Lookup rate for a given provider + model/action. Returns null if unregistered.
    */
-  public getRate(provider: string, modelOrAction: string): ProviderRateConfig | null {
+  public getRate(provider: string, modelOrAction: string, at: Date = new Date()): ProviderRateConfig | null {
     const key = this.makeKey(provider, modelOrAction);
-    return this.rates.get(key) ?? null;
+    const rate = this.rates.get(key);
+    if (!rate) return null;
+    // A promotion that has ended bills at list price. The end date is inclusive.
+    if (rate.validUntil && rate.listPricePerUnitUsd !== undefined
+        && at.getTime() >= Date.parse(`${rate.validUntil}T00:00:00Z`) + 24 * 60 * 60 * 1000) {
+      return { ...rate, pricePerUnitUsd: rate.listPricePerUnitUsd, validUntil: undefined };
+    }
+    return rate;
   }
 
   /**
