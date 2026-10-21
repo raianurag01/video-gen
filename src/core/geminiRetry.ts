@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getGeminiClient, getModelName } from "./gemini";
 import { logger } from "./logger";
-import { checkSpend, ESTIMATE } from "./budgetGuard";
+import { checkSpend, ESTIMATE, billedOutputTokens } from "./budgetGuard";
 import { zodToGemini } from "./zodToGemini";
 
 /**
@@ -85,6 +85,7 @@ export async function callGemini<T>(
           model: modelName,
           promptTokens: usage.promptTokenCount,
           candidateTokens: usage.candidatesTokenCount,
+          thoughtsTokens: usage.thoughtsTokenCount,
           totalTokens: usage.totalTokenCount,
         }, "Gemini token usage");
 
@@ -102,14 +103,15 @@ export async function callGemini<T>(
               isRepair: attempt > 0,
             });
           }
-          if (usage.candidatesTokenCount > 0) {
+          const outputTokens = billedOutputTokens(usage);
+          if (outputTokens > 0) {
             financialLedger.record({
               draftId: config.draftId,
               agentName: config.agentName || 'system',
               provider: 'gemini',
               action: config.action || 'llm_generate',
               modelOrAction: `${modelName}:output`,
-              unitsUsed: usage.candidatesTokenCount,
+              unitsUsed: outputTokens,
               unitType: 'output_tokens',
               isRepair: attempt > 0,
             });

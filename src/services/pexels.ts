@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 import { probeMedia } from "./mediaProbe";
-import { spend, checkSpend, recordGeminiUsage, ESTIMATE, type MeterRow } from "../core/budgetGuard";
+import { spend, checkSpend, recordGeminiUsage, billedOutputTokens, ESTIMATE, type MeterRow, type GeminiUsage } from "../core/budgetGuard";
 import { getModelName } from "../core/gemini";
 import { logger } from "../core/logger";
 
@@ -365,14 +365,13 @@ VERDICT: <ACCEPT or REJECT>`,
   return { accepted: /VERDICT:\s*ACCEPT/i.test(response.text ?? ""), usage: response.usageMetadata };
 }
 
-type GeminiUsage = { promptTokenCount?: number; candidatesTokenCount?: number };
 type PhotoVerdict = { accepted: boolean; usage?: GeminiUsage };
 
 /** Ledger rows for the summed token usage of several judgePhoto calls. */
 function judgeRows(verdicts: PhotoVerdict[]): MeterRow[] {
-  const sum = (k: keyof GeminiUsage) => verdicts.reduce((n, v) => n + (v.usage?.[k] ?? 0), 0);
   const rows: MeterRow[] = [];
-  const input = sum("promptTokenCount"), output = sum("candidatesTokenCount");
+  const input = verdicts.reduce((n, v) => n + (v.usage?.promptTokenCount ?? 0), 0);
+  const output = verdicts.reduce((n, v) => n + billedOutputTokens(v.usage), 0);
   const base = { agentName: "videoRenderer", provider: "gemini", action: "pexels.rankPhotos" } as const;
   if (input) rows.push({ ...base, modelOrAction: `${getModelName()}:input`, unitsUsed: input, unitType: "input_tokens" });
   if (output) rows.push({ ...base, modelOrAction: `${getModelName()}:output`, unitsUsed: output, unitType: "output_tokens" });

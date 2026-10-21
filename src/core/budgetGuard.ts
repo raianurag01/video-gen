@@ -197,10 +197,26 @@ export function topicRunCapUsd(): number {
   return capUsd("FINANCIAL_MAX_TOPIC_RUN_COST", "8.00");
 }
 
+/** The token counts a Gemini response reports (`usageMetadata`). */
+export interface GeminiUsage {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+}
+
+/**
+ * Output tokens Gemini bills: the visible reply plus the model's thinking.
+ * The default model thinks by default, and its thoughts are billed at the
+ * output rate; a one-word answer measured 1 reply token and 187 thought tokens.
+ */
+export function billedOutputTokens(usage: GeminiUsage | undefined): number {
+  return (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0);
+}
+
 /** Records the token usage a Gemini response reports (`usageMetadata`). */
 export function recordGeminiUsage(
   model: string,
-  usage: { promptTokenCount?: number; candidatesTokenCount?: number } | undefined,
+  usage: GeminiUsage | undefined,
   agentName: AgentCategory,
   action: string,
   draftId?: string
@@ -208,7 +224,7 @@ export function recordGeminiUsage(
   if (!usage) return;
   const rows: Array<[number | undefined, "input" | "output"]> = [
     [usage.promptTokenCount, "input"],
-    [usage.candidatesTokenCount, "output"],
+    [billedOutputTokens(usage), "output"],
   ];
   for (const [units, kind] of rows) {
     if (!units) continue;
@@ -293,6 +309,8 @@ export const ESTIMATE = {
   llm: (promptChars: number) => (promptChars / 4) * llmTokenUsd("input") + 4000 * llmTokenUsd("output"),
   /** xAI Imagine video, billed per second, at the 1.5 model's rate. */
   xaiVideo: (seconds: number) => Math.max(1, seconds) * unitUsd("xai", "grok-imagine-video-1.5"),
+  /** Google Search grounding, billed per grounded request on top of its tokens. */
+  search: () => unitUsd("gemini", "google_search_grounding"),
   /** Speech-to-text, per second of audio, at the dearer of the two providers. */
   transcribe: (seconds: number) => seconds * Math.max(unitUsd("xai", "stt"), unitUsd("elevenlabs", "stt")),
 } as const;

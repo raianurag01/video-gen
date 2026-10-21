@@ -28,6 +28,8 @@ const DEFAULT_RATES: ProviderRateConfig[] = [
   // Promotional price until 2026-12-31; list price from 2027-01-01 is $1.50 in / $7.50 out.
   { provider: "gemini", modelOrAction: "gemini-3.6-flash:input", unitType: "input_tokens", pricePerUnitUsd: 0.75 / 1_000_000, validUntil: "2026-12-31", listPricePerUnitUsd: 1.50 / 1_000_000, displayName: "Gemini 3.6 Flash (Input)" },
   { provider: "gemini", modelOrAction: "gemini-3.6-flash:output", unitType: "output_tokens", pricePerUnitUsd: 3.75 / 1_000_000, validUntil: "2026-12-31", listPricePerUnitUsd: 7.50 / 1_000_000, displayName: "Gemini 3.6 Flash (Output)" },
+  // Grounding with Google Search: $35 per 1,000 grounded requests, on top of tokens.
+  { provider: "gemini", modelOrAction: "google_search_grounding", unitType: "requests", pricePerUnitUsd: 35 / 1_000, displayName: "Gemini Grounding with Google Search" },
   { provider: "gemini", modelOrAction: "gemini-2.5-flash-image", unitType: "images", pricePerUnitUsd: 0.03, displayName: "Gemini Image Generation" },
 
   // ElevenLabs
