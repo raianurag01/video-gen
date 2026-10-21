@@ -4,11 +4,21 @@ import { db } from "./sqlite";
 import { currentSpendScope } from "./spendScope";
 import { financialLedger, type AgentCategory } from "./financialLedger";
 
-/** A cap from env, in rupees if the _INR variable is set, else dollars. */
-function capUsd(name: string, fallbackUsd: string): number {
+/**
+ * A cap from env, in rupees if the _INR variable is set, else dollars.
+ * A cap that isn't a plain non-negative number ("$5", "1,50", "-1") is refused:
+ * parseFloat would turn it into NaN, and every comparison with NaN is false, so
+ * the cap would silently stop capping.
+ */
+export function capUsd(name: string, fallbackUsd: string): number {
   const inr = process.env[`${name}_INR`];
-  if (inr) return parseFloat(inr) / USD_TO_INR_RATE;
-  return parseFloat(process.env[`${name}_USD`] ?? fallbackUsd);
+  const varName = inr ? `${name}_INR` : `${name}_USD`;
+  const raw = (inr || process.env[`${name}_USD`] || fallbackUsd).trim();
+  const value = Number(raw);
+  if (raw === "" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${varName} must be a plain non-negative number (e.g. 1.50), got "${raw}"`);
+  }
+  return inr ? value / USD_TO_INR_RATE : value;
 }
 
 export interface BudgetStatus {

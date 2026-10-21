@@ -268,18 +268,16 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
 
                 fs.writeFileSync(scenePath, Buffer.from(result.audioBase64, "base64"));
 
-                try {
-                  const { financialLedger } = require("../../core/financialLedger");
-                  financialLedger.record({
-                    draftId,
-                    agentName: "voice",
-                    provider: "elevenlabs",
-                    action: "tts_convert",
-                    modelOrAction: "tts",
-                    unitsUsed: scene.audio.text ? scene.audio.text.length : 0,
-                    unitType: "characters",
-                  });
-                } catch {}
+                const { financialLedger } = require("../../core/financialLedger");
+                financialLedger.record({
+                  draftId,
+                  agentName: "voice",
+                  provider: "elevenlabs",
+                  action: "tts_convert",
+                  modelOrAction: "tts",
+                  unitsUsed: scene.audio.text ? scene.audio.text.length : 0,
+                  unitType: "characters",
+                });
 
                 if (result.alignment) {
                   const timestampPath = scenePath.replace(/\.mp3$/, ".timestamps.json");

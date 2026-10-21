@@ -88,7 +88,7 @@ export async function callGemini<T>(
           totalTokens: usage.totalTokenCount,
         }, "Gemini token usage");
 
-        try {
+        {
           const { financialLedger } = require("./financialLedger");
           if (usage.promptTokenCount > 0) {
             financialLedger.record({
@@ -114,8 +114,6 @@ export async function callGemini<T>(
               isRepair: attempt > 0,
             });
           }
-        } catch {
-          // Non-blocking financial logging error safeguard
         }
       }
 
@@ -154,6 +152,8 @@ export async function callGemini<T>(
       return parsed as T;
     } catch (err) {
       lastError = err as Error;
+      // An unrecorded call must not be retried (that would re-bill, unmetered).
+      if (lastError.name === "LedgerWriteError") throw lastError;
       const msg = lastError.message ?? "";
 
       // Abort timeout

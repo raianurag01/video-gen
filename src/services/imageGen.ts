@@ -75,18 +75,16 @@ export async function generateLineArt(
         if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
         fs.writeFileSync(cacheFile, Buffer.from(data, "base64"));
 
-        try {
-          const { financialLedger } = require("../core/financialLedger");
-          financialLedger.record({
-            draftId: opts?.draftId,
-            agentName: "styleDirector",
-            provider: "gemini",
-            action: "generate_line_art",
-            modelOrAction: "gemini-2.5-flash-image",
-            unitsUsed: 1,
-            unitType: "images",
-          });
-        } catch {}
+        const { financialLedger } = require("../core/financialLedger");
+        financialLedger.record({
+          draftId: opts?.draftId,
+          agentName: "styleDirector",
+          provider: "gemini",
+          action: "generate_line_art",
+          modelOrAction: "gemini-2.5-flash-image",
+          unitsUsed: 1,
+          unitType: "images",
+        });
 
         return cacheFile;
       }
