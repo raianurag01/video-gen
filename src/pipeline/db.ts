@@ -117,6 +117,8 @@ export interface ScriptDraft {
    * text. Absent on older drafts (see isGrounded in grounding.ts).
    */
   grounded?: boolean;
+  /** Why `grounded` last changed: an edit that cleared it, or the re-check that restored it. */
+  groundingNote?: string | null;
   /** Web source URLs the research cited, for the published description. */
   sources?: string[];
   /**

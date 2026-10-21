@@ -12,7 +12,8 @@ import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform } from "../../pipeline/platformSpec";
-import { collectSources, assertPublishable } from "../../pipeline/grounding";
+import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck } from "../../pipeline/grounding";
+import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
@@ -212,13 +213,14 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const revised = await deps.scriptwriter.reviseScript(currentScript, feedbackText, activeTab, draft.visualConfig.styleType, draft.id);
 
       const updatedVariants = { ...draft.variants, [activeTab]: revised };
-      const updated = deps.draftsDb.updateDraft(draftId, { variants: updatedVariants });
+      const grounding = clearedByEdit(`Script "${activeTab}" revised by AI ("${feedbackText.slice(0, 80)}")`);
+      const updated = deps.draftsDb.updateDraft(draftId, { variants: updatedVariants, ...grounding });
       if (!updated) {
         res.status(500).json({ error: "failed to persist revised draft" });
         return;
       }
 
-      res.json({ draftId, variantId: activeTab, script: revised });
+      res.json({ draftId, variantId: activeTab, script: revised, ...grounding });
 
       void distillAndStore({
         source: "revise-script",
@@ -393,6 +395,30 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       };
       deps.draftsDb.saveDraft(draft);
       res.json(draft);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/recheck-grounding — check edited narration against the verified
+  // research pack. Passing restores `grounded`; failing lists what isn't supported.
+  router.post("/jobs/recheck-grounding", validate(Bodies.draftOnly), async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { draftId } = req.body as { draftId?: string };
+      if (!draftId) { res.status(400).json({ error: "draftId is required" }); return; }
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      if (!draft.researchPack) {
+        res.status(409).json({ error: "This draft has no verified research to check against. Regenerate it with research." });
+        return;
+      }
+
+      const check = await checkScriptsAgainstPack(draft.researchPack, draft.variants, draftId);
+      const grounding = check.ok
+        ? restoredByRecheck()
+        : { grounded: false, groundingNote: `Re-check found ${check.unsupported.length} sentence(s) the sources don't support.` };
+      deps.draftsDb.updateDraft(draftId, grounding);
+      res.json({ draftId, ...grounding, unsupported: check.unsupported });
     } catch (err) {
       next(err);
     }

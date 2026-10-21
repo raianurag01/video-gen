@@ -41,6 +41,16 @@ export const SCRIPT = {
   ],
 };
 
+/** A verified research pack, as far as the routes look at one. */
+export const PACK = {
+  topic: "Boiling point",
+  claims: [
+    { claimId: "c1", text: "Water boils at 100 °C at sea level.", support: "direct" },
+    { claimId: "c2", text: "Water boils at a lower temperature at altitude.", support: "direct" },
+  ],
+  doNotClaim: [],
+} as any;
+
 /** Saves a one-variant draft and returns its id. */
 export function seedDraft(dbx: DraftsDB, fields: Record<string, unknown> = {}): string {
   const id = `route-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -50,7 +60,7 @@ export function seedDraft(dbx: DraftsDB, fields: Record<string, unknown> = {}): 
     topic: "Boiling point",
     variants: { v1: structuredClone(SCRIPT) as any },
     activeVariantId: "v1",
-    researchPack: null,
+    researchPack: PACK,
     grounded: true,
     ...fields,
   } as any);

@@ -328,7 +328,10 @@
           <div id="av-workspace" class="hidden fade-in">
 
             <!-- Whether this draft's claims were checked against its sources. Render, export and publish refuse an unchecked one. -->
-            <p id="grounding-badge" class="hidden mb-4 text-xs"></p>
+            <div class="mb-4 flex items-start gap-3">
+              <p id="grounding-badge" class="hidden text-xs whitespace-pre-line"></p>
+              <button id="recheck-btn" class="hidden shrink-0 text-xs underline text-zinc-300 hover:text-white">Re-check against sources</button>
+            </div>
 
             <!-- Variant tab bar (underline style) -->
             <div class="flex gap-6 mb-5 border-b border-zinc-800">
@@ -1063,14 +1066,46 @@
 
   // Same rule as isGrounded() in src/pipeline/grounding.ts: drafts older than
   // the flag count as grounded only if they carry a research pack.
-  function showGrounding(data) {
+  function showGrounding(data, unsupported) {
     const badge = document.getElementById('grounding-badge');
+    const recheckBtn = document.getElementById('recheck-btn');
     const grounded = data.grounded ?? !!data.researchPack;
-    badge.textContent = grounded
+    let text = grounded
       ? '✓ Grounded: every claim was checked against the sources'
       : '✗ Not grounded: claims not checked against the sources. Render, export and publish are blocked.';
-    badge.className = 'mb-4 text-xs ' + (grounded ? 'text-emerald-400' : 'text-amber-400');
+    if (!grounded && data.groundingNote) text += '
+' + data.groundingNote;
+    for (const u of unsupported || []) text += `
+• Scene ${u.sceneId}: "${u.sentence}" (${u.why})`;
+    badge.textContent = text;
+    badge.className = 'text-xs whitespace-pre-line ' + (grounded ? 'text-emerald-400' : 'text-amber-400');
+    // Only an edited draft with verified research can be re-checked; one that
+    // never had research has to be regenerated with it.
+    recheckBtn.classList.toggle('hidden', grounded || !data.researchPack);
   }
+
+  document.getElementById('recheck-btn').addEventListener('click', async (e) => {
+    if (!draftId) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    try {
+      const res = await fetch('/api/jobs/recheck-grounding', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      draftData.grounded = data.grounded;
+      draftData.groundingNote = data.groundingNote;
+      showGrounding(draftData, data.unsupported);
+    } catch (err) {
+      document.getElementById('grounding-badge').textContent = 'Re-check failed: ' + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Re-check against sources';
+    }
+  });
 
   function applyDraftResponse(data) {
     draftData = data;
@@ -1275,6 +1310,9 @@
 
       // Merge revised script into local draftData and re-render
       draftData.variants[activeVariant] = data.script;
+      draftData.grounded = data.grounded;
+      draftData.groundingNote = data.groundingNote;
+      showGrounding(draftData);
       thinking.textContent = `✓ Script revised (${data.script.meta.wordCount} words, ${data.script.meta.totalSeconds}s)`;
       thinking.className = 'text-emerald-400';
       renderMeta(data.script);

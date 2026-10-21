@@ -11,6 +11,7 @@ import * as audioMaster from "../services/audioMaster";
 import * as narrationPolish from "../services/narrationPolish";
 import * as xai from "../services/xai";
 import { transcribeMedia } from "../services/transcribe";
+import * as groundingCheck from "../pipeline/groundingCheck";
 import { serve, post, stub, seedDraft, SCRIPT } from "./routeHarness";
 
 const fakeTts = () => ({
@@ -21,6 +22,7 @@ test("a patch-timeline TTS call adds exactly one ledger row", async (t) => {
   stub(t, elevenlabs, "getElevenLabsClient", fakeTts);
   stub(t, audioMaster, "trimTrailingSilence", async () => {});
   stub(t, narrationPolish, "polishNarrationClip", async () => ({}) as any);
+  stub(t, groundingCheck, "checkScriptsAgainstPack", async () => ({ ok: true, unsupported: [] }));
   const dbx = new DraftsDB();
   const id = seedDraft(dbx);
   const patched = structuredClone(SCRIPT);

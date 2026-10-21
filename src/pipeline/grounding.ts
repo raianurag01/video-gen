@@ -7,6 +7,7 @@ import type { WebContext } from "../agents/researcher/schemas";
 
 export interface GroundingState {
   grounded?: boolean;
+  groundingNote?: string | null;
   researchPack?: unknown;
 }
 
@@ -17,9 +18,21 @@ export function isGrounded(draft: GroundingState): boolean {
 }
 
 export function publishBlockReason(draft: GroundingState): string | null {
-  return isGrounded(draft)
-    ? null
-    : "This draft was not written from verified research, so its claims were never checked against the source. Regenerate it with research before publishing.";
+  if (isGrounded(draft)) return null;
+  if (draft.groundingNote && draft.researchPack) {
+    return `${draft.groundingNote} Re-check it against the sources before rendering, exporting or publishing.`;
+  }
+  return "This draft was not written from verified research, so its claims were never checked against the source. Regenerate it with research before publishing.";
+}
+
+/** The fields to write when a script's wording changes: it is unchecked until re-checked. */
+export function clearedByEdit(what: string): { grounded: false; groundingNote: string } {
+  return { grounded: false, groundingNote: `${what} on ${new Date().toISOString()}; not yet re-checked against the sources.` };
+}
+
+/** The fields to write when a re-check passes. */
+export function restoredByRecheck(): { grounded: true; groundingNote: string } {
+  return { grounded: true, groundingNote: `Re-checked against the sources on ${new Date().toISOString()}.` };
 }
 
 /** Refusal from assertPublishable. `statusCode` makes the error handler answer 409. */
