@@ -275,7 +275,10 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
             voiceSettings: buildVoiceSettings(updatedScript.framework, patchedScene?.speakerId, isEdgeScene),
           },
           { timeoutInSeconds: 25 }
-        ));
+        ), () => ({
+          agentName: "voice", provider: "elevenlabs", action: "tts_convert",
+          modelOrAction: "tts", unitsUsed: patchTtsText.length, unitType: "characters",
+        }));
 
         fs.writeFileSync(audioPath, Buffer.from(result.audioBase64, "base64"));
 

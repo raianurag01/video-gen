@@ -264,20 +264,12 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
                     voiceSettings: buildVoiceSettings(variant.framework, scene.speakerId, isEdgeScene),
                   },
                   { timeoutInSeconds: 25 }
-                ));
+                ), () => ({
+                  agentName: "voice", provider: "elevenlabs", action: "tts_convert",
+                  modelOrAction: "tts", unitsUsed: sceneTtsText.length, unitType: "characters",
+                }));
 
                 fs.writeFileSync(scenePath, Buffer.from(result.audioBase64, "base64"));
-
-                const { financialLedger } = require("../../core/financialLedger");
-                financialLedger.record({
-                  draftId,
-                  agentName: "voice",
-                  provider: "elevenlabs",
-                  action: "tts_convert",
-                  modelOrAction: "tts",
-                  unitsUsed: scene.audio.text ? scene.audio.text.length : 0,
-                  unitType: "characters",
-                });
 
                 if (result.alignment) {
                   const timestampPath = scenePath.replace(/\.mp3$/, ".timestamps.json");

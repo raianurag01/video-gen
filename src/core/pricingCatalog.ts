@@ -27,6 +27,8 @@ const DEFAULT_RATES: ProviderRateConfig[] = [
   // ElevenLabs
   { provider: "elevenlabs", modelOrAction: "tts", unitType: "characters", pricePerUnitUsd: 0.15 / 1_000, displayName: "ElevenLabs TTS Speech" },
   { provider: "elevenlabs", modelOrAction: "music", unitType: "requests", pricePerUnitUsd: 0.05, displayName: "ElevenLabs Music Composition" },
+  // Scribe, at the top of its published per-hour range: confirm against your plan.
+  { provider: "elevenlabs", modelOrAction: "stt", unitType: "seconds", pricePerUnitUsd: 0.40 / 3600, displayName: "ElevenLabs Speech-to-Text" },
 
   // Adobe Firefly
   { provider: "firefly", modelOrAction: "image_gen", unitType: "images", pricePerUnitUsd: 0.04, displayName: "Adobe Firefly Image" },

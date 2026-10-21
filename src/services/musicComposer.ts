@@ -50,18 +50,16 @@ export async function composeScore(prompt: string, durationMs: number, draftId?:
     if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.writeFileSync(cacheFile, buf);
 
-    try {
-      const { financialLedger } = require("../core/financialLedger");
-      financialLedger.record({
-        draftId,
-        agentName: "styleDirector",
-        provider: "elevenlabs",
-        action: "compose_score",
-        modelOrAction: "music",
-        unitsUsed: 1,
-        unitType: "requests",
-      });
-    } catch {}
+    const { financialLedger } = require("../core/financialLedger");
+    financialLedger.record({
+      draftId,
+      agentName: "styleDirector",
+      provider: "elevenlabs",
+      action: "compose_score",
+      modelOrAction: "music",
+      unitsUsed: 1,
+      unitType: "requests",
+    });
 
     return cacheFile;
   } catch (err) {

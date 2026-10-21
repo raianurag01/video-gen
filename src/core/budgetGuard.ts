@@ -2,7 +2,7 @@ import { logger } from "./logger";
 import { USD_TO_INR_RATE } from "./pricingCatalog";
 import { db } from "./sqlite";
 import { currentSpendScope } from "./spendScope";
-import { financialLedger, type AgentCategory } from "./financialLedger";
+import { financialLedger, type AgentCategory, type FinancialTransactionInput } from "./financialLedger";
 
 /**
  * A cap from env, in rupees if the _INR variable is set, else dollars.
@@ -138,18 +138,42 @@ export const budgetGuard = new BudgetGuard();
  * no way to reach the provider call except through the gate.
  *
  * `estimateUsd` only has to be the right ORDER OF MAGNITUDE — it is the
- * pre-flight guess. The real cost is written to the ledger by the callee, and
- * the next call's check reads that.
+ * pre-flight guess. `meter` turns the provider's result into the ledger rows the
+ * call actually cost, and the gate writes them, so a paid call cannot run with a
+ * cap check and no ledger row. The next call's check reads those rows.
  */
 export async function spend<T>(
   label: string,
   draftId: string | undefined,
   estimateUsd: number,
-  fn: () => Promise<T>
+  fn: () => Promise<T>,
+  meter: Meter<T>
 ): Promise<T> {
   checkSpend(label, draftId, estimateUsd);
-  return fn();
+  const result = await fn();
+  if (meter !== METERED_INSIDE) {
+    const rows = meter(result);
+    for (const row of Array.isArray(rows) ? rows : [rows]) {
+      financialLedger.record({ ...row, draftId: row.draftId ?? draftId });
+    }
+  }
+  return result;
 }
+
+/** A ledger row for a paid call; `draftId` defaults to the one passed to spend(). */
+export type MeterRow = Omit<FinancialTransactionInput, "draftId"> & { draftId?: string };
+
+/**
+ * What a paid call cost, from its result. Return [] when the provider billed
+ * nothing (e.g. an image call that returned no image).
+ */
+export type Meter<T> = ((result: T) => MeterRow | MeterRow[]) | typeof METERED_INSIDE;
+
+/**
+ * For a `fn` whose provider calls book their own usage as they return (through
+ * callGemini or recordGeminiUsage), so that rows aren't written twice.
+ */
+export const METERED_INSIDE = Symbol("metered-inside");
 
 /**
  * The gate on its own, for call sites that cannot be wrapped in a closure.

@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 import { probeMedia } from "./mediaProbe";
-import { spend, checkSpend, recordGeminiUsage, ESTIMATE } from "../core/budgetGuard";
+import { spend, checkSpend, recordGeminiUsage, ESTIMATE, type MeterRow } from "../core/budgetGuard";
 import { getModelName } from "../core/gemini";
 import { logger } from "../core/logger";
 
@@ -264,7 +264,7 @@ async function judgePhoto(
   image: { mimeType: string; data: string },
   keyword: string,
   sceneContext: string
-): Promise<boolean> {
+): Promise<PhotoVerdict> {
   const response = await genai().models.generateContent({
     model: getModelName(),
     contents: [
@@ -362,7 +362,21 @@ VERDICT: <ACCEPT or REJECT>`,
     ],
   });
 
-  return /VERDICT:\s*ACCEPT/i.test(response.text ?? "");
+  return { accepted: /VERDICT:\s*ACCEPT/i.test(response.text ?? ""), usage: response.usageMetadata };
+}
+
+type GeminiUsage = { promptTokenCount?: number; candidatesTokenCount?: number };
+type PhotoVerdict = { accepted: boolean; usage?: GeminiUsage };
+
+/** Ledger rows for the summed token usage of several judgePhoto calls. */
+function judgeRows(verdicts: PhotoVerdict[]): MeterRow[] {
+  const sum = (k: keyof GeminiUsage) => verdicts.reduce((n, v) => n + (v.usage?.[k] ?? 0), 0);
+  const rows: MeterRow[] = [];
+  const input = sum("promptTokenCount"), output = sum("candidatesTokenCount");
+  const base = { agentName: "videoRenderer", provider: "gemini", action: "pexels.rankPhotos" } as const;
+  if (input) rows.push({ ...base, modelOrAction: `${getModelName()}:input`, unitsUsed: input, unitType: "input_tokens" });
+  if (output) rows.push({ ...base, modelOrAction: `${getModelName()}:output`, unitsUsed: output, unitType: "output_tokens" });
+  return rows;
 }
 
 
@@ -464,11 +478,14 @@ export async function rankByImage(
   const verdicts = await spend("vision.rankPhotos", draftId, ESTIMATE.rankPhotos(usable), () =>
     Promise.all(
       images.map((img) =>
-        img ? judgePhoto(img, keyword, sceneContext).catch(() => false) : Promise.resolve(false)
+        img
+          ? judgePhoto(img, keyword, sceneContext).catch((): PhotoVerdict => ({ accepted: false }))
+          : Promise.resolve<PhotoVerdict>({ accepted: false })
       )
-    )
+    ),
+    judgeRows
   );
-  const accepted = verdicts.findIndex(Boolean);
+  const accepted = verdicts.findIndex((v) => v.accepted);
   // Every candidate seen and rejected is a real answer, not a failure — the
   // subject is not in the library and generation is the better route.
   return accepted !== -1 ? accepted : NO_ACCEPTABLE_PHOTO;

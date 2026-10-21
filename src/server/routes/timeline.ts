@@ -13,7 +13,7 @@ import { critiqueVideo, subjectOnly, type ShotContext } from "../../agents/video
 import { planRepairs, summarise, type RepairAction } from "../../pipeline/critique";
 import { distillBuildLessons } from "../../pipeline/lessons";
 import { recordLessonsOnce } from "../../pipeline/agentMemory";
-import { spend, ESTIMATE } from "../../core/budgetGuard";
+import { spend, ESTIMATE, METERED_INSIDE } from "../../core/budgetGuard";
 import { segmentDuration, type ImageSegment } from "../../pipeline/timeline";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
@@ -519,7 +519,8 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       // said. Without this the critic blocks every frame for a missing host.
       const noPresenters = timeline.segments.every((seg) => seg.kind !== "generated");
       const report = await spend("vision.critique", draftId, ESTIMATE.vision(maxFrames ?? 8), () =>
-        critiqueVideo(rendered, shots, { draftId, maxFrames, noPresenters }));
+        critiqueVideo(rendered, shots, { draftId, maxFrames, noPresenters }),
+        METERED_INSIDE); // critiqueVideo books its tokens through recordGeminiUsage
 
       // See, then learn. The critic is the only thing in the pipeline that looks
       // at the result, so it is the only source of a lesson grounded in what was

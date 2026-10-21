@@ -42,7 +42,7 @@ db.exec(`
   );
 `);
 
-export type AgentCategory = 'researcher' | 'scriptWriter' | 'styleDirector' | 'videoRenderer' | 'voice' | 'system';
+export type AgentCategory = 'researcher' | 'scriptWriter' | 'styleDirector' | 'videoRenderer' | 'voice' | 'imageGen' | 'system';
 
 export interface FinancialTransactionInput {
   draftId?: string;

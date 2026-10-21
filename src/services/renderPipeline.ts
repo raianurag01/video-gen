@@ -7,10 +7,9 @@ import { VideoRenderer, type NarrationOutput } from "./videoRenderer";
 import { resolveRenderPreset } from "./renderPresets";
 import { masterMixMusic } from "./audioMaster";
 import { composeScore } from "./musicComposer";
-import { spend, ESTIMATE } from "../core/budgetGuard";
+import { spend, ESTIMATE, METERED_INSIDE } from "../core/budgetGuard";
 import { resolveArtStyle } from "../pipeline/artStyleSpec";
 import { probeMediaDuration } from "../core/ffmpeg";
-import { financialLedger } from "../core/financialLedger";
 import { planTimelineRender } from "../pipeline/timelineCompiler";
 import { timelineDuration, type Timeline } from "../pipeline/timeline";
 import { compileTimelineFromDraft } from "../pipeline/draftTimeline";
@@ -216,7 +215,12 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
         }],
         dimension,
       }),
-    }));
+    }),
+    // Booked at submit, from the script's duration: HeyGen bills once it accepts the job.
+    (r) => r.ok ? [{
+      agentName: "videoRenderer", provider: "heygen", action: "avatar_render",
+      modelOrAction: "avatar_render", unitsUsed: estSeconds, unitType: "seconds",
+    }] : []);
     const createData = await createRes.json() as { error?: unknown; data?: { video_id?: string } };
     if (!createRes.ok || createData.error || !createData.data?.video_id) {
       throw new Error(`HeyGen generate failed: ${JSON.stringify(createData.error ?? createData)}`);
@@ -246,23 +250,6 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       Readable.fromWeb(dl.body as import("node:stream/web").ReadableStream<Uint8Array>),
       fs.createWriteStream(finalPath)
     );
-
-    // Record what it actually cost, measured off the delivered file rather than
-    // the script estimate. Without this the gate above can never accumulate:
-    // spend() reads the ledger, so an unrecorded provider is invisible to the
-    // cap no matter how many times it runs — and this is the priciest of them.
-    try {
-      const actualSeconds = probeMediaDuration(finalPath) || estSeconds;
-      financialLedger.record({
-        draftId,
-        agentName: "videoRenderer",
-        provider: "heygen",
-        action: "avatar_render",
-        modelOrAction: "avatar_render",
-        unitsUsed: Math.round(actualSeconds),
-        unitType: "seconds",
-      });
-    } catch { /* never fail a finished render over bookkeeping */ }
 
     deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
   }
@@ -332,7 +319,9 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
         || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType, draftId) : null);
       const musicPath = brief
         ? await spend("music.compose", draftId, ESTIMATE.music(), () =>
-            composeScore(brief, Math.round(durationSeconds * 1000), draftId))
+            composeScore(brief, Math.round(durationSeconds * 1000), draftId),
+            // composeScore books the request itself: only it knows a cache hit from a paid one.
+            METERED_INSIDE)
         : null;
       if (musicPath) {
         await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
