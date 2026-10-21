@@ -29,12 +29,11 @@ import { createStyleRoutes } from "./routes/style";
 import { createVoiceRoutes } from "./routes/voice";
 import { createRenderRoutes } from "./routes/render";
 import { createMemoryRoutes } from "./routes/memory";
-import { createAvatarsRoutes } from "./routes/avatars";
 import { createFilesRoutes } from "./routes/files";
 import { createAnalyticsRoutes } from "./routes/analytics";
 import { createTimelineRoutes } from "./routes/timeline";
 import { createMediaRoutes } from "./routes/media";
-import { createTopicPipelineRoutes } from "./routes/topicPipeline";
+import { mountParkedRoutes } from "./parkedRoutes";
 import { createChapterPackageRoutes } from "./routes/chapterPackage";
 
 const WEB_DIR = path.resolve(__dirname, "../web");
@@ -101,11 +100,10 @@ export function startServer(opts: {
   app.use("/api", createVoiceRoutes({ draftsDb, outputBase: opts.outputBase, voicePath: opts.voicePath, mock: opts.mock, voiceName: opts.voiceName }));
   app.use("/api", createRenderRoutes({ draftsDb, styleDirector, scriptwriter, assetMatcher, outputBase: opts.outputBase, mock: opts.mock }));
   app.use("/api/memory", createMemoryRoutes());
-  app.use("/api/avatars", createAvatarsRoutes({ draftsDb }));
   app.use("/api/analytics", createAnalyticsRoutes());
   app.use("/api/timeline", createTimelineRoutes({ draftsDb, outputBase: opts.outputBase }));
   app.use("/api/media", createMediaRoutes());
-  app.use("/api", createTopicPipelineRoutes({ outputBase: opts.outputBase }));
+  mountParkedRoutes(app, { draftsDb, outputBase: opts.outputBase });
   app.use("/api", createChapterPackageRoutes({ draftsDb, outputBase: opts.outputBase }));
   app.use("/files", createFilesRoutes({ outputBase: opts.outputBase }));
 
