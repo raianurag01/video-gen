@@ -114,12 +114,14 @@ export function startServer(opts: {
 
   // Start disk eviction timer (runs every 6 hours). An output directory is "active" —
   // exempt from age-based eviction — while its draft is generating voice or
-  // rendering. Everything else is swept once past OUTPUT_RETENTION_DAYS.
+  // rendering. A draft whose voiceover is ready keeps its paid audio (only scratch is
+  // pruned). Everything else is swept once past OUTPUT_RETENTION_DAYS.
   const isOutputActive = (id: string): boolean => {
     const draft = draftsDb.getDraft(id);
     return !!draft && (draft.renderStatus === "rendering" || draft.audioStatus === "generating");
   };
-  startEvictionTimer(opts.outputBase, isOutputActive);
+  const hasReadyVoiceover = (id: string): boolean => draftsDb.getDraft(id)?.audioStatus === "ready";
+  startEvictionTimer(opts.outputBase, isOutputActive, undefined, hasReadyVoiceover);
 
   const server = app.listen(port, host, () => {
     logger.info({ port, renderCapable: capabilityFlags.renderCapable },

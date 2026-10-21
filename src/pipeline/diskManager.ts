@@ -42,6 +42,37 @@ export function hasFinishedArtifacts(dirPath: string): boolean {
   return false;
 }
 
+/** Scratch subdirectories that are safe to drop even when the directory itself is kept. */
+const SCRATCH_DIRS = ["chunks", "frames"];
+
+/**
+ * Does this output directory hold a paid voiceover? Re-voicing costs real TTS money,
+ * so a voiced draft that hasn't been rendered yet is kept past retention.
+ */
+export function hasPaidVoiceover(dirPath: string): boolean {
+  try {
+    return fs.statSync(path.join(dirPath, "voiceover_scenes")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Remove scratch subdirectories (render chunks, frames). Returns how many were removed. */
+function pruneScratch(dirPath: string): number {
+  let pruned = 0;
+  for (const name of SCRATCH_DIRS) {
+    const full = path.join(dirPath, name);
+    if (!fs.existsSync(full)) continue;
+    try {
+      fs.rmSync(full, { recursive: true, force: true });
+      pruned++;
+    } catch {
+      // Skip scratch we can't delete
+    }
+  }
+  return pruned;
+}
+
 /**
  * Evict old output directories that are older than the retention period.
  *
@@ -50,11 +81,14 @@ export function hasFinishedArtifacts(dirPath: string): boolean {
  * legacy queue jobs, anything else that writes here), not one of them. `isActive(id)`
  * is the only thing that exempts a directory from eviction, regardless of age, so a
  * job/draft still being worked on can never be swept out from under it.
+ * A directory with a paid voiceover (`voiceover_scenes/`, or `hasVoiceover(id)` says
+ * the draft's audio is ready) is kept too, but its scratch subdirectories are dropped.
  */
 export function evictOldOutputs(
   outputBase: string,
   isActive: (id: string) => boolean,
-  retentionDays?: number
+  retentionDays?: number,
+  hasVoiceover: (id: string) => boolean = () => false
 ): number {
   const retention = retentionDays ?? parseInt(process.env.OUTPUT_RETENTION_DAYS ?? "7", 10);
   const cutoff = Date.now() - retention * 24 * 60 * 60 * 1000;
@@ -82,6 +116,12 @@ export function evictOldOutputs(
       try {
         const stat = fs.statSync(dirPath);
         if (stat.mtimeMs < cutoff) {
+          if (hasVoiceover(entry.name) || hasPaidVoiceover(dirPath)) {
+            if (pruneScratch(dirPath) > 0) {
+              logger.info({ dir: entry.name }, "Pruned scratch from voiced draft; kept its voiceover");
+            }
+            continue;
+          }
           fs.rmSync(dirPath, { recursive: true, force: true });
           evicted++;
           logger.info({ dir: entry.name }, "Evicted old output directory");
@@ -107,15 +147,16 @@ export function evictOldOutputs(
 export function startEvictionTimer(
   outputBase: string,
   isActive: (id: string) => boolean,
-  intervalHours = 6
+  intervalHours = 6,
+  hasVoiceover?: (id: string) => boolean
 ): NodeJS.Timeout {
   const intervalMs = intervalHours * 60 * 60 * 1000;
   const timer = setInterval(() => {
-    evictOldOutputs(outputBase, isActive);
+    evictOldOutputs(outputBase, isActive, undefined, hasVoiceover);
   }, intervalMs);
 
   // Run once immediately on startup
-  evictOldOutputs(outputBase, isActive);
+  evictOldOutputs(outputBase, isActive, undefined, hasVoiceover);
 
   logger.info({ intervalHours }, "Disk eviction timer started");
   return timer;

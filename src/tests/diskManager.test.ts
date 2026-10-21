@@ -118,3 +118,38 @@ test("hasFinishedArtifacts", async (t) => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+test("disk eviction — paid voiceovers of unrendered drafts", async (t) => {
+  await t.test("a voiced, unrendered draft older than retention keeps its voiceover; scratch is pruned", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "vg-evict-"));
+    const draftDir = path.join(base, "draft-voiced");
+    fs.mkdirSync(path.join(draftDir, "voiceover_scenes"), { recursive: true });
+    fs.writeFileSync(path.join(draftDir, "voiceover_scenes", "scene_0.mp3"), "paid-audio");
+    fs.mkdirSync(path.join(draftDir, "chunks"));
+    fs.writeFileSync(path.join(draftDir, "chunks", "chunk_000.mp4"), "scratch");
+    fs.mkdirSync(path.join(draftDir, "frames"));
+    ageDirByDays(draftDir, 10);
+
+    const evicted = evictOldOutputs(base, () => false, 7);
+    assert.equal(evicted, 0, "voiced draft should not be evicted");
+    assert.ok(fs.existsSync(path.join(draftDir, "voiceover_scenes", "scene_0.mp3")), "paid voiceover should survive");
+    assert.ok(!fs.existsSync(path.join(draftDir, "chunks")), "chunks/ scratch should be pruned");
+    assert.ok(!fs.existsSync(path.join(draftDir, "frames")), "frames/ scratch should be pruned");
+
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  await t.test("a draft whose audio is ready survives even without voiceover_scenes/", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "vg-evict-"));
+    const draftDir = path.join(base, "draft-ready");
+    fs.mkdirSync(draftDir);
+    fs.writeFileSync(path.join(draftDir, "voiceover.mp3"), "paid-audio");
+    ageDirByDays(draftDir, 10);
+
+    const evicted = evictOldOutputs(base, () => false, 7, (id) => id === "draft-ready");
+    assert.equal(evicted, 0);
+    assert.ok(fs.existsSync(path.join(draftDir, "voiceover.mp3")));
+
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+});
