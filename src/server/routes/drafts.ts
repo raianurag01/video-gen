@@ -459,7 +459,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
 
       const resolvedPlatform = resolvePublishPlatform(platform);
       const researchSnippet = draft.researchPack?.scriptBrief;
-      const generated = await publisher.generateMetadata(draft.topic, script, resolvedPlatform, researchSnippet);
+      const generated = await publisher.generateMetadata(draft.topic, script, resolvedPlatform, researchSnippet, draftId);
       const metadata = attachSources(generated, draft.sources ?? [], resolvedPlatform);
 
       res.json({ success: true, draftId, variantId, platform: resolvedPlatform, metadata });

@@ -75,10 +75,12 @@ export class PublisherAgent {
     topic: string,
     script: Script | null | undefined,
     platform: Platform,
-    researchData?: string
+    researchData?: string,
+    /** Charges the metadata call to the draft it describes. */
+    draftId?: string
   ): Promise<PublishMetadata> {
     try {
-      return await this.generateWithAI(topic, script, platform, researchData);
+      return await this.generateWithAI(topic, script, platform, researchData, draftId);
     } catch (err) {
       logger.warn({ error: (err as Error).message, platform }, "AI metadata generation failed — using fallback");
       return this.generateFallback(topic, platform, researchData);
@@ -89,7 +91,8 @@ export class PublisherAgent {
     topic: string,
     script: Script | null | undefined,
     platform: Platform,
-    researchData?: string
+    researchData?: string,
+    draftId?: string
   ): Promise<PublishMetadata> {
     // Build scene summary with real timestamps if available
     const sceneSummary = script
@@ -114,6 +117,7 @@ export class PublisherAgent {
     const result = await callGemini<PublishMetadata>({
       agentName: "publisher",
       action: "generate_metadata",
+      draftId,
       contents: `You are a social media SEO specialist. Generate publishing metadata for a ${totalDuration}-second short-form video.
 
 ${PLATFORM_INSTRUCTIONS[platform]}
