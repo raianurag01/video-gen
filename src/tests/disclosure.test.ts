@@ -30,6 +30,7 @@ function seedRendered(dbx: DraftsDB, outputBase: string, fields: Record<string, 
 test("export needs a disclosure decision for its destination", async (t) => {
   // The transcode is not what is under test; the gate and the pack are.
   stub(t, exporter, "exportMaster", (async () => []) as any);
+  stub(t, exporter, "exportForDestination", (async (_m: string, _o: string, destination: string) => ({ destination, file: "", sizeBytes: 0 })) as any);
   const dbx = new DraftsDB();
   const outputBase = fs.mkdtempSync(path.join(os.tmpdir(), "vg-disc-"));
   t.after(() => fs.rmSync(outputBase, { recursive: true, force: true }));

@@ -2232,7 +2232,7 @@
       const { presets } = await (await fetch('/api/jobs/export-presets')).json();
       document.getElementById('export-choices').innerHTML = presets.map((p, i) => `
         <label class="flex items-start gap-2 cursor-pointer select-none">
-          <input type="checkbox" value="${p.id}" ${i === 0 ? 'checked' : ''} class="export-pick mt-0.5 accent-turmeric w-3.5 h-3.5" />
+          <input type="checkbox" value="${p.id}" class="export-pick mt-0.5 accent-turmeric w-3.5 h-3.5" />
           <span>
             <span class="block text-[11px] text-zinc-300">${p.label}</span>
             <span class="block text-[10px] text-zinc-600">${p.blurb}</span>
@@ -2246,7 +2246,8 @@
     const btn = document.getElementById('export-run');
     const out = document.getElementById('export-results');
     const picks = [...document.querySelectorAll('.export-pick:checked')].map((c) => c.value);
-    if (!draftId || picks.length === 0) return;
+    // The destination's own file is always made; ticked presets are extras.
+    if (!draftId) return;
     btn.disabled = true;
     btn.textContent = 'Encoding…';
     out.classList.remove('hidden');

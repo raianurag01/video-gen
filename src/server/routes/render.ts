@@ -24,7 +24,7 @@ import { runUnderRenderLimit } from "../../core/renderConcurrency";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import type { Timeline } from "../../pipeline/timeline";
 import { EXPORT_PRESETS } from "../../pipeline/exportSpec";
-import { exportMaster } from "../../services/exporter";
+import { exportMaster, exportForDestination } from "../../services/exporter";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
 import { logger } from "../../core/logger";
@@ -200,10 +200,12 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const ids = Array.isArray(presets) && presets.length ? presets : ["master_mp4"];
-
+      // The destination's own file, validated against its row; any presets
+      // asked for (a web loop, a preview) are extras beside it.
       const exportDir = path.resolve(deps.outputBase, draftId, "exports");
-      const files = await exportMaster(master, exportDir, ids);
+      const deliverable = await exportForDestination(master, exportDir, destination);
+      const extras = Array.isArray(presets) && presets.length ? await exportMaster(master, exportDir, presets) : [];
+      const files = [deliverable, ...extras];
       // The checklist covers this destination and every other one already decided.
       const decided = DESTINATION_IDS.filter((d) => d !== destination && draft.disclosures?.[d]);
       const checklist = path.join(exportDir, "DISCLOSURE.md");

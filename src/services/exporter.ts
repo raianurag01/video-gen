@@ -1,8 +1,13 @@
 import fs from "fs";
 import path from "path";
-import { spawnFfmpeg } from "../core/ffmpeg";
+import { spawnSync } from "child_process";
+import { FFMPEG, spawnFfmpeg } from "../core/ffmpeg";
 import { probeMedia } from "./mediaProbe";
-import { EXPORT_PRESETS, getExportPreset, planExport, type ExportRequest } from "../pipeline/exportSpec";
+import {
+  EXPORT_PRESETS, getExportPreset, planExport, destinationExportRequest, checkAgainstDestination, describeMismatches,
+  type ExportRequest, type MeasuredFile, type FieldMismatch,
+} from "../pipeline/exportSpec";
+import { DESTINATIONS, type Destination } from "../pipeline/destinationSpec";
 
 export interface ExportedFile {
   presetId: string;
@@ -98,4 +103,72 @@ async function runOne(
 /** The extension planExport will choose, needed before it is called. */
 function extensionFor(request: ExportRequest): string {
   return request.format === "gif" ? ".gif" : request.format === "webm" ? ".webm" : ".mp4";
+}
+
+/** A file that would be refused where it is going. `statusCode` makes the error handler answer 422. */
+export class DestinationMismatchError extends Error {
+  readonly statusCode = 422;
+  constructor(readonly destination: Destination, readonly mismatches: FieldMismatch[]) {
+    super(describeMismatches(DESTINATIONS[destination], mismatches));
+    this.name = "DestinationMismatchError";
+  }
+}
+
+/** Integrated loudness (LUFS) by ffmpeg's ebur128, or null when there is no audio. */
+export function measureIntegratedLoudness(file: string): number | null {
+  const r = spawnSync(FFMPEG, ["-hide_banner", "-nostats", "-i", path.resolve(file), "-map", "0:a:0?", "-af", "ebur128", "-f", "null", "-"], { stdio: "pipe" });
+  // The summary comes last; earlier lines carry running values.
+  const matches = [...(r.stderr?.toString() ?? "").matchAll(/^\s*I:\s+(-?\d+(?:\.\d+)?) LUFS/gm)];
+  return matches.length ? Number(matches[matches.length - 1][1]) : null;
+}
+
+export function measureFile(file: string, opts: { loudness?: boolean } = {}): MeasuredFile {
+  const m = probeMedia(file);
+  return {
+    durationSeconds: m.durationSeconds || m.videoDurationSeconds,
+    width: m.width,
+    height: m.height,
+    fps: m.fps,
+    sizeBytes: fs.statSync(file).size,
+    videoCodec: m.videoCodec,
+    audioCodec: m.audioCodec,
+    // ebur128 decodes the whole track, so it is skipped where nothing reads it.
+    integratedLufs: m.hasAudio && opts.loudness !== false ? measureIntegratedLoudness(file) : null,
+  };
+}
+
+export interface DestinationFile extends ExportedFile {
+  destination: Destination;
+  measured: MeasuredFile;
+}
+
+/**
+ * The one file for a destination: encoded to its row, measured, and refused
+ * (DestinationMismatchError, naming each failing field) unless every
+ * measurement fits. A refused file is deleted, so the pack never holds one.
+ *
+ * The master is checked first for what a transcode cannot change, its length
+ * and its aspect, so a master that can never fit costs no encode.
+ */
+export async function exportForDestination(
+  masterPath: string,
+  outDir: string,
+  destination: Destination,
+  signal?: AbortSignal
+): Promise<DestinationFile> {
+  const d = DESTINATIONS[destination];
+  const src = path.resolve(masterPath);
+  if (!fs.existsSync(src)) throw new Error(`master not found: ${src}`);
+  const preflight = checkAgainstDestination(measureFile(src, { loudness: false }), d, ["duration", "aspect"]);
+  if (preflight.length) throw new DestinationMismatchError(destination, preflight);
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const file = await runOne(src, outDir, destination, d.label, destinationExportRequest(d), signal);
+  const measured = measureFile(file.file);
+  const mismatches = checkAgainstDestination(measured, d);
+  if (mismatches.length) {
+    fs.rmSync(file.file, { force: true });
+    throw new DestinationMismatchError(destination, mismatches);
+  }
+  return { ...file, destination, measured };
 }
