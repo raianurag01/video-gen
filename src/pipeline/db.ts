@@ -291,6 +291,22 @@ export class DraftsDB {
     }
   }
 
+  /**
+   * Starts a voice job only if none is running: the status flip is one
+   * conditional UPDATE, so two submits cannot both see "not generating" and
+   * both bill the whole voiceover. Returns false when a job already holds it.
+   */
+  claimAudioJob(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt" | "audioStatus">> = {}): boolean {
+    return tx(() => {
+      const claimed = db.prepare(`
+        UPDATE drafts SET audioStatus = 'generating'
+        WHERE id = ? AND COALESCE(audioStatus, '') != 'generating'
+      `).run(id).changes === 1;
+      if (claimed) this.updateDraftUnsafe(id, { ...patch, audioStatus: "generating" });
+      return claimed;
+    });
+  }
+
   private updateDraftUnsafe(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt">>): ScriptDraft | undefined {
     const existing = this.getDraft(id);
     if (!existing) return undefined;

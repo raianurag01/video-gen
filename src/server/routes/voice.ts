@@ -201,7 +201,10 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
 
       // Voicing a variant is the user's selection signal — persist it so render,
       // style and patch all operate on the SAME script this audio was made from.
-      deps.draftsDb.updateDraft(draftId, { audioStatus: "generating", audioPath: null, voiceId, activeVariantId: variantId });
+      if (!deps.draftsDb.claimAudioJob(draftId, { audioPath: null, voiceId, activeVariantId: variantId })) {
+        res.status(409).json({ error: "a voice job is already in flight for this draft" });
+        return;
+      }
 
       const outputDir = path.resolve(deps.outputBase, draftId);
       const audioPath = path.join(outputDir, "voiceover.mp3");

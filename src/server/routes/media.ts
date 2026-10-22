@@ -58,6 +58,9 @@ const upload = multer({
 export function createMediaRoutes(): Router {
   const router = Router();
   const store = new MediaStore();
+  // Transcription runs in this process, so the in-flight set lives here too;
+  // a restart ends the job and the claim with it.
+  const transcribing = new Set<string>();
   const momentExtractor = new MomentExtractorAgent();
 
   /**
@@ -167,6 +170,14 @@ export function createMediaRoutes(): Router {
         return;
       }
 
+      // Claimed before the 202 with no await in between, so a second submit
+      // sees the first and cannot bill the same transcription twice.
+      if (transcribing.has(id)) {
+        res.status(409).json({ error: "a transcription is already in flight for this media" });
+        return;
+      }
+      transcribing.add(id);
+
       const { diarize, languageCode } = (req.body ?? {}) as { diarize?: boolean; languageCode?: string };
       res.status(202).json({ id, status: "transcribing" });
 
@@ -181,6 +192,8 @@ export function createMediaRoutes(): Router {
         } catch (err) {
           logger.error({ id, error: (err as Error).message }, "Transcription failed");
           store.update(id, { error: `transcription failed: ${(err as Error).message}` });
+        } finally {
+          transcribing.delete(id);
         }
       })();
     } catch (err) {

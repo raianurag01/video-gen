@@ -38,6 +38,9 @@ export interface BudgetStatus {
 export class BudgetGuard {
   private maxPerDraftUsd: number;
   private maxPerDayUsd: number;
+  /** Estimates of paid calls that have passed the gate but not yet booked a row. */
+  private reservedByDraft = new Map<string, number>();
+  private reservedTotalUsd = 0;
 
   constructor() {
     this.maxPerDraftUsd = capUsd("FINANCIAL_MAX_DRAFT_COST", "1.50");
@@ -53,14 +56,14 @@ export class BudgetGuard {
       const draftRow = db.prepare(`
         SELECT COALESCE(SUM(totalCostUsd), 0) as total FROM financial_ledger WHERE draftId = ?
       `).get(draftId) as any;
-      draftSpendUsd = draftRow?.total ?? 0;
+      draftSpendUsd = (draftRow?.total ?? 0) + (this.reservedByDraft.get(draftId) ?? 0);
     }
 
     const dayRow = db.prepare(`
       SELECT COALESCE(SUM(totalCostUsd), 0) as total FROM financial_ledger 
       WHERE date(timestamp) = date('now')
     `).get() as any;
-    const dailySpendUsd = dayRow?.total ?? 0;
+    const dailySpendUsd = (dayRow?.total ?? 0) + this.reservedTotalUsd;
 
     const draftSpendInr = draftSpendUsd * USD_TO_INR_RATE;
     const maxDraftSpendInr = maxPerDraftUsd * USD_TO_INR_RATE;
@@ -123,6 +126,22 @@ export class BudgetGuard {
       throw new Error(`[BUDGET_CAP_EXCEEDED] ${status.reason}`);
     }
   }
+
+  /** Counts `estimatedCostUsd` as spent until the returned release is called. */
+  public reserve(draftId: string | undefined, estimatedCostUsd: number): () => void {
+    this.reservedTotalUsd += estimatedCostUsd;
+    if (draftId) this.reservedByDraft.set(draftId, (this.reservedByDraft.get(draftId) ?? 0) + estimatedCostUsd);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.reservedTotalUsd = Math.max(0, this.reservedTotalUsd - estimatedCostUsd);
+      if (!draftId) return;
+      const left = (this.reservedByDraft.get(draftId) ?? 0) - estimatedCostUsd;
+      if (left > 1e-9) this.reservedByDraft.set(draftId, left);
+      else this.reservedByDraft.delete(draftId);
+    };
+  }
 }
 
 export const budgetGuard = new BudgetGuard();
@@ -151,14 +170,21 @@ export async function spend<T>(
   meter: Meter<T>
 ): Promise<T> {
   checkSpend(label, draftId, estimateUsd);
-  const result = await fn();
-  if (meter !== METERED_INSIDE) {
-    const rows = meter(result);
-    for (const row of Array.isArray(rows) ? rows : [rows]) {
-      financialLedger.record({ ...row, draftId: row.draftId ?? draftId });
+  // Held from the gate until the real rows are booked, so concurrent calls
+  // each see the others' spend instead of all passing on the same balance.
+  const release = budgetGuard.reserve(draftId ?? currentSpendScope()?.id, estimateUsd);
+  try {
+    const result = await fn();
+    if (meter !== METERED_INSIDE) {
+      const rows = meter(result);
+      for (const row of Array.isArray(rows) ? rows : [rows]) {
+        financialLedger.record({ ...row, draftId: row.draftId ?? draftId });
+      }
     }
+    return result;
+  } finally {
+    release();
   }
-  return result;
 }
 
 /** A ledger row for a paid call; `draftId` defaults to the one passed to spend(). */
