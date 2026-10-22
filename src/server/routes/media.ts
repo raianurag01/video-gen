@@ -276,7 +276,7 @@ export function createMediaRoutes(): Router {
   });
 
   // POST /api/media/:id/moments — find the clippable passages
-  router.post("/:id/moments", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/moments", validate(Bodies.moments), (req: Request, res: Response, next: NextFunction) => {
     try {
       const asset = store.get(String(req.params.id));
       if (!asset) { res.status(404).json({ error: "media not found" }); return; }
@@ -284,9 +284,9 @@ export function createMediaRoutes(): Router {
         res.status(409).json({ error: "media has no transcript yet — POST /transcribe first" });
         return;
       }
-      const { platform, maxResults } = (req.body ?? {}) as { platform?: Platform; maxResults?: number };
+      const { platform, maxResults, prompt } = (req.body ?? {}) as { platform?: Platform; maxResults?: number; prompt?: string };
 
-      withSpendScope({ id: mediaSpendId(asset.id) }, () => momentExtractor.extract(asset.transcript!, { platform, maxResults }))
+      withSpendScope({ id: mediaSpendId(asset.id) }, () => momentExtractor.extract(asset.transcript!, { platform, maxResults, prompt }))
         .then((moments) => res.json({ id: asset.id, platform: platform ?? "general", moments }))
         .catch(next);
     } catch (err) {

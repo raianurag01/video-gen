@@ -53,6 +53,29 @@ export interface ExtractOptions {
   platform?: Platform;
   maxResults?: number;
   draftId?: string;
+  /**
+   * What the clips are for, in the user's words ("every time she explains the
+   * pricing change"). Replaces the generic "compelling short video" brief, and
+   * a passage off it is not a moment however good it is.
+   */
+  prompt?: string;
+}
+
+const MAX_PROMPT_CHARS = 1000;
+
+/** The selection brief: the user's prompt when there is one, else the generic one. */
+export function selectionBrief(prompt?: string): string {
+  const brief = prompt
+    ?.slice(0, MAX_PROMPT_CHARS)
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+    .trim();
+  if (!brief) return "Find the passages that would each stand alone as a compelling short video.";
+  return `The clips are for this brief, in the requester's words:
+"""
+${brief}
+"""
+Find the passages that answer that brief and would each stand alone as a short video. A passage
+that does not fit the brief is not a moment, however compelling it is: leave it out.`;
 }
 
 export class MomentExtractorAgent {
@@ -81,7 +104,7 @@ export class MomentExtractorAgent {
       const result = await callGemini(
         {
           contents: `You are a short-form video editor reviewing a transcript of a longer recording.
-Find the passages that would each stand alone as a compelling short video.
+${selectionBrief(opts.prompt)}
 
 A clippable moment:
 - Opens on a hook — a claim, a question, a number, a contradiction. Never on setup or throat-clearing.

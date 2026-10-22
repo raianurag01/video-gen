@@ -116,6 +116,7 @@ export const Bodies = {
 
   // media
   transcribe: z.looseObject({ force: z.boolean().optional() }),
+  moments: z.looseObject({ prompt: z.string().max(1_000).optional() }),
   toTimeline: z.looseObject({
     moments: z.array(z.looseObject({ startSeconds: Seconds, endSeconds: Seconds, title: Short.optional() })).max(200).optional(),
     startSeconds: Seconds.optional(),
