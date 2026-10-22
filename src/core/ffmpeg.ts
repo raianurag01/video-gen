@@ -34,11 +34,22 @@ export function spawnFfmpeg(args: string[], signal?: AbortSignal): Promise<strin
     const proc = spawn(FFMPEG, args, { stdio: "pipe", signal });
     const stderr: Buffer[] = [];
     proc.stderr?.on("data", (c: Buffer) => stderr.push(c));
-    proc.on("error", (err) => reject(new Error(`ffmpeg error: ${err.message}`)));
-    proc.on("close", (code) => {
+    let failure: Error | null = null;
+    proc.on("error", (err) => {
+      failure = new Error(`ffmpeg error: ${err.message}`);
+      // A process that never started has no close to wait for. One that did
+      // (an abort) is still holding its output file until it exits.
+      if (proc.pid === undefined) reject(failure);
+    });
+    proc.on("close", (code, killSignal) => {
       const stderrText = Buffer.concat(stderr).toString();
-      if (code === 0 || code === null) {
+      if (failure) {
+        reject(failure);
+      } else if (code === 0) {
         resolve(stderrText);
+      } else if (code === null) {
+        // Killed by a signal: whatever it wrote is a truncated file, not a result.
+        reject(new Error(`ffmpeg killed by ${killSignal ?? "signal"}: ${stderrText.slice(-300)}`));
       } else {
         reject(new Error(`ffmpeg exited ${code}: ${stderrText.slice(-300)}`));
       }
@@ -67,10 +78,11 @@ export function spawnFfmpegPiped(args: string[], signal?: AbortSignal): {
   proc.stdin?.on("error", () => { /* reported via the close handler below */ });
 
   const closed = new Promise<string>((resolve, reject) => {
-    proc.on("close", (code) => {
+    proc.on("close", (code, killSignal) => {
       const text = Buffer.concat(stderr).toString();
       if (failure) { reject(failure); return; }
-      if (code === 0 || code === null) resolve(text);
+      if (code === 0) resolve(text);
+      else if (code === null) reject(new Error(`ffmpeg killed by ${killSignal ?? "signal"}: ${text.slice(-400)}`));
       else reject(new Error(`ffmpeg exited ${code}: ${text.slice(-400)}`));
     });
   });
@@ -134,5 +146,32 @@ export function assertChunkOutput(outputPath: string, ffmpegStderr = ""): void {
   if (size < MIN_CHUNK_BYTES) {
     logger.error({ stderr: ffmpegStderr }, "ffmpeg scene output too small");
     throw new Error(`FFmpeg chunk '${outputPath}' is suspiciously small (${size} bytes) — halting.`);
+  }
+}
+
+/** Where an encode writes before it is known to be complete. */
+export function chunkPartPath(outputPath: string): string {
+  return `${outputPath}.part.mp4`;
+}
+
+/**
+ * Runs `encode` against a scratch path and only moves the result to
+ * `outputPath` once it passes assertChunkOutput. The render cache treats any
+ * file at a chunk path as finished, so an interrupted encode must never leave
+ * one there.
+ */
+export async function writeChunkAtomically(
+  outputPath: string,
+  encode: (partPath: string) => Promise<string | void>
+): Promise<void> {
+  const partPath = chunkPartPath(outputPath);
+  try { fs.rmSync(partPath, { force: true }); } catch { /* stale scratch */ }
+  try {
+    const stderr = await encode(partPath);
+    assertChunkOutput(partPath, typeof stderr === "string" ? stderr : "");
+    fs.renameSync(partPath, outputPath);
+  } catch (err) {
+    try { fs.rmSync(partPath, { force: true }); } catch { /* scratch */ }
+    throw err;
   }
 }

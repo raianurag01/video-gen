@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { spawnFfmpeg } from "../core/ffmpeg";
+import { spawnFfmpeg, writeChunkAtomically } from "../core/ffmpeg";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
 import type { RenderPresetKey } from "../pipeline/timelineCompiler";
 import { exifTransposeFilter, probeMedia } from "./mediaProbe";
@@ -106,15 +106,10 @@ export async function extractSourceSegment(opts: ExtractOptions): Promise<void> 
     "-ac", String(AUDIO_CHANNELS),
     "-map", "0:v:0",
     "-map", hasAudio ? "0:a:0" : "1:a:0",
-    "-shortest",
-    outputPath
+    "-shortest"
   );
 
-  await spawnFfmpeg(args, signal);
-
-  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-    throw new Error(`source segment '${segment.id}' produced an empty chunk`);
-  }
+  await writeChunkAtomically(outputPath, (part) => spawnFfmpeg([...args, part], signal));
 }
 
 /**
@@ -297,18 +292,13 @@ export async function renderImageSegment(opts: RenderImageOptions): Promise<void
     "-map", "0:v:0",
     "-map", "1:a:0",
     "-shortest",
-    outputPath,
   ];
 
   try {
-    await spawnFfmpeg(args, signal);
+    await writeChunkAtomically(outputPath, (part) => spawnFfmpeg([...args, part], signal));
   } finally {
     if (assPath) { try { fs.unlinkSync(assPath); } catch { /* scratch */ } }
     if (shrunkPath) { try { fs.unlinkSync(shrunkPath); } catch { /* scratch */ } }
-  }
-
-  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-    throw new Error(`image segment '${segment.id}' produced an empty chunk`);
   }
 }
 
@@ -338,12 +328,8 @@ export async function normalizeChunk(
     "-b:a", AUDIO_BITRATE,
     "-ar", String(AUDIO_RATE),
     "-ac", String(AUDIO_CHANNELS),
-    outputPath,
   ];
-  await spawnFfmpeg(args, signal);
-  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-    throw new Error(`normalization produced an empty chunk for ${inputPath}`);
-  }
+  await writeChunkAtomically(outputPath, (part) => spawnFfmpeg([...args, part], signal));
 }
 
 export { buildVideoFilter };
@@ -395,14 +381,16 @@ export async function applyFfmpegEffects(
   const fragments = ffmpegEffectFragments(effects, preset, segmentDurationSeconds);
 
   if (fragments.length === 0) {
-    fs.copyFileSync(path.resolve(inputPath), path.resolve(outputPath));
+    await writeChunkAtomically(outputPath, async (part) => {
+      fs.copyFileSync(path.resolve(inputPath), path.resolve(part));
+    });
     return;
   }
 
   const outDir = path.dirname(outputPath);
   if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
-  await spawnFfmpeg([
+  await writeChunkAtomically(outputPath, (part) => spawnFfmpeg([
     "-y", "-i", path.resolve(inputPath),
     "-vf", fragments.join(","),
     "-c:v", "libx264",
@@ -411,10 +399,6 @@ export async function applyFfmpegEffects(
     "-pix_fmt", "yuv420p",
     // Audio is untouched by every visual effect in the registry.
     "-c:a", "copy",
-    outputPath,
-  ], signal);
-
-  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
-    throw new Error(`effect pass produced an empty chunk for ${inputPath}`);
-  }
+    part,
+  ], signal));
 }

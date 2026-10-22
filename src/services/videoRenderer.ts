@@ -5,7 +5,7 @@ import { z } from "zod";
 import { validateVideoLayout } from "./layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
-import { FFMPEG, assertChunkOutput, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
+import { FFMPEG, assertChunkOutput, writeChunkAtomically, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
 import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
@@ -282,15 +282,19 @@ export class VideoRenderer {
     stageEffects?: unknown[],
     sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
   ): Promise<void> {
-    if (
-      scene.speakerId &&
-      scene.brollAssetPath && fs.existsSync(scene.brollAssetPath) &&
-      scene.hostVideoPath && fs.existsSync(scene.hostVideoPath)
-    ) {
-      await this.renderScenePiP(scene, audioPath, outputPath, signal, renderPreset);
-    } else {
-      await this.renderScene(scene, audioPath, outputPath, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
-    }
+    // The chunk path is the render cache key, so the encode lands there only
+    // once it is complete; a cancelled render leaves nothing to be served.
+    await writeChunkAtomically(outputPath, async (part) => {
+      if (
+        scene.speakerId &&
+        scene.brollAssetPath && fs.existsSync(scene.brollAssetPath) &&
+        scene.hostVideoPath && fs.existsSync(scene.hostVideoPath)
+      ) {
+        await this.renderScenePiP(scene, audioPath, part, signal, renderPreset);
+      } else {
+        await this.renderScene(scene, audioPath, part, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
+      }
+    });
   }
 
   // Concatenates already-rendered scene chunk files into the final output.
