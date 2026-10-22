@@ -4,6 +4,7 @@
 // claims, so it must not be published as an accurate explainer.
 
 import type { WebContext } from "../agents/researcher/schemas";
+import type { Timeline } from "./timeline";
 
 export interface GroundingState {
   grounded?: boolean;
@@ -28,6 +29,37 @@ export function publishBlockReason(draft: GroundingState): string | null {
 /** The fields to write when a script's wording changes: it is unchecked until re-checked. */
 export function clearedByEdit(what: string): { grounded: false; groundingNote: string } {
   return { grounded: false, groundingNote: `${what} on ${new Date().toISOString()}; not yet re-checked against the sources.` };
+}
+
+// Effect params a viewer reads on screen. A counter's numbers are a claim as
+// much as a quote card's words are; position, colour and easing are not.
+const ON_SCREEN_PARAMS = ["title", "subtitle", "label", "quote", "attribution", "prefix", "suffix", "from", "to", "text"];
+
+/** Every line of on-screen text in a timeline: captions and text effects. */
+export function timelineWording(t: Timeline): string[] {
+  const captions = t.segments.flatMap((s) => (s.kind === "image" && s.caption?.text ? [s.caption.text] : []));
+  const overlays = t.effects.flatMap((e) => {
+    const params = (e.params ?? {}) as Record<string, unknown>;
+    const parts = ON_SCREEN_PARAMS.filter((k) => params[k] !== undefined && params[k] !== "").map((k) => String(params[k]));
+    return parts.length > 0 ? [parts.join(" ")] : [];
+  });
+  return [...captions, ...overlays];
+}
+
+/**
+ * What a timeline says, heard and seen: which scenes' narration plays in what
+ * order, which stretch of each source is heard, and its on-screen text. Two
+ * timelines with the same key say the same things; a retime or regrade does
+ * not change it.
+ */
+export function timelineSaysKey(t: Timeline): string {
+  return JSON.stringify({
+    heard: t.segments.map((s) =>
+      s.kind === "generated" ? ["scene", s.sceneId]
+        : s.kind === "image" ? ["still", s.audioPath ?? null]
+        : ["source", s.srcPath, s.inPoint, s.outPoint]),
+    seen: timelineWording(t),
+  });
 }
 
 /** The fields to write when a re-check passes. */

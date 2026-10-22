@@ -19,6 +19,7 @@ import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
 import { applyOps, insertAtOps, timelineDuration, TimelineOpError, OpSchema, SegmentSchema, EMPTY_TIMELINE, type Op, type Timeline } from "../../pipeline/timeline";
 import { compileTimelineFromDraft } from "../../pipeline/draftTimeline";
+import { clearedByEdit, timelineSaysKey } from "../../pipeline/grounding";
 
 interface RouteDependencies {
   draftsDb: DraftsDB;
@@ -43,7 +44,14 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
   function commit(draftId: string, previous: Timeline, next: Timeline): void {
     const draft = deps.draftsDb.getDraft(draftId);
     const history = [...(draft?.timelineHistory ?? []), previous].slice(-TIMELINE_HISTORY_LIMIT);
-    deps.draftsDb.updateDraft(draftId, { timeline: next, timelineHistory: history });
+    // A change to what the video says is unchecked until re-checked, the same
+    // as an edit to the script it came from.
+    const says = timelineSaysKey(previous) !== timelineSaysKey(next);
+    deps.draftsDb.updateDraft(draftId, {
+      timeline: next,
+      timelineHistory: history,
+      ...(says ? clearedByEdit("Timeline narration or on-screen text edited") : {}),
+    });
   }
 
   function respond(res: Response, timeline: Timeline): void {
@@ -218,9 +226,11 @@ export function createTimelineRoutes(deps: RouteDependencies): Router {
       if (history.length === 0) { res.status(409).json({ error: "nothing to undo" }); return; }
 
       const restored = history[history.length - 1];
+      const says = !draft.timeline || timelineSaysKey(draft.timeline) !== timelineSaysKey(restored);
       deps.draftsDb.updateDraft(draftId, {
         timeline: restored,
         timelineHistory: history.slice(0, -1),
+        ...(says ? clearedByEdit("Timeline edit undone") : {}),
       });
       respond(res, restored);
     } catch (err) {

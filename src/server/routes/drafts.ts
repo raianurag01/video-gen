@@ -12,7 +12,7 @@ import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform } from "../../pipeline/platformSpec";
-import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck } from "../../pipeline/grounding";
+import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck, timelineWording } from "../../pipeline/grounding";
 import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
@@ -413,7 +413,14 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const check = await checkScriptsAgainstPack(draft.researchPack, draft.variants, draftId);
+      // The timeline's captions and text overlays are checked with the script:
+      // they are part of what the video claims, and editing them cleared the flag.
+      const onScreen = draft.timeline ? timelineWording(draft.timeline) : [];
+      const scripts = onScreen.length === 0 ? draft.variants : {
+        ...draft.variants,
+        on_screen_text: { scenes: onScreen.map((text, i) => ({ sceneId: i + 1, audio: { text } })) } as any,
+      };
+      const check = await checkScriptsAgainstPack(draft.researchPack, scripts, draftId);
       const grounding = check.ok
         ? restoredByRecheck()
         : { grounded: false, groundingNote: `Re-check found ${check.unsupported.length} sentence(s) the sources don't support.` };
