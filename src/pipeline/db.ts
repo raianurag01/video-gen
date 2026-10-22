@@ -3,6 +3,7 @@ import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
 import { DESTINATIONS, draftDestination, type Destination } from "./destinationSpec";
+import type { DisclosureDecisions } from "./disclosure";
 import { destinationCapUsd, setDraftCapResolver } from "../core/budgetGuard";
 import type { DeliveryPresetId } from "./deliverySpec";
 import type { ImageSource } from "./imageSourcing";
@@ -123,6 +124,8 @@ export interface ScriptDraft {
   grounded?: boolean;
   /** Why `grounded` last changed: an edit that cleared it, or the re-check that restored it. */
   groundingNote?: string | null;
+  /** The AI / synthetic-content decision per destination; export needs one (disclosure.ts). */
+  disclosures?: DisclosureDecisions;
   /** Web source URLs the research cited, for the published description. */
   sources?: string[];
   /**

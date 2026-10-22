@@ -8,14 +8,14 @@ import {
   UnsupportedDocumentError,
   EmptyDocumentError,
 } from "../../pipeline/documentText";
-import { DraftsDB, ScriptDraft, getActiveVariant } from "../../pipeline/db";
+import { DraftsDB, ScriptDraft, getActiveVariant, type StyleType } from "../../pipeline/db";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
-import { resolvePlatform } from "../../pipeline/platformSpec";
+import { resolvePlatform, type Platform } from "../../pipeline/platformSpec";
 import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck, timelineWording } from "../../pipeline/grounding";
 import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import { DESTINATIONS, isDestination } from "../../pipeline/destinationSpec";
-import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
+import { resolveDeliveryPreset, needsNarration, type DeliveryPresetId } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
 import type { ResearchPack } from "../../agents/researcher/schemas";
@@ -31,6 +31,60 @@ function resolvePublishPlatform(v: unknown): PublishPlatform {
   // A destination id writes metadata the way its row says to.
   if (isDestination(v)) return DESTINATIONS[v].metadataStyle;
   return VALID_PUBLISH_PLATFORMS.includes(v as PublishPlatform) ? (v as PublishPlatform) : "youtube";
+}
+
+interface GeneratedScripts {
+  topic: string;
+  variants: ScriptDraft["variants"];
+  researchPack: ScriptDraft["researchPack"];
+  grounded: boolean;
+  sources: string[];
+  styleType: StyleType;
+  platform: Platform;
+  deliveryPreset: DeliveryPresetId;
+}
+
+/**
+ * Stores freshly generated scripts: over `existing` when regenerating it, else
+ * as a new draft under `id`. A regeneration resets everything made from the
+ * old script (voice, style plan, render), because none of it matches the new one.
+ */
+function storeGeneratedDraft(
+  draftsDb: DraftsDB,
+  existing: ScriptDraft | undefined,
+  id: string,
+  g: GeneratedScripts
+) {
+  const script = {
+    topic: g.topic,
+    variants: g.variants,
+    activeVariantId: Object.keys(g.variants)[0] ?? null,
+    researchPack: g.researchPack,
+    grounded: g.grounded,
+    sources: g.sources,
+  };
+  const pacing = { styleType: g.styleType, platform: g.platform, deliveryPreset: g.deliveryPreset };
+  if (existing) {
+    return draftsDb.updateDraft(existing.id, {
+      ...script,
+      visualConfig: { ...existing.visualConfig, ...pacing },
+      audioStatus: "idle",
+      audioPath: null,
+      stylePlan: null,
+      styleSetupComplete: false,
+      renderStatus: "draft",
+      renderError: null,
+      renderConfig: null,
+    });
+  }
+  const draft = {
+    id,
+    createdAt: new Date().toISOString(),
+    ...script,
+    visualConfig: { avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], ...pacing },
+  };
+  draftsDb.saveDraft(draft);
+  return draft;
 }
 
 interface RouteDependencies {
@@ -296,39 +350,14 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
 
       const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
-      let draft;
-
-      if (existing) {
-        draft = deps.draftsDb.updateDraft(existing.id, {
-          topic: researchResult.pack.topic || topic,
-          variants,
-          activeVariantId: Object.keys(variants)[0] ?? null,
-          researchPack: researchResult.pack,
-          grounded: true,
-          sources: collectSources(researchResult.webContext),
-          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-          audioStatus: "idle",
-          audioPath: null,
-          stylePlan: null,
-          styleSetupComplete: false,
-          renderStatus: "draft",
-          renderError: null,
-          renderConfig: null,
-        });
-      } else {
-        draft = {
-          id: newDraftId,
-          createdAt: new Date().toISOString(),
-          topic: researchResult.pack.topic || topic,
-          variants,
-          activeVariantId: Object.keys(variants)[0] ?? null,
-          researchPack: researchResult.pack,
-          grounded: true,
-          sources: collectSources(researchResult.webContext),
-          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-        };
-        deps.draftsDb.saveDraft(draft);
-      }
+      const draft = storeGeneratedDraft(deps.draftsDb, existing, newDraftId, {
+        topic: researchResult.pack.topic || topic,
+        variants,
+        researchPack: researchResult.pack,
+        grounded: true,
+        sources: collectSources(researchResult.webContext),
+        styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
+      });
 
       res.json({ success: true, draft, research: researchResult, validations });
     } catch (err) {
@@ -364,39 +393,10 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       );
       validateVariants(variants, resolvedStyle, resolvedPlatform);
 
-      if (existing && forceRedraft) {
-        const updated = deps.draftsDb.updateDraft(existing.id, {
-          topic,
-          variants,
-          activeVariantId: Object.keys(variants)[0] ?? null,
-          researchPack,
-          grounded,
-          sources,
-          visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-          audioStatus: "idle",
-          audioPath: null,
-          stylePlan: null,
-          styleSetupComplete: false,
-          renderStatus: "draft",
-          renderError: null,
-          renderConfig: null,
-        });
-        res.json(updated);
-        return;
-      }
-
-      const draft = {
-        id: newDraftId,
-        createdAt: new Date().toISOString(),
-        topic,
-        variants,
-        activeVariantId: Object.keys(variants)[0] ?? null,
-        researchPack,
-        grounded,
-        sources,
-        visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-      };
-      deps.draftsDb.saveDraft(draft);
+      const draft = storeGeneratedDraft(deps.draftsDb, forceRedraft ? existing : undefined, newDraftId, {
+        topic, variants, researchPack, grounded, sources,
+        styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
+      });
       res.json(draft);
     } catch (err) {
       next(err);
@@ -518,38 +518,10 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         );
         validateVariants(variants, resolvedStyle, resolvedPlatform);
 
-        if (existing && wantsForceRedraft) {
-          const updated = deps.draftsDb.updateDraft(existing.id, {
-            topic,
-            variants,
-            researchPack,
-            grounded,
-            sources,
-            visualConfig: { ...existing.visualConfig, styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-            audioStatus: "idle",
-            audioPath: null,
-            stylePlan: null,
-            styleSetupComplete: false,
-            renderStatus: "draft",
-            renderError: null,
-            renderConfig: null,
-          });
-          res.json(updated);
-          return;
-        }
-
-        const draft = {
-          id: newDraftId,
-          createdAt: new Date().toISOString(),
-          topic,
-          variants,
-          activeVariantId: Object.keys(variants)[0] ?? null,
-          researchPack,
-          grounded,
-          sources,
-          visualConfig: { styleType: resolvedStyle, avatarId: null, themeColors: ["#2A2312", "#FFBE0B"], platform: resolvedPlatform, deliveryPreset: resolvedDelivery },
-        };
-        deps.draftsDb.saveDraft(draft);
+        const draft = storeGeneratedDraft(deps.draftsDb, wantsForceRedraft ? existing : undefined, newDraftId, {
+          topic, variants, researchPack, grounded, sources,
+          styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
+        });
         res.json(draft);
       } catch (err) {
         logger.error({ err }, "Research upload failed");

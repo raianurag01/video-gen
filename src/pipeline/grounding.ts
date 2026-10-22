@@ -5,11 +5,14 @@
 
 import type { WebContext } from "../agents/researcher/schemas";
 import type { Timeline } from "./timeline";
+import type { Destination } from "./destinationSpec";
+import { disclosureBlockReason, DisclosureRequiredError, type DisclosureDecisions } from "./disclosure";
 
 export interface GroundingState {
   grounded?: boolean;
   groundingNote?: string | null;
   researchPack?: unknown;
+  disclosures?: DisclosureDecisions;
 }
 
 // Drafts saved before `grounded` existed have no flag; the research pack is
@@ -80,10 +83,18 @@ export class NotGroundedError extends Error {
  * The one gate on every path that turns a draft into a video or a listing:
  * render, timeline render, scene patch, export, chapter package, MCP render
  * and publish. Throws NotGroundedError when nothing has checked the claims.
+ *
+ * With a destination (export), the draft must also have an AI / synthetic-
+ * content disclosure decision recorded for it; DisclosureRequiredError if not.
+ * Grounding is checked first, so an ungrounded draft is always refused as that.
  */
-export function assertPublishable(draft: GroundingState): void {
+export function assertPublishable(draft: GroundingState, destination?: Destination): void {
   const blocked = publishBlockReason(draft);
   if (blocked) throw new NotGroundedError(blocked);
+  if (destination) {
+    const undisclosed = disclosureBlockReason(draft, destination);
+    if (undisclosed) throw new DisclosureRequiredError(undisclosed);
+  }
 }
 
 // Web citations go into a public description, so only real http(s) URLs pass.

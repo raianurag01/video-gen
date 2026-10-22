@@ -9,6 +9,8 @@ import { trimTrailingSilence } from "../../services/audioMaster";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { assertPublishable, clearedByEdit, restoredByRecheck } from "../../pipeline/grounding";
+import { DESTINATION_IDS, isDestination } from "../../pipeline/destinationSpec";
+import { renderDisclosureChecklist, type DisclosureDecision } from "../../pipeline/disclosure";
 import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import {
   getStyleSpec,
@@ -183,7 +185,14 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const draftId = String(req.params.draftId);
       const draft = deps.draftsDb.getDraft(draftId);
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      const { presets, destination } = (req.body ?? {}) as { presets?: string[]; destination?: string };
+      // Grounding first, so an ungrounded draft is refused as that whatever else is missing.
       assertPublishable(draft);
+      if (!isDestination(destination)) {
+        res.status(400).json({ error: `destination is required, one of: ${DESTINATION_IDS.join(", ")}` });
+        return;
+      }
+      assertPublishable(draft, destination);
 
       const master = path.resolve(deps.outputBase, draftId, "final_render.mp4");
       if (!fs.existsSync(master)) {
@@ -191,11 +200,18 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const { presets } = (req.body ?? {}) as { presets?: string[] };
       const ids = Array.isArray(presets) && presets.length ? presets : ["master_mp4"];
 
-      const files = await exportMaster(master, path.resolve(deps.outputBase, draftId, "exports"), ids);
+      const exportDir = path.resolve(deps.outputBase, draftId, "exports");
+      const files = await exportMaster(master, exportDir, ids);
+      // The checklist covers this destination and every other one already decided.
+      const decided = DESTINATION_IDS.filter((d) => d !== destination && draft.disclosures?.[d]);
+      const checklist = path.join(exportDir, "DISCLOSURE.md");
+      fs.mkdirSync(exportDir, { recursive: true });
+      fs.writeFileSync(checklist, renderDisclosureChecklist(draft.topic, draft.disclosures ?? {}, [destination, ...decided]), "utf8");
       res.json({
+        destination,
+        disclosure: toOutputUrl(checklist),
         files: files.map((f) => ({
           ...f,
           // Absolute paths do not belong in an API response; the static handler
@@ -205,6 +221,35 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
           sizeMB: Number((f.sizeBytes / 1048576).toFixed(2)),
         })),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/disclosure/:draftId — record the AI / synthetic-content
+  // decision for one destination. Export refuses a destination without one.
+  router.post("/jobs/disclosure/:draftId", validate(Bodies.recordDisclosure), (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      const { destination, aiLabel, reason } = (req.body ?? {}) as { destination?: string; aiLabel?: "label" | "none"; reason?: string };
+      if (!isDestination(destination)) {
+        res.status(400).json({ error: `destination is required, one of: ${DESTINATION_IDS.join(", ")}` });
+        return;
+      }
+      if (aiLabel !== "label" && aiLabel !== "none") {
+        res.status(400).json({ error: 'aiLabel is required: "label" or "none"' });
+        return;
+      }
+      if (aiLabel === "none" && !reason?.trim()) {
+        res.status(400).json({ error: "a reason is required when no AI label will be applied" });
+        return;
+      }
+      const decision: DisclosureDecision = { aiLabel, decidedAt: new Date().toISOString(), ...(reason?.trim() ? { reason: reason.trim() } : {}) };
+      const disclosures = { ...(draft.disclosures ?? {}), [destination]: decision };
+      deps.draftsDb.updateDraft(draftId, { disclosures });
+      res.json({ draftId, disclosures });
     } catch (err) {
       next(err);
     }

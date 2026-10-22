@@ -423,6 +423,25 @@
                 <div id="export-panel" class="hidden w-full mt-4 pt-4 border-t border-zinc-800">
                   <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Export</p>
                   <div id="export-choices" class="space-y-1.5 mb-3"></div>
+                  <select id="export-destination" class="w-full mb-2 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+                    <option value="youtube_long">YouTube (long-form)</option>
+                    <option value="youtube_shorts">YouTube Shorts</option>
+                    <option value="tiktok">TikTok</option>
+                    <option value="reels">Instagram / Facebook Reels</option>
+                    <option value="linkedin">LinkedIn</option>
+                    <option value="x">X</option>
+                  </select>
+                  <!-- Export is refused until this decision is recorded for the destination. -->
+                  <label class="flex items-start gap-2 mb-1 text-[11px] text-zinc-300 cursor-pointer select-none">
+                    <input type="radio" name="export-ai-label" value="label" checked class="mt-0.5 accent-turmeric" />
+                    <span>I will apply this platform's AI-generated content label</span>
+                  </label>
+                  <label class="flex items-start gap-2 mb-1 text-[11px] text-zinc-300 cursor-pointer select-none">
+                    <input type="radio" name="export-ai-label" value="none" class="mt-0.5 accent-turmeric" />
+                    <span>No label is needed, because:</span>
+                  </label>
+                  <input id="export-ai-reason" type="text" maxlength="500" placeholder="reason (required for no label)"
+                    class="w-full mb-3 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-[11px] text-zinc-200" />
                   <button id="export-run" class="w-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 transition">Create files</button>
                   <div id="export-results" class="hidden mt-3 space-y-1.5 text-[10px]"></div>
                 </div>
@@ -2233,13 +2252,21 @@
     out.classList.remove('hidden');
     out.innerHTML = '<div class="text-zinc-500">Working…</div>';
     try {
+      const destination = document.getElementById('export-destination').value;
+      const aiLabel = document.querySelector('input[name="export-ai-label"]:checked')?.value || 'label';
+      const reason = document.getElementById('export-ai-reason').value;
+      const decided = await fetch(`/api/jobs/disclosure/${draftId}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ destination, aiLabel, reason }),
+      });
+      if (!decided.ok) throw new Error((await decided.json()).error || decided.statusText);
       const res = await fetch(`/api/jobs/export/${draftId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ presets: picks }),
+        body: JSON.stringify({ presets: picks, destination }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      out.innerHTML = data.files.map((f) => `
+      out.innerHTML = (data.disclosure ? `<a href="${data.disclosure}" download class="block text-turmeric hover:underline mb-1">DISCLOSURE.md: upload checklist</a>` : '') + data.files.map((f) => `
         <div class="border border-zinc-800 rounded-lg px-2.5 py-2">
           <a href="${f.url}" download class="text-turmeric hover:underline">${f.label}</a>
           <span class="text-zinc-600"> · ${f.width}x${f.height} · ${f.sizeMB}MB</span>

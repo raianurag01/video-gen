@@ -44,6 +44,29 @@ export interface Manifest {
   licences: Array<{ source: string; url: string; note: string }>;
   /** What the operator still has to check themselves. */
   verifyYourself: string[];
+  /**
+   * The voice and music plan the files were made under, and the date its terms
+   * were last read. From ELEVENLABS_PLAN_TIER / ELEVENLABS_TERMS_CHECKED_ON;
+   * null when unrecorded, because commercial rights turn on the plan.
+   */
+  providerTerms: {
+    voice: ProviderTerms;
+    music: ProviderTerms;
+  };
+}
+
+export interface ProviderTerms {
+  provider: string;
+  planTier: string | null;
+  termsCheckedOn: string | null;
+}
+
+function elevenLabsTerms(): ProviderTerms {
+  return {
+    provider: "elevenlabs",
+    planTier: process.env.ELEVENLABS_PLAN_TIER?.trim() || null,
+    termsCheckedOn: process.env.ELEVENLABS_TERMS_CHECKED_ON?.trim() || null,
+  };
 }
 
 /**
@@ -125,6 +148,7 @@ export function buildManifest(
     assets,
     licences,
     verifyYourself: verify,
+    providerTerms: { voice: elevenLabsTerms(), music: elevenLabsTerms() },
   };
 }
 
