@@ -93,6 +93,17 @@ export const TYPICAL_SHORT: VideoProfile = {
   transcribeSeconds: 0,
 };
 
+/** A 10-minute long-form explainer: ~1,500 words, 12-24 scenes, one still each. */
+export const TYPICAL_LONG: VideoProfile = {
+  durationSeconds: 600,
+  narrationChars: 9_000,      // ~1,500 words at 150 wpm
+  llmInputTokens: 150_000,    // longer source, longer script, more style passes
+  llmOutputTokens: 30_000,
+  generatedBrollClips: 20,
+  brollSecondsEach: 5,
+  transcribeSeconds: 0,
+};
+
 export interface StackChoice {
   tts: "elevenlabs" | "xai";
   llm: "gemini-flash" | "grok-4.3" | "grok-4.6";

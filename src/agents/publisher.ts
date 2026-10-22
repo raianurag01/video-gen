@@ -3,6 +3,7 @@ import type { Script } from "./scriptWriter";
 import { callGemini } from "../core/geminiRetry";
 import { zodToGemini } from "../core/zodToGemini";
 import { logger } from "../core/logger";
+import type { MetadataStyle } from "../pipeline/destinationSpec";
 import { getRelevantLessons, formatLessonsBlock } from "../pipeline/agentMemory";
 
 export interface PublishMetadata {
@@ -15,7 +16,9 @@ export interface PublishMetadata {
   sources?: string[];
 }
 
-export type Platform = "youtube" | "instagram" | "x";
+// The metadata styles are the destination registry's: each destination row
+// names the one it is written in.
+export type Platform = MetadataStyle;
 
 // Only YouTube descriptions have room for a source list; the short-form
 // platforms get the list in `sources` for the uploader to place.

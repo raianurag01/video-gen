@@ -14,6 +14,7 @@ import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styl
 import { resolvePlatform } from "../../pipeline/platformSpec";
 import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck, timelineWording } from "../../pipeline/grounding";
 import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
+import { DESTINATIONS, isDestination } from "../../pipeline/destinationSpec";
 import { resolveDeliveryPreset, needsNarration } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import { ResearcherAgent } from "../../agents/researcher";
@@ -27,6 +28,8 @@ import { Bodies, draftIdParam, isValidDraftId } from "../schemas";
 
 const VALID_PUBLISH_PLATFORMS: PublishPlatform[] = ["youtube", "instagram", "x"];
 function resolvePublishPlatform(v: unknown): PublishPlatform {
+  // A destination id writes metadata the way its row says to.
+  if (isDestination(v)) return DESTINATIONS[v].metadataStyle;
   return VALID_PUBLISH_PLATFORMS.includes(v as PublishPlatform) ? (v as PublishPlatform) : "youtube";
 }
 

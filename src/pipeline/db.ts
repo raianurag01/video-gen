@@ -2,6 +2,8 @@ import { db, tx } from "../core/sqlite";
 import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
+import { DESTINATIONS, draftDestination, type Destination } from "./destinationSpec";
+import { destinationCapUsd, setDraftCapResolver } from "../core/budgetGuard";
 import type { DeliveryPresetId } from "./deliverySpec";
 import type { ImageSource } from "./imageSourcing";
 import type { WhiteboardArtStyle } from "./artStyleSpec";
@@ -42,6 +44,8 @@ export interface VisualConfig {
   avatarId: string | null;
   themeColors: string[];
   platform?: Platform;
+  /** Where the finished file goes. Falls back to the one `platform` implies. */
+  destination?: Destination;
   artStyle?: WhiteboardArtStyle;
   /**
    * Which file this draft becomes. Chosen BEFORE the script is written, because
@@ -380,3 +384,12 @@ export class DraftsDB {
     });
   }
 }
+
+// A draft made for a destination spends under that destination's cap: a
+// 10-minute long-form costs several shorts, and one default cap fits neither.
+setDraftCapResolver((draftId) => {
+  const row = db.prepare("SELECT data FROM drafts WHERE id = ?").get(draftId) as { data?: string } | undefined;
+  if (!row) return undefined;
+  const dest = draftDestination(JSON.parse(row.data || "{}").visualConfig);
+  return dest ? destinationCapUsd(dest, DESTINATIONS[dest].maxSpendUsd) : undefined;
+});

@@ -22,6 +22,21 @@ export function capUsd(name: string, fallbackUsd: string): number {
   return inr ? value / USD_TO_INR_RATE : value;
 }
 
+/**
+ * A draft's own cap, from its destination (see destinationSpec.ts). Registered
+ * by the drafts store so this module does not reach into draft storage.
+ */
+let draftCapResolver: ((draftId: string) => number | undefined) | undefined;
+
+export function setDraftCapResolver(fn: (draftId: string) => number | undefined): void {
+  draftCapResolver = fn;
+}
+
+/** A destination's per-draft cap; FINANCIAL_MAX_DRAFT_COST_<DESTINATION>_USD/_INR overrides the table. */
+export function destinationCapUsd(destination: string, tableUsd: number): number {
+  return capUsd(`FINANCIAL_MAX_DRAFT_COST_${destination.toUpperCase()}`, String(tableUsd));
+}
+
 export interface BudgetStatus {
   canProceed: boolean;
   reason?: string;
@@ -210,7 +225,9 @@ export const METERED_INSIDE = Symbol("metered-inside");
 export function checkSpend(label: string, draftId: string | undefined, estimateUsd: number): void {
   const scope = currentSpendScope();
   const id = draftId ?? scope?.id;
-  const cap = !draftId && scope?.maxUsd !== undefined ? scope.maxUsd : undefined;
+  const cap = !draftId && scope?.maxUsd !== undefined
+    ? scope.maxUsd
+    : draftId ? draftCapResolver?.(draftId) : undefined;
   const status = budgetGuard.evaluateBudget(id, estimateUsd, cap);
   if (!status.canProceed) {
     logger.warn({ label, draftId: id, estimateUsd }, "Spend blocked by budget cap");
