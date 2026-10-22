@@ -17,6 +17,8 @@ import { buildManifest, renderCredits, type AssetRecord } from "../pipeline/prov
 import { createHash } from "crypto";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
+import { videoFormatOf } from "../pipeline/musicBrief";
+import { draftDestination } from "../pipeline/destinationSpec";
 import { logger } from "../core/logger";
 
 /**
@@ -316,7 +318,10 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       const durationSeconds = probeMediaDuration(finalOutputPath) || variant?.meta.totalSeconds || 0;
       if (durationSeconds <= 0) return;
       const brief = draft.musicBrief
-        || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType, draftId) : null);
+        || (variant ? await deps.styleDirector.buildMusicBrief(
+          draft.topic, variant, styleType, draftId,
+          videoFormatOf(durationSeconds, draftDestination(draft.visualConfig))
+        ) : null);
       const musicPath = brief
         ? await spend("music.compose", draftId, ESTIMATE.music(), () =>
             composeScore(brief, Math.round(durationSeconds * 1000), draftId),
