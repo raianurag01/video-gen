@@ -33,12 +33,13 @@ function slugPhrase(url: string): string {
 async function pickMostRelevant(
   descriptions: string[],
   keyword: string,
-  sceneContext: string
+  sceneContext: string,
+  draftId?: string
 ): Promise<number> {
   if (descriptions.length <= 1) return 0;
   try {
     const list = descriptions.map((d, i) => `${i}: ${d}`).join("\n");
-    checkSpend("pexels.pickVideo", undefined, ESTIMATE.llm(2000));
+    checkSpend("pexels.pickVideo", draftId, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
       model: getModelName(),
       contents: `A short-form video scene needs a background stock clip.
@@ -50,7 +51,7 @@ ${list}
 
 Reply with ONLY the single index number (0-${descriptions.length - 1}) of the clip whose content best matches the scene intent. Just the number, nothing else.`,
     });
-    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.pickVideo");
+    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.pickVideo", draftId);
     const n = parseInt((response.text ?? "").replace(/[^0-9]/g, "").slice(0, 2), 10);
     return Number.isInteger(n) && n >= 0 && n < descriptions.length ? n : 0;
   } catch {
@@ -82,7 +83,7 @@ function pickBestFile(
 // instead of blindly taking Pexels' first result for the keyword — the first
 // result is often only loosely on-topic. Falls back to the first candidate if
 // ranking is unavailable.
-export async function fetchStockClip(keyword: string, destDir: string, sceneContext?: string): Promise<string | null> {
+export async function fetchStockClip(keyword: string, destDir: string, sceneContext?: string, draftId?: string): Promise<string | null> {
   const apiKey = process.env.PEXELS_API_KEY;
   if (!apiKey) return null;
 
@@ -109,7 +110,7 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     let chosenIdx = 0;
     if (sceneContext && videos.length > 1) {
       const descriptions = videos.map((v) => slugPhrase(v.url ?? keyword));
-      chosenIdx = await pickMostRelevant(descriptions, keyword, sceneContext);
+      chosenIdx = await pickMostRelevant(descriptions, keyword, sceneContext, draftId);
       logger.info(`[PEXELS RELEVANCE] "${keyword}" → picked candidate ${chosenIdx}: "${descriptions[chosenIdx]}"`);
     }
 
@@ -447,7 +448,7 @@ async function rankPhotos(
     if (visual !== RANKER_UNAVAILABLE) return visual;
   }
 
-  return rankByAltText(photos, keyword, sceneContext);
+  return rankByAltText(photos, keyword, sceneContext, draftId);
 }
 
 /** Neither ranker could run at all — distinct from "looked and rejected all". */
@@ -498,13 +499,14 @@ export async function rankByImage(
 export async function rankByAltText(
   photos: PexelsPhoto[],
   keyword: string,
-  sceneContext: string
+  sceneContext: string,
+  draftId?: string
 ): Promise<number> {
   const described = photos
     .map((p, i) => `${i}: ${p.alt?.trim() || "(no description)"}`)
     .join("\n");
   try {
-    checkSpend("pexels.rankAltText", undefined, ESTIMATE.llm(2000));
+    checkSpend("pexels.rankAltText", draftId, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
       model: getModelName(),
       contents: `A short-form video scene needs a still photograph.
@@ -548,7 +550,7 @@ Reply with ONLY one of:
 
 Nothing else.`,
     });
-    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.rankAltText");
+    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.rankAltText", draftId);
     const raw = (response.text ?? "").trim();
     if (/none/i.test(raw)) return NO_ACCEPTABLE_PHOTO;
     const n = parseInt(raw.replace(/[^0-9]/g, "").slice(0, 2), 10);

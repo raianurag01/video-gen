@@ -80,6 +80,10 @@ export function geminiVisionDetector(batchSize = 12): SubjectDetector {
     async detect(srcPath, times, srcWidth, _srcHeight) {
       const workDir = path.join(path.dirname(srcPath), ".reframe_frames");
       const out: SubjectSample[] = [];
+      // The whole job's cost, checked once up front. The per-batch checks below
+      // swallow a refusal into a centre fallback, which would otherwise run a
+      // job the cap cannot afford one batch at a time.
+      checkSpend("vision.reframe.job", undefined, ESTIMATE.vision(times.length));
 
       for (let i = 0; i < times.length; i += batchSize) {
         const batch = times.slice(i, i + batchSize);

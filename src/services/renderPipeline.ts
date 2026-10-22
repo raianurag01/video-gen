@@ -120,7 +120,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       const kw: Record<number, string> = {};
       for (const s of plan.scenes ?? []) kw[Number(s.sceneId)] = String(s.keyword ?? "");
       matchedScenes = await deps.assetMatcher.matchSceneAssetsWithStock(
-        rendererScenes, kw, path.join(outputDir, "stock")
+        rendererScenes, kw, path.join(outputDir, "stock"), draftId
       );
     } else if (styleType === "whiteboard" || styleType === "typography") {
       matchedScenes = rendererScenes;

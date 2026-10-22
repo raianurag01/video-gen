@@ -26,6 +26,7 @@ import { refineMoments, type Moment } from "../../pipeline/moments";
 import type { Platform } from "../../pipeline/platformSpec";
 import type { Segment, Timeline } from "../../pipeline/timeline";
 import { reframeVideo, centerDetector, geminiVisionDetector } from "../../services/reframe";
+import { withSpendScope } from "../../core/spendScope";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
 
@@ -54,6 +55,14 @@ const upload = multer({
     cb(null, true);
   },
 });
+
+/**
+ * Ledger id for paid work on an uploaded video. It has no draft yet, so its
+ * calls are booked, and capped, under the asset instead of under nothing.
+ */
+export function mediaSpendId(assetId: string): string {
+  return `media:${assetId}`;
+}
 
 export function createMediaRoutes(): Router {
   const router = Router();
@@ -183,11 +192,11 @@ export function createMediaRoutes(): Router {
 
       void (async () => {
         try {
-          const transcript = await transcribeMedia(asset.srcPath, {
+          const transcript = await withSpendScope({ id: mediaSpendId(id) }, () => transcribeMedia(asset.srcPath, {
             workDir: path.join(MEDIA_DERIVED_DIR, id),
             diarize: diarize ?? true,
             languageCode,
-          });
+          }));
           store.update(id, { transcript });
         } catch (err) {
           logger.error({ id, error: (err as Error).message }, "Transcription failed");
@@ -277,8 +286,7 @@ export function createMediaRoutes(): Router {
       }
       const { platform, maxResults } = (req.body ?? {}) as { platform?: Platform; maxResults?: number };
 
-      momentExtractor
-        .extract(asset.transcript, { platform, maxResults })
+      withSpendScope({ id: mediaSpendId(asset.id) }, () => momentExtractor.extract(asset.transcript!, { platform, maxResults }))
         .then((moments) => res.json({ id: asset.id, platform: platform ?? "general", moments }))
         .catch(next);
     } catch (err) {
@@ -359,12 +367,12 @@ export function createMediaRoutes(): Router {
 
       void (async () => {
         try {
-          const result = await reframeVideo(asset.srcPath, outputPath, {
+          const result = await withSpendScope({ id: mediaSpendId(id) }, () => reframeVideo(asset.srcPath, outputPath, {
             targetAspect,
             sampleIntervalSeconds,
             // Vision costs money per batch, so it is never the default.
             detector: detector === "vision" ? geminiVisionDetector() : centerDetector,
-          });
+          }));
           logger.info({ id, keyframes: result.keyframes.length }, "Reframe finished");
         } catch (err) {
           logger.error({ id, error: (err as Error).message }, "Reframe failed");
