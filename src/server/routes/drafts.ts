@@ -13,7 +13,8 @@ import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { resolveStyleType, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { resolvePlatform, type Platform } from "../../pipeline/platformSpec";
 import { collectSources, assertPublishable, clearedByEdit, restoredByRecheck, timelineWording } from "../../pipeline/grounding";
-import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
+import { checkScriptsAgainstPack, type UnsupportedSentence } from "../../pipeline/groundingCheck";
+import { spend, ESTIMATE, METERED_INSIDE } from "../../core/budgetGuard";
 import { DESTINATIONS, isDestination } from "../../pipeline/destinationSpec";
 import { resolveDeliveryPreset, needsNarration, type DeliveryPresetId } from "../../pipeline/deliverySpec";
 import { distillAndStore } from "../../pipeline/agentMemory";
@@ -38,6 +39,8 @@ interface GeneratedScripts {
   variants: ScriptDraft["variants"];
   researchPack: ScriptDraft["researchPack"];
   grounded: boolean;
+  groundingNote?: string | null;
+  groundingUnsupported?: UnsupportedSentence[];
   sources: string[];
   styleType: StyleType;
   platform: Platform;
@@ -61,6 +64,8 @@ function storeGeneratedDraft(
     activeVariantId: Object.keys(g.variants)[0] ?? null,
     researchPack: g.researchPack,
     grounded: g.grounded,
+    groundingNote: g.groundingNote ?? null,
+    groundingUnsupported: g.groundingUnsupported ?? [],
     sources: g.sources,
   };
   const pacing = { styleType: g.styleType, platform: g.platform, deliveryPreset: g.deliveryPreset };
@@ -160,7 +165,7 @@ async function researchThenGenerate(
   draftId: string,
   enableWebGrounding?: boolean,
   deliveryPreset?: string
-): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null; grounded: boolean; sources: string[] }> {
+): Promise<{ topic: string; variants: Record<string, Script>; researchPack: ResearchPack | null; grounded: boolean; groundingNote?: string; groundingUnsupported?: UnsupportedSentence[]; sources: string[] }> {
   try {
     const researchResult = await researcher.run(
       { sourceText, platform: resolvedPlatform as any, styleHint: resolvedStyle as any },
@@ -172,7 +177,8 @@ async function researchThenGenerate(
       );
       return {
         topic: researchResult.pack.topic || topic, variants, researchPack: researchResult.pack,
-        grounded: true, sources: collectSources(researchResult.webContext),
+        ...(await checkNewScripts(researchResult.pack, variants, draftId)),
+        sources: collectSources(researchResult.webContext),
       };
     }
     logger.warn({ error: researchResult.error }, "ResearcherAgent failed verification — falling back to raw-text script generation");
@@ -182,6 +188,40 @@ async function researchThenGenerate(
   const { topic, variants } = await scriptwriter.generateVariants(sourceText, resolvedStyle, resolvedPlatform, null, deliveryPreset, draftId);
   // Nothing verified this script's claims; publish-draft refuses it.
   return { topic, variants, researchPack: null, grounded: false, sources: [] };
+}
+
+interface NewScriptGrounding {
+  grounded: boolean;
+  groundingNote: string;
+  groundingUnsupported: UnsupportedSentence[];
+}
+
+/**
+ * Checks freshly written scripts against the pack they were written from.
+ * `grounded` is the check's verdict, never assumed: the writer can add claims
+ * the pack does not hold (its own embellishment, or web framing), and only
+ * this catches them. A check that cannot run leaves the draft ungrounded.
+ */
+async function checkNewScripts(pack: ResearchPack, variants: Record<string, Script>, draftId: string): Promise<NewScriptGrounding> {
+  try {
+    const chars = JSON.stringify(variants).length + JSON.stringify(pack.claims ?? []).length;
+    const check = await spend("grounding.check", draftId, ESTIMATE.llm(chars),
+      () => checkScriptsAgainstPack(pack, variants, draftId), METERED_INSIDE);
+    return check.ok
+      ? { grounded: true, groundingNote: `Checked against the sources on ${new Date().toISOString()}.`, groundingUnsupported: [] }
+      : {
+        grounded: false,
+        groundingNote: `The check found ${check.unsupported.length} sentence(s) the sources don't support. Revise them, then re-check.`,
+        groundingUnsupported: check.unsupported,
+      };
+  } catch (err) {
+    logger.warn({ draftId, error: (err as Error).message }, "Grounding check of new scripts failed");
+    return {
+      grounded: false,
+      groundingNote: `The claims could not be checked (${(err as Error).message}). Re-check before rendering.`,
+      groundingUnsupported: [],
+    };
+  }
 }
 
 function draftScriptMismatch(draft: ScriptDraft): boolean {
@@ -354,7 +394,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         topic: researchResult.pack.topic || topic,
         variants,
         researchPack: researchResult.pack,
-        grounded: true,
+        ...(await checkNewScripts(researchResult.pack, variants, newDraftId)),
         sources: collectSources(researchResult.webContext),
         styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
       });
@@ -388,13 +428,13 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       // Minted before the first paid call so research + scriptwriting are
       // charged to this draft rather than to nobody.
       const newDraftId = mintDraftId(existing?.id ?? draftId);
-      const { topic, variants, researchPack, grounded, sources } = await researchThenGenerate(
+      const { topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources } = await researchThenGenerate(
         researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, enableWebGrounding, resolvedDelivery
       );
       validateVariants(variants, resolvedStyle, resolvedPlatform);
 
       const draft = storeGeneratedDraft(deps.draftsDb, forceRedraft ? existing : undefined, newDraftId, {
-        topic, variants, researchPack, grounded, sources,
+        topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources,
         styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
       });
       res.json(draft);
@@ -426,7 +466,11 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const check = await checkScriptsAgainstPack(draft.researchPack, scripts, draftId);
       const grounding = check.ok
         ? restoredByRecheck()
-        : { grounded: false, groundingNote: `Re-check found ${check.unsupported.length} sentence(s) the sources don't support.` };
+        : {
+          grounded: false,
+          groundingNote: `Re-check found ${check.unsupported.length} sentence(s) the sources don't support.`,
+          groundingUnsupported: check.unsupported,
+        };
       deps.draftsDb.updateDraft(draftId, grounding);
       res.json({ draftId, ...grounding, unsupported: check.unsupported });
     } catch (err) {
@@ -513,13 +557,13 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         const resolvedPlatform = resolvePlatform(platform);
         const resolvedDelivery = resolveDeliveryPreset(deliveryPreset);
         const newDraftId = mintDraftId(existing?.id ?? draftId);
-        const { topic, variants, researchPack, grounded, sources } = await researchThenGenerate(
+        const { topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources } = await researchThenGenerate(
           researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, wantsWebGrounding, resolvedDelivery
         );
         validateVariants(variants, resolvedStyle, resolvedPlatform);
 
         const draft = storeGeneratedDraft(deps.draftsDb, wantsForceRedraft ? existing : undefined, newDraftId, {
-          topic, variants, researchPack, grounded, sources,
+          topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources,
           styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
         });
         res.json(draft);

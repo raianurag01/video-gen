@@ -1094,7 +1094,7 @@
       : '✗ Not grounded: claims not checked against the sources. Render, export and publish are blocked.';
     if (!grounded && data.groundingNote) text += '
 ' + data.groundingNote;
-    for (const u of unsupported || []) text += `
+    for (const u of unsupported || data.groundingUnsupported || []) text += `
 • Scene ${u.sceneId}: "${u.sentence}" (${u.why})`;
     badge.textContent = text;
     badge.className = 'text-xs whitespace-pre-line ' + (grounded ? 'text-emerald-400' : 'text-amber-400');

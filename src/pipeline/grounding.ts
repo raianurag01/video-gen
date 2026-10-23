@@ -30,8 +30,8 @@ export function publishBlockReason(draft: GroundingState): string | null {
 }
 
 /** The fields to write when a script's wording changes: it is unchecked until re-checked. */
-export function clearedByEdit(what: string): { grounded: false; groundingNote: string } {
-  return { grounded: false, groundingNote: `${what} on ${new Date().toISOString()}; not yet re-checked against the sources.` };
+export function clearedByEdit(what: string): { grounded: false; groundingNote: string; groundingUnsupported: [] } {
+  return { grounded: false, groundingNote: `${what} on ${new Date().toISOString()}; not yet re-checked against the sources.`, groundingUnsupported: [] };
 }
 
 // Effect params a viewer reads on screen. A counter's numbers are a claim as
@@ -66,8 +66,8 @@ export function timelineSaysKey(t: Timeline): string {
 }
 
 /** The fields to write when a re-check passes. */
-export function restoredByRecheck(): { grounded: true; groundingNote: string } {
-  return { grounded: true, groundingNote: `Re-checked against the sources on ${new Date().toISOString()}.` };
+export function restoredByRecheck(): { grounded: true; groundingNote: string; groundingUnsupported: [] } {
+  return { grounded: true, groundingNote: `Re-checked against the sources on ${new Date().toISOString()}.`, groundingUnsupported: [] };
 }
 
 /** Refusal from assertPublishable. `statusCode` makes the error handler answer 409. */

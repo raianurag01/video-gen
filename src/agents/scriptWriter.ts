@@ -157,7 +157,8 @@ ${EMPHASIS_CRAFT}`;
 function buildWebContextBlock(webContext?: WebContext | null): string {
   if (!webContext?.summary) return "";
   return `\n\n[LIVE WEB CONTEXT — as of ${webContext.asOf}. NOT verified against the source material above.
-Use only for framing or current-events color — never state as an established fact something only this section mentions.]
+Use only for framing or current-events color — never state as an established fact something only this section mentions.
+Every sentence of the narration is checked against the source material afterwards; a claim found only here fails that check.]
 ${webContext.summary}`;
 }
 

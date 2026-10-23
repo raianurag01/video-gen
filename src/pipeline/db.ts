@@ -124,6 +124,8 @@ export interface ScriptDraft {
   grounded?: boolean;
   /** Why `grounded` last changed: an edit that cleared it, or the re-check that restored it. */
   groundingNote?: string | null;
+  /** The sentences the last grounding check found unsupported, for the dashboard badge. */
+  groundingUnsupported?: Array<{ variantId?: string; sceneId: string | number; sentence: string; why: string }>;
   /** The AI / synthetic-content decision per destination; export needs one (disclosure.ts). */
   disclosures?: DisclosureDecisions;
   /** Web source URLs the research cited, for the published description. */
