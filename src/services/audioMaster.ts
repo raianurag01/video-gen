@@ -12,36 +12,95 @@ import { assertChunkOutput, spawnFfmpeg, probeMediaDuration as probeDuration } f
 export const MUSIC_GAIN_RANGE = { min: -12, max: 6, default: 0 };
 
 /**
- * The music bed, before ducking, as a linear multiplier.
+ * How the bed's level is set: measured, not fixed.
  *
- * 0.06, and it was 0.6 — twenty decibels too loud, which is why the narration
- * was hard to make out. Measured on a real narration clip against a real
- * generated score, the old value put the music BETWEEN the lines at -0.4 dB
- * relative to the speech: the bed was as loud as the voice.
+ * The voice track and the music stem (after the voice-band EQ below) are each
+ * measured for integrated loudness with ebur128, and the bed gain is whatever
+ * puts the music BED_BELOW_VOICE_DB under the voice. The user's gain
+ * (MUSIC_GAIN_RANGE) is applied on top of that, so its ceiling still means
+ * "at most 6 dB louder than the default balance", whatever the stem's level.
  *
- * Separation measured across a sweep at this geometry:
+ * A fixed multiplier cannot do this, because stems arrive at very different
+ * levels. The old fixed 0.06 was tuned on one stem; on the first live render
+ * (stem -18.7 LUFS, voice -15.2 LUFS) it left the bed at -45.5 LUFS, about
+ * 30 dB under the voice and inaudible in the gaps between lines.
  *
- *     bed 0.60  ->   -0.4 dB   (the old default: unusable)
- *     bed 0.18  ->    5.9 dB
- *     bed 0.12  ->    8.7 dB
- *     bed 0.06  ->   13.4 dB   (here)
- *     bed 0.05  ->   15.0 dB
- *
- * Speech over music wants the bed roughly 12-18 dB down, so 0.06 sits in the
- * middle of the band and leaves the gain control room in both directions.
- *
- * Worth recording: the sidechain duck was NOT the fault and was not changed. It
- * measures 7.6 dB of duck under speech, which is healthy. An initial reading
- * suggested it did nothing, but that was the measurement — during speech the
- * voice dominates the meter, so ducking is invisible unless the music is
- * isolated.
+ * Speech over music wants the bed roughly 12-18 dB down; 15 is the middle.
+ */
+export const BED_BELOW_VOICE_DB = 15;
+
+/** How far the measured correction may move a stem, so a near-silent one is not boosted into noise. */
+const AUTO_GAIN_RANGE_DB = { min: -40, max: 20 };
+
+/**
+ * Used only when a measurement fails: the old fixed bed, as a linear multiplier.
+ * A slightly-off bed beats a failed render.
  */
 export const MUSIC_BED = 0.06;
 
-/** dB offset to a linear multiplier on the bed. */
-export function musicVolumeFor(gainDb: number): number {
-  const clamped = Math.max(MUSIC_GAIN_RANGE.min, Math.min(MUSIC_GAIN_RANGE.max, gainDb || 0));
+/** The music EQ: carves the voice band's edges out of the score. Measured as it is mixed. */
+const MUSIC_EQ = "aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000";
+
+export interface MixLevels {
+  /** Integrated loudness of the narration, LUFS. */
+  voiceLufs: number;
+  /** Integrated loudness of the music after MUSIC_EQ, LUFS. */
+  musicLufs: number;
+}
+
+const clampDb = (v: number, r: { min: number; max: number }) => Math.max(r.min, Math.min(r.max, v));
+
+/**
+ * The bed gain in dB for measured levels and the user's offset, and where the
+ * bed then sits under the voice. `clamped` means the stem could not be moved
+ * far enough to hit the target.
+ */
+export function bedGainDb(levels: MixLevels, gainDb: number): { gainDb: number; bedBelowVoiceDb: number; clamped: boolean } {
+  const wanted = levels.voiceLufs - BED_BELOW_VOICE_DB - levels.musicLufs;
+  const auto = clampDb(wanted, AUTO_GAIN_RANGE_DB);
+  const total = auto + clampDb(gainDb || 0, MUSIC_GAIN_RANGE);
+  return {
+    gainDb: Number(total.toFixed(2)),
+    bedBelowVoiceDb: Number((levels.voiceLufs - (levels.musicLufs + total)).toFixed(1)),
+    clamped: auto !== wanted,
+  };
+}
+
+/** The bed as a linear multiplier: measured when levels are known, else the fixed fallback. */
+export function musicVolumeFor(gainDb: number, levels?: MixLevels | null): number {
+  if (levels) return Number(Math.pow(10, bedGainDb(levels, gainDb).gainDb / 20).toFixed(5));
+  const clamped = clampDb(gainDb || 0, MUSIC_GAIN_RANGE);
   return Number((MUSIC_BED * Math.pow(10, clamped / 20)).toFixed(4));
+}
+
+/** Integrated loudness from ebur128 over `input`, or null if it fails or is silence. */
+async function integratedLufs(input: string[], filter: string, signal?: AbortSignal): Promise<number | null> {
+  try {
+    const stderr = await spawnFfmpeg(["-hide_banner", "-nostats", ...input, "-af", `${filter},ebur128`, "-f", "null", "-"], signal);
+    const found = [...stderr.matchAll(/^\s*I:\s+(-?\d+(?:\.\d+)?) LUFS/gm)];
+    const lufs = found.length ? Number(found[found.length - 1][1]) : NaN;
+    return Number.isFinite(lufs) && lufs > -70 ? lufs : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Measures the narration and the EQ'd music as they enter the mix. Null if either fails. */
+export async function measureMixLevels(videoPath: string, musicPath: string, durationSeconds: number, signal?: AbortSignal): Promise<MixLevels | null> {
+  const voiceLufs = await integratedLufs(["-i", videoPath, "-map", "0:a:0"], "aformat=channel_layouts=stereo", signal);
+  const musicLufs = await integratedLufs(
+    ["-stream_loop", "-1", "-i", musicPath, "-t", String(durationSeconds)], MUSIC_EQ, signal);
+  return voiceLufs !== null && musicLufs !== null ? { voiceLufs, musicLufs } : null;
+}
+
+/** What the master mix did, for the render's quality flags. */
+export interface MixReport {
+  method: "measured" | "fallback";
+  levels: MixLevels | null;
+  bedGainDb: number | null;
+  /** Where the bed sits under the voice between lines, dB; null when unmeasured. */
+  bedBelowVoiceDb: number | null;
+  clamped: boolean;
 }
 
 /** Loudness statistics from loudnorm's analysis pass. */
@@ -113,7 +172,7 @@ export async function masterMixMusic(
   durationSeconds: number,
   signal?: AbortSignal,
   gainDb = 0
-): Promise<void> {
+): Promise<MixReport> {
   const resolvedVideo = path.resolve(videoPath);
   const resolvedMusic = path.resolve(musicPath);
   if (!fs.existsSync(resolvedVideo)) throw new Error(`master mix: video not found ${resolvedVideo}`);
@@ -125,15 +184,17 @@ export async function masterMixMusic(
   // [1:a] music: high/low-pass to carve space for the voice, then ducked by the
   // narration [0:a] via sidechaincompress; mixed back with the narration; whole
   // mix normalized to -14 LUFS; fade in at the top and out at the tail.
-  // release=600ms matches the 500-800ms "organic, not glitchy" range documented
-  // for professional ducking (Premiere Essential Sound fade guidance) — the
-  // original 350ms recovered from a duck slightly faster than that.
+  // release=200ms: narration pauses run 0.3-0.5 s, and a 600 ms release never
+  // let the bed back up inside one, so between lines it stayed ducked and the
+  // score was inaudible exactly where it should be heard.
   // The mix, up to but not including loudness normalisation. Built once and
   // reused by both loudnorm passes so the measurement describes exactly the
   // signal the second pass normalises.
+  const levels = await measureMixLevels(resolvedVideo, resolvedMusic, durationSeconds, signal);
+  const bed = levels ? bedGainDb(levels, gainDb) : null;
   const premix =
-    `[1:a]aformat=channel_layouts=stereo,highpass=f=200,lowpass=f=9000,volume=${musicVolumeFor(gainDb)}[mraw];` +
-    `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=600[mduck];` +
+    `[1:a]${MUSIC_EQ},volume=${musicVolumeFor(gainDb, levels)}[mraw];` +
+    `[mraw][0:a]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=200[mduck];` +
     `[0:a][mduck]amix=inputs=2:duration=first:dropout_transition=0`;
 
   // Two passes, not one. Single-pass loudnorm is a DYNAMIC normaliser: it
@@ -164,6 +225,13 @@ export async function masterMixMusic(
   const stderr = await spawnFfmpeg(args, signal);
   assertChunkOutput(tmpOut, stderr);
   fs.renameSync(tmpOut, resolvedVideo);
+  return {
+    method: levels ? "measured" : "fallback",
+    levels,
+    bedGainDb: bed?.gainDb ?? null,
+    bedBelowVoiceDb: bed?.bedBelowVoiceDb ?? null,
+    clamped: bed?.clamped ?? false,
+  };
 }
 
 // Trims dead air off the END of a narration clip — "professional editors
