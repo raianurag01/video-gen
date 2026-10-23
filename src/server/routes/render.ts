@@ -9,7 +9,8 @@ import { trimTrailingSilence } from "../../services/audioMaster";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
 import { assertPublishable, clearedByEdit, restoredByRecheck } from "../../pipeline/grounding";
-import { DESTINATION_IDS, isDestination } from "../../pipeline/destinationSpec";
+import { DESTINATIONS, DESTINATION_IDS, isDestination } from "../../pipeline/destinationSpec";
+import { renderFlags, safeZoneFlags, renderQualityMarkdown } from "../../pipeline/renderQuality";
 import { renderDisclosureChecklist, type DisclosureDecision } from "../../pipeline/disclosure";
 import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import {
@@ -211,9 +212,20 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const checklist = path.join(exportDir, "DISCLOSURE.md");
       fs.mkdirSync(exportDir, { recursive: true });
       fs.writeFileSync(checklist, renderDisclosureChecklist(draft.topic, draft.disclosures ?? {}, [destination, ...decided]), "utf8");
+      // Flagged, never blocked (owner decision): the pack says what is wrong
+      // with the render, and the export goes ahead.
+      const dest = DESTINATIONS[destination];
+      const qualityFlags = [
+        ...renderFlags(draft.renderQuality),
+        ...safeZoneFlags(draft.renderQuality?.scenes ?? [], dest),
+      ];
+      const qualityFile = path.join(exportDir, "QUALITY.md");
+      fs.writeFileSync(qualityFile, renderQualityMarkdown(dest, qualityFlags, !!draft.renderQuality), "utf8");
       res.json({
         destination,
         disclosure: toOutputUrl(checklist),
+        quality: toOutputUrl(qualityFile),
+        qualityFlags,
         files: files.map((f) => ({
           ...f,
           // Absolute paths do not belong in an API response; the static handler

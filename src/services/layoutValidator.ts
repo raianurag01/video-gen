@@ -1,6 +1,12 @@
+import type { CaptionBox, LayoutBreach } from "../pipeline/renderQuality";
+
 export interface LayoutValidationResult {
   success: boolean;
   errors: string[];
+  /** The visible subtitle box, canvas pixels; null when there is none. */
+  captionBox?: CaptionBox | null;
+  /** Each edge the box passed the envelope by, and how far. */
+  breaches?: LayoutBreach[];
 }
 
 // canvasWidth/canvasHeight MUST be the viewport the page is actually laid out
@@ -15,6 +21,8 @@ export async function validateVideoLayout(
 
   const result = await page.evaluate(([W, H]: [number, number]) => {
     const issues: string[] = [];
+    const breaches: Array<{ edge: "top" | "bottom" | "left" | "right"; overflowPx: number }> = [];
+    let box: { left: number; top: number; right: number; bottom: number } | null = null;
     // Recalibrated to the most conservative envelope across TikTok (blocked
     // bottom 20%/right 10%/top 10%, safe center 15-75%), Instagram Reels
     // (blocked bottom 25%/right 12%/top 8%, safe center 15-70%), and YouTube
@@ -43,6 +51,10 @@ export async function validateVideoLayout(
       issues.push("BoundingBox: #subtitle-wrap not found in DOM");
     } else if (wrapVisible) {
       const r = subtitleWrap.getBoundingClientRect();
+      box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      if (r.width > MAX_SUBTITLE_WIDTH) breaches.push({ edge: "right", overflowPx: r.width - MAX_SUBTITLE_WIDTH });
+      if (r.top < H_MARGIN_TOP) breaches.push({ edge: "top", overflowPx: H_MARGIN_TOP - r.top });
+      if (r.bottom > H - H_MARGIN_BOTTOM) breaches.push({ edge: "bottom", overflowPx: r.bottom - (H - H_MARGIN_BOTTOM) });
       if (r.width > MAX_SUBTITLE_WIDTH) {
         issues.push(
           `BoundingBox: #subtitle-wrap width ${r.width.toFixed(1)}px exceeds ${MAX_SUBTITLE_WIDTH}px`
@@ -143,9 +155,9 @@ export async function validateVideoLayout(
       }
     }
 
-    return issues;
+    return { issues, box, breaches };
   }, [canvasWidth, canvasHeight]);
 
-  errors.push(...result);
-  return { success: errors.length === 0, errors };
+  errors.push(...result.issues);
+  return { success: errors.length === 0, errors, captionBox: result.box, breaches: result.breaches };
 }

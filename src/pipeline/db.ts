@@ -5,6 +5,7 @@ import type { Platform } from "./platformSpec";
 import { DESTINATIONS, type Destination } from "./destinationSpec";
 import { draftDestination } from "./platformSpec";
 import type { DisclosureDecisions } from "./disclosure";
+import type { RenderQuality } from "./renderQuality";
 import { destinationCapUsd, setDraftCapResolver } from "../core/budgetGuard";
 import type { DeliveryPresetId } from "./deliverySpec";
 import type { ImageSource } from "./imageSourcing";
@@ -130,6 +131,8 @@ export interface ScriptDraft {
    * is refused until a script is revised or regenerated. Null otherwise.
    */
   lengthBlocked?: string | null;
+  /** How the last render actually came out: caption fit and the music outcome (renderQuality.ts). */
+  renderQuality?: RenderQuality;
   /** The sentences the last grounding check found unsupported, for the dashboard badge. */
   groundingUnsupported?: Array<{ variantId?: string; sceneId: string | number; sentence: string; why: string }>;
   /** The AI / synthetic-content decision per destination; export needs one (disclosure.ts). */

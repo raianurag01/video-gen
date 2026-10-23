@@ -3,7 +3,7 @@ import fs from "fs";
 import { DraftsDB, StyleType, getActiveVariant } from "../pipeline/db";
 import { StyleDirectorAgent } from "../agents/styleDirector";
 import { AssetMatcherAgent } from "../agents/assetMatcher";
-import { VideoRenderer, type NarrationOutput } from "./videoRenderer";
+import { VideoRenderer, layoutReportPath, type NarrationOutput } from "./videoRenderer";
 import { resolveRenderPreset } from "./renderPresets";
 import { masterMixMusic } from "./audioMaster";
 import { composeScore } from "./musicComposer";
@@ -19,6 +19,15 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { videoFormatOf } from "../pipeline/musicBrief";
 import { draftDestination } from "../pipeline/platformSpec";
+import { BED_BAND_DB, type MusicQuality, type RenderQuality, type SceneLayoutReport } from "../pipeline/renderQuality";
+
+function readLayoutReport(chunkPath: string): SceneLayoutReport | null {
+  try {
+    return JSON.parse(fs.readFileSync(layoutReportPath(chunkPath), "utf8")) as SceneLayoutReport;
+  } catch {
+    return null;
+  }
+}
 import { logger } from "../core/logger";
 
 /**
@@ -310,13 +319,14 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
     }
   }
 
-  async function applyMusicMaster(draftId: string, finalOutputPath: string, styleType: StyleType, signal?: AbortSignal): Promise<void> {
+  /** Scores and mixes the master, and says how that went: a failure is reported, never passed off as success. */
+  async function applyMusicMaster(draftId: string, finalOutputPath: string, styleType: StyleType, signal?: AbortSignal): Promise<MusicQuality> {
     const draft = deps.draftsDb.getDraft(draftId);
-    if (!draft || draft.musicEnabled === false) return;
+    if (!draft || draft.musicEnabled === false) return { status: "off", bedBelowVoiceDb: null };
     try {
       const variant = getActiveVariant(draft);
       const durationSeconds = probeMediaDuration(finalOutputPath) || variant?.meta.totalSeconds || 0;
-      if (durationSeconds <= 0) return;
+      if (durationSeconds <= 0) return { status: "failed", bedBelowVoiceDb: null, detail: "the render has no duration to score" };
       const brief = draft.musicBrief
         || (variant ? await deps.styleDirector.buildMusicBrief(
           draft.topic, variant, styleType, draftId,
@@ -329,7 +339,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
             METERED_INSIDE)
         : null;
       if (musicPath) {
-        await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
+        const mix = await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
         deps.draftsDb.updateDraft(draftId, { musicBrief: brief });
         recordAsset(draftId, {
           role: "score",
@@ -337,11 +347,20 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
           origin: { kind: "music", provider: "elevenlabs", brief: brief ?? "" },
         });
         logger.info(`[VIDEO RENDER] draft ${draftId} — background score mixed in`);
-      } else {
-        logger.info(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
+        if (mix.method === "fallback") {
+          return { status: "out_of_band", bedBelowVoiceDb: null, detail: "The levels could not be measured, so the fixed fallback gain was used." };
+        }
+        const below = mix.bedBelowVoiceDb;
+        const inBand = below !== null && below >= BED_BAND_DB[0] && below <= BED_BAND_DB[1];
+        return inBand && !mix.clamped
+          ? { status: "ok", bedBelowVoiceDb: below }
+          : { status: "out_of_band", bedBelowVoiceDb: below, ...(mix.clamped ? { detail: "The stem was too quiet or loud to correct fully." } : {}) };
       }
+      logger.info(`[VIDEO RENDER] draft ${draftId} — no music (compose unavailable), shipping narration-only`);
+      return { status: "failed", bedBelowVoiceDb: null, detail: brief ? "no score was composed" : "no music brief could be written" };
     } catch (musicErr) {
       logger.error({ draftId, error: (musicErr as Error).message }, "Music step failed; shipping without music");
+      return { status: "failed", bedBelowVoiceDb: null, detail: (musicErr as Error).message };
     }
   }
 
@@ -464,7 +483,14 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
           controller.signal
         );
       }
-      await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType, controller.signal);
+      const music = await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType, controller.signal);
+      // How each caption fared, from the report beside its chunk (cache hits included).
+      const scenes = plan
+        .filter((u) => u.kind === "generated")
+        .map((u) => readLayoutReport(u.chunkPath))
+        .filter((r): r is SceneLayoutReport => r !== null);
+      const renderQuality: RenderQuality = { recordedAt: new Date().toISOString(), scenes, music };
+      deps.draftsDb.updateDraft(draftId, { renderQuality });
     } finally {
       activeRenders.delete(draftId);
     }
@@ -496,5 +522,5 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
     return path.resolve(deps.outputBase, draftId, "final_render.mp4");
   }
 
-  return { activeRenders, toOutputUrl, renderFromTimeline, renderRealVideoPatch };
+  return { activeRenders, toOutputUrl, renderFromTimeline, renderRealVideoPatch, applyMusicMaster };
 }

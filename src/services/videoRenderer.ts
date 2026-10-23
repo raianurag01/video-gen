@@ -2,7 +2,9 @@ import fs from "fs";
 import path from "path";
 import { withBrowser } from "../core/browserPool";
 import { z } from "zod";
-import { validateVideoLayout } from "./layoutValidator";
+import { validateVideoLayout, type LayoutValidationResult } from "./layoutValidator";
+import type { SceneLayoutReport } from "../pipeline/renderQuality";
+
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
 import { FFMPEG, assertChunkOutput, writeChunkAtomically, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
@@ -72,6 +74,11 @@ const MAX_SHRINK_ATTEMPTS = 3;
 const SHRINK_FACTOR       = 0.85;
 const MIN_SUBTITLE_PX     = 30;
 
+
+/** Where a scene chunk's layout report is kept, next to the chunk. */
+export function layoutReportPath(chunkPath: string): string {
+  return `${chunkPath}.layout.json`;
+}
 
 export class VideoRenderer {
   private avatarPath: string;
@@ -281,9 +288,10 @@ export class VideoRenderer {
     artStyle?: string,
     stageEffects?: unknown[],
     sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
-  ): Promise<void> {
+  ): Promise<SceneLayoutReport | null> {
     // The chunk path is the render cache key, so the encode lands there only
     // once it is complete; a cancelled render leaves nothing to be served.
+    let report: SceneLayoutReport | null = null;
     await writeChunkAtomically(outputPath, async (part) => {
       if (
         scene.speakerId &&
@@ -292,9 +300,12 @@ export class VideoRenderer {
       ) {
         await this.renderScenePiP(scene, audioPath, part, signal, renderPreset);
       } else {
-        await this.renderScene(scene, audioPath, part, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
+        report = await this.renderScene(scene, audioPath, part, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
       }
     });
+    // Beside the chunk, so a cache hit still reports how its caption fared.
+    if (report) fs.writeFileSync(layoutReportPath(outputPath), JSON.stringify(report), "utf8");
+    return report;
   }
 
   // Concatenates already-rendered scene chunk files into the final output.
@@ -499,7 +510,7 @@ export class VideoRenderer {
     fontOverridePx: number | null,
     stagePath: string,
     preset: RenderPreset
-  ): Promise<{ success: boolean; errors: string[]; fontPx: number }> {
+  ): Promise<LayoutValidationResult & { fontPx: number }> {
     return withBrowser({ signal: undefined }, async (browser) => {
       // Preflight uses the SAME viewport the recording will use (below), so a
       // font shrink measured here is the one that actually lands in the frames.
@@ -658,7 +669,7 @@ export class VideoRenderer {
     artStyle?: string,
     stageEffects?: unknown[],
     sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
-  ): Promise<void> {
+  ): Promise<SceneLayoutReport> {
     const stage = stagePath ?? HTML_PATH;
     const preset = renderPreset ?? DEFAULT_RENDER_PRESET;
     const resolvedAudio = path.resolve(audioPath);
@@ -728,6 +739,17 @@ export class VideoRenderer {
       );
     }
 
+    const layoutReport: SceneLayoutReport = {
+      sceneId: scene.sceneId,
+      canvas: { width: preset.width, height: preset.height },
+      captionBox: preflight.captionBox ?? null,
+      shrinkAttempts,
+      fontPx: preflight.fontPx ?? null,
+      degraded: !preflight.success,
+      breaches: preflight.breaches ?? [],
+      errors: preflight.errors,
+    };
+
     // Frame-locked path: deterministic, drift-free, and decoupled from real
     // time. Opt-in while it is validated side by side against recordVideo —
     // EXCEPT when a source clip is being composited, where it is the only
@@ -743,7 +765,7 @@ export class VideoRenderer {
         scene, resolvedAudio, outputPath, videoData, fontOverridePx, stage, preset, signal
       );
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-      return;
+      return layoutReport;
     }
 
     const isMock = process.argv.includes("--mock");
@@ -803,5 +825,6 @@ export class VideoRenderer {
     });
 
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    return layoutReport;
   }
 }

@@ -2267,7 +2267,11 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      out.innerHTML = (data.disclosure ? `<a href="${data.disclosure}" download class="block text-turmeric hover:underline mb-1">DISCLOSURE.md: upload checklist</a>` : '') + data.files.map((f) => `
+      const flags = (data.qualityFlags || []).map((q) =>
+        `<div class="text-amber-400 mb-1">⚠ ${String(q.detail).replace(/</g, '&lt;')}</div>`).join('');
+      out.innerHTML = (data.disclosure ? `<a href="${data.disclosure}" download class="block text-turmeric hover:underline mb-1">DISCLOSURE.md: upload checklist</a>` : '')
+        + (data.quality ? `<a href="${data.quality}" download class="block text-turmeric hover:underline mb-1">QUALITY.md: ${data.qualityFlags?.length ? `${data.qualityFlags.length} quality flag(s)` : 'no quality flags'}</a>` : '')
+        + flags + data.files.map((f) => `
         <div class="border border-zinc-800 rounded-lg px-2.5 py-2">
           <a href="${f.url}" download class="text-turmeric hover:underline">${f.label}</a>
           <span class="text-zinc-600"> · ${f.width}x${f.height} · ${f.sizeMB}MB</span>
