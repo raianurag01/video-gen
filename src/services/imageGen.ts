@@ -2,7 +2,8 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { GoogleGenAI } from "@google/genai";
-import { spend, ESTIMATE } from "../core/budgetGuard";
+import { spend, ESTIMATE, type MeterRow } from "../core/budgetGuard";
+import type { AgentCategory } from "../core/financialLedger";
 
 // Constructed lazily (not at module import) so it reads GEMINI_API_KEY after
 // dotenv has run — matches the pattern the other agents rely on.
@@ -16,6 +17,19 @@ function client(): GoogleGenAI {
 // (imagen-3/4 return 404 for this project). Produces a PNG via generateContent
 // with an inline-data image part.
 const IMAGE_MODEL = "gemini-2.5-flash-image";
+
+/** One ledger row per image the response actually carries. */
+function imageRows(
+  res: { candidates?: Array<{ content?: { parts?: unknown[] } }> },
+  agentName: AgentCategory,
+  action: string
+): MeterRow[] {
+  const parts = res.candidates?.[0]?.content?.parts ?? [];
+  const images = parts.filter((p) => (p as { inlineData?: { data?: string } }).inlineData?.data).length;
+  return images > 0
+    ? [{ agentName, provider: "gemini", action, modelOrAction: IMAGE_MODEL, unitsUsed: images, unitType: "images" }]
+    : [];
+}
 const CACHE_DIR = path.resolve(__dirname, "../../assets/illustration-cache");
 
 // The consistent whiteboard look, appended to every scene prompt. Crucially:
@@ -67,26 +81,14 @@ export async function generateLineArt(
     // path with no gate on it — it recorded the spend afterwards but nothing
     // could stop it.
     const res = await spend("image.lineArt", opts?.draftId, ESTIMATE.image(), () =>
-      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }));
+      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }),
+      (r) => imageRows(r, "styleDirector", "generate_line_art"));
     const parts = res.candidates?.[0]?.content?.parts ?? [];
     for (const p of parts) {
       const data = (p as { inlineData?: { data?: string } }).inlineData?.data;
       if (data) {
         if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
         fs.writeFileSync(cacheFile, Buffer.from(data, "base64"));
-
-        try {
-          const { financialLedger } = require("../core/financialLedger");
-          financialLedger.record({
-            draftId: opts?.draftId,
-            agentName: "styleDirector",
-            provider: "gemini",
-            action: "generate_line_art",
-            modelOrAction: "gemini-2.5-flash-image",
-            unitsUsed: 1,
-            unitType: "images",
-          });
-        } catch {}
 
         return cacheFile;
       }
@@ -153,25 +155,14 @@ async function generateSceneImageInner(
 
   try {
     const res = await spend("image.scene", opts?.draftId, ESTIMATE.image(), () =>
-      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }));
+      client().models.generateContent({ model: IMAGE_MODEL, contents: prompt }),
+      (r) => imageRows(r, "imageGen", "generate_scene_photo"));
     const parts = res.candidates?.[0]?.content?.parts ?? [];
     for (const p of parts) {
       const data = (p as { inlineData?: { data?: string } }).inlineData?.data;
       if (!data) continue;
       if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
       fs.writeFileSync(cacheFile, Buffer.from(data, "base64"));
-      try {
-        const { financialLedger } = require("../core/financialLedger");
-        financialLedger.record({
-          draftId: opts?.draftId,
-          agentName: "imageGen",
-          provider: "gemini",
-          action: "generate_scene_photo",
-          modelOrAction: IMAGE_MODEL,
-          unitsUsed: 1,
-          unitType: "images",
-        });
-      } catch {}
       return cacheFile;
     }
     return null;

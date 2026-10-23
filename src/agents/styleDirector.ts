@@ -4,7 +4,6 @@ import type { StyleType } from "../pipeline/db";
 import { resolveIcon } from "../services/iconify";
 import { generateLineArt } from "../services/imageGen";
 import { vectorizeIllustration } from "../services/vectorize";
-import { getStyleSpec } from "../pipeline/styleSpec";
 import { getArtStyleSpec } from "../pipeline/artStyleSpec";
 import { getRelevantLessons, formatLessonsBlock } from "../pipeline/agentMemory";
 import { callGemini } from "../core/geminiRetry";
@@ -12,6 +11,7 @@ import { zodToGemini } from "../core/zodToGemini";
 import { extractJson } from "../core/extractJson";
 import { getGeminiClient, getModelName } from "../core/gemini";
 import { logger } from "../core/logger";
+import { musicBriefFor, videoFormatOf, formatLabel, type VideoFormat } from "../pipeline/musicBrief";
 import { mapWithConcurrency } from "../core/concurrency";
 
 const STYLE_IDS = ["presenter", "whiteboard", "typography", "stock_footage"] as const;
@@ -214,29 +214,41 @@ ${JSON.stringify(sceneSummaries, null, 2)}`,
     };
   }
 
-  async buildMusicBrief(topic: string, script: Script, styleType: StyleType, draftId?: string): Promise<string> {
-    const personality = getStyleSpec(styleType).musicPersonality;
+  /**
+   * The background-score prompt. Tone and genre come from what the script is
+   * about and pacing from its format (long or short); the render style plays
+   * no part. `styleType` only scopes which past lessons apply.
+   */
+  async buildMusicBrief(
+    topic: string,
+    script: Script,
+    styleType: StyleType,
+    draftId?: string,
+    format: VideoFormat = videoFormatOf(script.meta?.totalSeconds ?? 0)
+  ): Promise<string> {
+    const narration = script.scenes.map((s) => s.audio.text).join(" ");
     const summary = script.scenes.slice(0, 10).map((s) => s.audio.text).join(" ").slice(0, 900);
+    const base = musicBriefFor(topic, narration, format);
     try {
       const result = await callGemini<{ prompt: string }>({
       draftId,
       agentName: "styleDirector",
       action: "music_brief",
-        contents: `You are a music director choosing the background score for a short-form video.
+        contents: `You are a music director choosing the background score for a ${formatLabel(format)} video.
 
-Base musical personality for this video style: ${personality}
+Starting brief, from the topic's subject matter and the video's length: ${base}
 
 Video topic: ${topic}
 Narration excerpt: ${summary}
 
-Write ONE vivid instrumental music prompt (2-3 sentences) that a music-generation model can use to compose the background score. Stay within the base personality above, but tailor the mood, energy, and instrumentation to THIS topic's emotional tone (e.g. mysterious, uplifting, tense, nostalgic). It MUST be purely instrumental (no vocals) and sit UNDER a spoken narration (not too busy, leave sonic space for a voice). Respond with ONLY a JSON object: { "prompt": "your music prompt here" }.
+Write ONE vivid instrumental music prompt (2-3 sentences) that a music-generation model can use to compose the background score. Keep the starting brief's pacing, which is set by the video's length, but tailor the mood and instrumentation to THIS topic's emotional tone (e.g. mysterious, uplifting, tense, nostalgic). It MUST be purely instrumental (no vocals) and sit UNDER a spoken narration (not too busy, leave sonic space for a voice). Respond with ONLY a JSON object: { "prompt": "your music prompt here" }.
 ${formatLessonsBlock(getRelevantLessons({ styleType, agent: "styleDirector" }, 3))}`,
         responseSchema: zodToGemini(z.object({ prompt: z.string() })),
       });
-      return result.prompt && result.prompt.length > 10 ? result.prompt : personality;
+      return result.prompt && result.prompt.length > 10 ? result.prompt : base;
     } catch (err) {
       logger.warn({ error: (err as Error).message }, "Music brief generation failed — using fallback");
-      return personality;
+      return base;
     }
   }
 
@@ -278,13 +290,18 @@ ${JSON.stringify(scenes, null, 2)}`,
 
     const outScenes = script.scenes.map((s) => {
       const hit = byId.get(s.sceneId);
-      const keyword = firstMeaningfulWord(s.audio.text, excluded);
+      // The script already says what to show: visual.action is a concrete
+      // present-tense description, visual.asset names the subject in 2-4 words.
+      // Both fall back ahead of the spoken line, which describes nothing
+      // visual — handing an image model a sentence of narration is how a scene
+      // ends up as generic symbols and drawn-in text.
+      const keyword = s.visual.asset?.trim() || firstMeaningfulWord(s.audio.text, excluded);
       return {
         sceneId: s.sceneId,
         cards: [{
           keyword,
           text: hit?.caption || s.audio.text.split(/\s+/).slice(0, 4).join(" "),
-          illustration: hit?.illustration || s.audio.text,
+          illustration: hit?.illustration || s.visual.action?.trim() || s.audio.text,
         }] as WhiteboardCard[],
       };
     });

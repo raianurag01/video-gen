@@ -94,7 +94,8 @@ export class AssetMatcherAgent {
   async matchSceneAssetsWithStock(
     scenes: Scene[],
     stockKeywords: Record<number, string>,
-    stockDir: string
+    stockDir: string,
+    draftId?: string
   ): Promise<Scene[]> {
     return mapWithConcurrency(scenes, 3, async (scene) => {
       if (scene.brollAssetPath && fs.existsSync(scene.brollAssetPath)) {
@@ -102,7 +103,7 @@ export class AssetMatcherAgent {
       }
       const keyword = stockKeywords[scene.sceneId] ?? extractKeyword(scene.text, scene.visualCue);
       const sceneContext = [scene.visualCue, scene.text].filter(Boolean).join(" — ").slice(0, 300);
-      const clip = await fetchStockClip(keyword, stockDir, sceneContext);
+      const clip = await fetchStockClip(keyword, stockDir, sceneContext, draftId);
       return { ...scene, brollAssetPath: clip ?? await resolveLocalAsset(scene) };
     }, false);
   }

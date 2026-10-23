@@ -289,6 +289,7 @@
                 <option value="tiktok_reels">TikTok / Instagram Reels (7–20s)</option>
                 <option value="youtube_shorts">YouTube Shorts (15–30s)</option>
                 <option value="linkedin">LinkedIn (30–90s)</option>
+                <option value="lesson_explainer">Long-form explainer (5–10 min)</option>
               </select>
               <p class="mt-1 text-[10px] text-zinc-600">Shapes the script's target length and pacing to fit where it'll be watched.</p>
             </div>
@@ -325,6 +326,12 @@
 
           <!-- AV Script Workspace (hidden until draft returns) -->
           <div id="av-workspace" class="hidden fade-in">
+
+            <!-- Whether this draft's claims were checked against its sources. Render, export and publish refuse an unchecked one. -->
+            <div class="mb-4 flex items-start gap-3">
+              <p id="grounding-badge" class="hidden text-xs whitespace-pre-line"></p>
+              <button id="recheck-btn" class="hidden shrink-0 text-xs underline text-zinc-300 hover:text-white">Re-check against sources</button>
+            </div>
 
             <!-- Variant tab bar (underline style) -->
             <div class="flex gap-6 mb-5 border-b border-zinc-800">
@@ -401,6 +408,14 @@
             </div>
             <p class="text-[10px] text-zinc-600 mb-4">This draft renders as the style above — change it back on the Type step.</p>
 
+            <!-- The render trigger lives in the Setup step's panel, which is
+                 hidden on the Render step — so a finished draft had no way to
+                 render again without stepping back. -->
+            <button id="btn-render-again" data-steps="5"
+              class="w-full mb-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-2xl text-xs tracking-wide transition">
+              🎬 Render Again
+            </button>
+
             <!-- 9:16 smartphone-mock review card -->
             <div id="studio-review-section" class="mb-6">
               <div class="flex items-center gap-2 mb-3">
@@ -408,6 +423,25 @@
                 <div id="export-panel" class="hidden w-full mt-4 pt-4 border-t border-zinc-800">
                   <p class="text-[10px] font-semibold text-zinc-500 uppercase tracking-widest mb-2">Export</p>
                   <div id="export-choices" class="space-y-1.5 mb-3"></div>
+                  <select id="export-destination" class="w-full mb-2 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+                    <option value="youtube_long">YouTube (long-form)</option>
+                    <option value="youtube_shorts">YouTube Shorts</option>
+                    <option value="tiktok">TikTok</option>
+                    <option value="reels">Instagram / Facebook Reels</option>
+                    <option value="linkedin">LinkedIn</option>
+                    <option value="x">X</option>
+                  </select>
+                  <!-- Export is refused until this decision is recorded for the destination. -->
+                  <label class="flex items-start gap-2 mb-1 text-[11px] text-zinc-300 cursor-pointer select-none">
+                    <input type="radio" name="export-ai-label" value="label" checked class="mt-0.5 accent-turmeric" />
+                    <span>I will apply this platform's AI-generated content label</span>
+                  </label>
+                  <label class="flex items-start gap-2 mb-1 text-[11px] text-zinc-300 cursor-pointer select-none">
+                    <input type="radio" name="export-ai-label" value="none" class="mt-0.5 accent-turmeric" />
+                    <span>No label is needed, because:</span>
+                  </label>
+                  <input id="export-ai-reason" type="text" maxlength="500" placeholder="reason (required for no label)"
+                    class="w-full mb-3 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1.5 text-[11px] text-zinc-200" />
                   <button id="export-run" class="w-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-200 transition">Create files</button>
                   <div id="export-results" class="hidden mt-3 space-y-1.5 text-[10px]"></div>
                 </div>
@@ -1049,9 +1083,53 @@
   const artstyleSelect = document.getElementById('artstyle-select');
   if (artstyleSelect) artstyleSelect.addEventListener('change', () => { vsConfig.artStyle = artstyleSelect.value; });
 
+  // Same rule as isGrounded() in src/pipeline/grounding.ts: drafts older than
+  // the flag count as grounded only if they carry a research pack.
+  function showGrounding(data, unsupported) {
+    const badge = document.getElementById('grounding-badge');
+    const recheckBtn = document.getElementById('recheck-btn');
+    const grounded = data.grounded ?? !!data.researchPack;
+    let text = grounded
+      ? '✓ Grounded: every claim was checked against the sources'
+      : '✗ Not grounded: claims not checked against the sources. Render, export and publish are blocked.';
+    if (!grounded && data.groundingNote) text += '
+' + data.groundingNote;
+    for (const u of unsupported || []) text += `
+• Scene ${u.sceneId}: "${u.sentence}" (${u.why})`;
+    badge.textContent = text;
+    badge.className = 'text-xs whitespace-pre-line ' + (grounded ? 'text-emerald-400' : 'text-amber-400');
+    // Only an edited draft with verified research can be re-checked; one that
+    // never had research has to be regenerated with it.
+    recheckBtn.classList.toggle('hidden', grounded || !data.researchPack);
+  }
+
+  document.getElementById('recheck-btn').addEventListener('click', async (e) => {
+    if (!draftId) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    try {
+      const res = await fetch('/api/jobs/recheck-grounding', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ draftId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      draftData.grounded = data.grounded;
+      draftData.groundingNote = data.groundingNote;
+      showGrounding(draftData, data.unsupported);
+    } catch (err) {
+      document.getElementById('grounding-badge').textContent = 'Re-check failed: ' + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Re-check against sources';
+    }
+  });
+
   function applyDraftResponse(data) {
     draftData = data;
     draftId   = data.id;
+    showGrounding(data);
     localStorage.setItem('activeVideoJobId', draftId);
     avWorkspace.classList.remove('hidden');
     avWorkspace.classList.add('fade-in');
@@ -1171,6 +1249,7 @@
 
       draftData = data;
       draftId   = data.id;
+      showGrounding(data);
 
       avWorkspace.classList.remove('hidden');
       avWorkspace.classList.add('fade-in');
@@ -1198,6 +1277,7 @@
           const rs = await (await fetch('/api/jobs/render-status/' + data.id)).json();
           if (rs.renderPath) mountStudioPlayer(rs.renderPath);
         } catch { /* non-fatal */ }
+        restoreRegenerateButton();
       }
     } catch {
       localStorage.removeItem('activeVideoJobId');
@@ -1249,6 +1329,9 @@
 
       // Merge revised script into local draftData and re-render
       draftData.variants[activeVariant] = data.script;
+      draftData.grounded = data.grounded;
+      draftData.groundingNote = data.groundingNote;
+      showGrounding(draftData);
       thinking.textContent = `✓ Script revised (${data.script.meta.wordCount} words, ${data.script.meta.totalSeconds}s)`;
       thinking.className = 'text-emerald-400';
       renderMeta(data.script);
@@ -1719,6 +1802,8 @@
   const themeParent = document.getElementById('theme-presets-container')?.parentElement;
   if (themeParent) themeParent.setAttribute('data-steps', '4');
 
+  document.getElementById('btn-render-again')?.addEventListener('click', triggerRender);
+
   renderStepper();
   applyStep();
 
@@ -2147,7 +2232,7 @@
       const { presets } = await (await fetch('/api/jobs/export-presets')).json();
       document.getElementById('export-choices').innerHTML = presets.map((p, i) => `
         <label class="flex items-start gap-2 cursor-pointer select-none">
-          <input type="checkbox" value="${p.id}" ${i === 0 ? 'checked' : ''} class="export-pick mt-0.5 accent-turmeric w-3.5 h-3.5" />
+          <input type="checkbox" value="${p.id}" class="export-pick mt-0.5 accent-turmeric w-3.5 h-3.5" />
           <span>
             <span class="block text-[11px] text-zinc-300">${p.label}</span>
             <span class="block text-[10px] text-zinc-600">${p.blurb}</span>
@@ -2161,19 +2246,28 @@
     const btn = document.getElementById('export-run');
     const out = document.getElementById('export-results');
     const picks = [...document.querySelectorAll('.export-pick:checked')].map((c) => c.value);
-    if (!draftId || picks.length === 0) return;
+    // The destination's own file is always made; ticked presets are extras.
+    if (!draftId) return;
     btn.disabled = true;
     btn.textContent = 'Encoding…';
     out.classList.remove('hidden');
     out.innerHTML = '<div class="text-zinc-500">Working…</div>';
     try {
+      const destination = document.getElementById('export-destination').value;
+      const aiLabel = document.querySelector('input[name="export-ai-label"]:checked')?.value || 'label';
+      const reason = document.getElementById('export-ai-reason').value;
+      const decided = await fetch(`/api/jobs/disclosure/${draftId}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ destination, aiLabel, reason }),
+      });
+      if (!decided.ok) throw new Error((await decided.json()).error || decided.statusText);
       const res = await fetch(`/api/jobs/export/${draftId}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ presets: picks }),
+        body: JSON.stringify({ presets: picks, destination }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      out.innerHTML = data.files.map((f) => `
+      out.innerHTML = (data.disclosure ? `<a href="${data.disclosure}" download class="block text-turmeric hover:underline mb-1">DISCLOSURE.md: upload checklist</a>` : '') + data.files.map((f) => `
         <div class="border border-zinc-800 rounded-lg px-2.5 py-2">
           <a href="${f.url}" download class="text-turmeric hover:underline">${f.label}</a>
           <span class="text-zinc-600"> · ${f.width}x${f.height} · ${f.sizeMB}MB</span>
@@ -2186,6 +2280,23 @@
       btn.textContent = 'Create files';
     }
   });
+
+  // The "render again" button. Shown both when a live render finishes and when
+  // a finished draft is reopened — it used to exist only inside the poll, so
+  // reloading a done draft left no way to render it again, which is the one
+  // thing you need after changing anything.
+  function showRegenerateButton(vsCta) {
+    vsCta.innerHTML = `
+            <p class="text-xs text-emerald-400 font-semibold text-center mb-2">✓ Render complete — see monitor above</p>
+            <button id="btn-regenerate-video" class="w-full mt-4 bg-emerald-600 text-white font-bold p-3 rounded hover:bg-emerald-700 transition">🎬 Regenerate Video</button>
+          `;
+    document.getElementById('btn-regenerate-video').addEventListener('click', triggerRender);
+  }
+
+  function restoreRegenerateButton() {
+    const vsCta = document.getElementById('vs-cta-zone');
+    if (vsCta) showRegenerateButton(vsCta);
+  }
 
   function startRenderPoll(id, vsCta) {
     stopRenderPoll();
@@ -2202,11 +2313,7 @@
           if (lbl) lbl.textContent = 'Assembling Visual Layers & Audio Sidechains' + '.'.repeat(dots + 1);
         } else if (data.renderStatus === 'done') {
           stopRenderPoll();
-          vsCta.innerHTML = `
-            <p class="text-xs text-emerald-400 font-semibold text-center mb-2">✓ Render complete — see monitor above</p>
-            <button id="btn-regenerate-video" class="w-full mt-4 bg-emerald-600 text-white font-bold p-3 rounded hover:bg-emerald-700 transition">🎬 Regenerate Video</button>
-          `;
-          document.getElementById('btn-regenerate-video').addEventListener('click', triggerRender);
+          showRegenerateButton(vsCta);
           if (data.renderPath) mountStudioPlayer(data.renderPath);
         } else if (data.renderStatus === 'failed') {
           stopRenderPoll();

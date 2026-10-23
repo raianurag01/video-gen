@@ -1,5 +1,11 @@
 # Video Gen — Editing Roadmap
 
+> [!NOTE]
+> **Strategic direction has moved.** Product positioning, phases, go/no-go
+> thresholds, and the breadth freeze now live in [`docs/STRATEGY.md`](STRATEGY.md).
+> This document covers the *editing* roadmap only — the technical phases for
+> moving from "generates a video" to "edits video like an editor."
+
 Supersedes `implementation_plan.md` (that document targets the Adobe AE / Firefly direction
 in `src/pipeline/render.ts`, which the dashboard draft flow replaced and which is now dead code).
 

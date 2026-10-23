@@ -1,4 +1,5 @@
 import { ResearcherInput, ResearchPlan, ResearchPack, ResearchCritique } from "./schemas";
+import { getPlatformSpec } from "../../pipeline/platformSpec";
 
 /**
  * Builds a representative sample of a long document within a fixed character budget.
@@ -122,7 +123,7 @@ Non-negotiable rules:
 
 3. SPINE
    - narrativeSpine.beats must tell a complete micro-story.
-   - First beat role MUST be "hook". Last beat role MUST be "cta".
+   - First beat role MUST be "hook". ${getPlatformSpec(platform).requiresCta ? 'Last beat role MUST be "cta".' : 'Last beat is a recap of the key ideas (role "insight"), not a call to action.'}
    - At least one beat role is "insight" or "proof".
 
 4. VISUAL SEEDS & BRIEF
@@ -203,7 +204,7 @@ You are repairing a ResearchPack that failed validation checks.
 Strict Repair Directives:
 1. Fix ALL listed hard failures.
 2. If H_EXCERPT_GROUNDED failed, retag claims to support="inferred" or delete them if the excerpt is missing from SOURCE. Never invent a fake quote.
-3. If H_SPINE_ENDS failed, ensure the first beat has role="hook" and the last beat has role="cta".
+3. If H_SPINE_ENDS failed, change the first or last beat role exactly as that failure message states.
 4. If H_HOOK failed, rewrite retentionHook to be 4-20 words long.
 5. Change ONLY what is necessary to clear the failures. Keep topic and valid claims intact.${angleEscapeHatch}
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getGeminiClient, getModelName } from "./gemini";
 import { logger } from "./logger";
-import { checkSpend, ESTIMATE } from "./budgetGuard";
+import { checkSpend, ESTIMATE, billedOutputTokens } from "./budgetGuard";
 import { zodToGemini } from "./zodToGemini";
 
 /**
@@ -85,10 +85,11 @@ export async function callGemini<T>(
           model: modelName,
           promptTokens: usage.promptTokenCount,
           candidateTokens: usage.candidatesTokenCount,
+          thoughtsTokens: usage.thoughtsTokenCount,
           totalTokens: usage.totalTokenCount,
         }, "Gemini token usage");
 
-        try {
+        {
           const { financialLedger } = require("./financialLedger");
           if (usage.promptTokenCount > 0) {
             financialLedger.record({
@@ -102,20 +103,19 @@ export async function callGemini<T>(
               isRepair: attempt > 0,
             });
           }
-          if (usage.candidatesTokenCount > 0) {
+          const outputTokens = billedOutputTokens(usage);
+          if (outputTokens > 0) {
             financialLedger.record({
               draftId: config.draftId,
               agentName: config.agentName || 'system',
               provider: 'gemini',
               action: config.action || 'llm_generate',
               modelOrAction: `${modelName}:output`,
-              unitsUsed: usage.candidatesTokenCount,
+              unitsUsed: outputTokens,
               unitType: 'output_tokens',
               isRepair: attempt > 0,
             });
           }
-        } catch {
-          // Non-blocking financial logging error safeguard
         }
       }
 
@@ -154,6 +154,8 @@ export async function callGemini<T>(
       return parsed as T;
     } catch (err) {
       lastError = err as Error;
+      // An unrecorded call must not be retried (that would re-bill, unmetered).
+      if (lastError.name === "LedgerWriteError") throw lastError;
       const msg = lastError.message ?? "";
 
       // Abort timeout

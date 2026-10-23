@@ -1,4 +1,5 @@
 import { ResearchPack, ResearchPlan } from "./schemas";
+import { getPlatformSpec } from "../../pipeline/platformSpec";
 
 export interface VerificationResult {
   status: "ok" | "degraded" | "failed";
@@ -89,7 +90,8 @@ export function detectFrameMismatch(
 export function validateResearchPack(
   pack: ResearchPack,
   sourceText: string,
-  plan: ResearchPlan
+  plan: ResearchPlan,
+  platform?: string
 ): VerificationResult {
   const hardFailures: string[] = [];
   const softWarnings: string[] = [];
@@ -114,7 +116,7 @@ export function validateResearchPack(
     if (beats[0].role !== "hook") {
       hardFailures.push(`H_SPINE_ENDS: first beat role must be 'hook' (got '${beats[0].role}')`);
     }
-    if (beats[beats.length - 1].role !== "cta") {
+    if (getPlatformSpec(platform).requiresCta && beats[beats.length - 1].role !== "cta") {
       hardFailures.push(`H_SPINE_ENDS: last beat role must be 'cta' (got '${beats[beats.length - 1].role}')`);
     }
   }

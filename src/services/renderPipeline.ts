@@ -7,10 +7,9 @@ import { VideoRenderer, type NarrationOutput } from "./videoRenderer";
 import { resolveRenderPreset } from "./renderPresets";
 import { masterMixMusic } from "./audioMaster";
 import { composeScore } from "./musicComposer";
-import { spend, ESTIMATE } from "../core/budgetGuard";
+import { spend, ESTIMATE, METERED_INSIDE } from "../core/budgetGuard";
 import { resolveArtStyle } from "../pipeline/artStyleSpec";
 import { probeMediaDuration } from "../core/ffmpeg";
-import { financialLedger } from "../core/financialLedger";
 import { planTimelineRender } from "../pipeline/timelineCompiler";
 import { timelineDuration, type Timeline } from "../pipeline/timeline";
 import { compileTimelineFromDraft } from "../pipeline/draftTimeline";
@@ -18,6 +17,8 @@ import { buildManifest, renderCredits, type AssetRecord } from "../pipeline/prov
 import { createHash } from "crypto";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
+import { videoFormatOf } from "../pipeline/musicBrief";
+import { draftDestination } from "../pipeline/destinationSpec";
 import { logger } from "../core/logger";
 
 /**
@@ -68,6 +69,9 @@ function draftScenesToRendererScenes(scenes: any[], totalSeconds: number) {
       text: s.audio.text,
       visualCue: s.visual.action,
       durationEstimate,
+      // Held as silence after this scene's narration. The last scene has
+      // nothing to separate from, so it ends when the narration does.
+      pauseAfter: next ? (s.audio?.pauseAfter ?? 0) : 0,
       actionMarker,
       speakerId: s.speakerId,
       transitionIn: s.visual.transition,
@@ -118,7 +122,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       const kw: Record<number, string> = {};
       for (const s of plan.scenes ?? []) kw[Number(s.sceneId)] = String(s.keyword ?? "");
       matchedScenes = await deps.assetMatcher.matchSceneAssetsWithStock(
-        rendererScenes, kw, path.join(outputDir, "stock")
+        rendererScenes, kw, path.join(outputDir, "stock"), draftId
       );
     } else if (styleType === "whiteboard" || styleType === "typography") {
       matchedScenes = rendererScenes;
@@ -213,7 +217,12 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
         }],
         dimension,
       }),
-    }));
+    }),
+    // Booked at submit, from the script's duration: HeyGen bills once it accepts the job.
+    (r) => r.ok ? [{
+      agentName: "videoRenderer", provider: "heygen", action: "avatar_render",
+      modelOrAction: "avatar_render", unitsUsed: estSeconds, unitType: "seconds",
+    }] : []);
     const createData = await createRes.json() as { error?: unknown; data?: { video_id?: string } };
     if (!createRes.ok || createData.error || !createData.data?.video_id) {
       throw new Error(`HeyGen generate failed: ${JSON.stringify(createData.error ?? createData)}`);
@@ -243,23 +252,6 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       Readable.fromWeb(dl.body as import("node:stream/web").ReadableStream<Uint8Array>),
       fs.createWriteStream(finalPath)
     );
-
-    // Record what it actually cost, measured off the delivered file rather than
-    // the script estimate. Without this the gate above can never accumulate:
-    // spend() reads the ledger, so an unrecorded provider is invisible to the
-    // cap no matter how many times it runs — and this is the priciest of them.
-    try {
-      const actualSeconds = probeMediaDuration(finalPath) || estSeconds;
-      financialLedger.record({
-        draftId,
-        agentName: "videoRenderer",
-        provider: "heygen",
-        action: "avatar_render",
-        modelOrAction: "avatar_render",
-        unitsUsed: Math.round(actualSeconds),
-        unitType: "seconds",
-      });
-    } catch { /* never fail a finished render over bookkeeping */ }
 
     deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
   }
@@ -326,10 +318,15 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
       const durationSeconds = probeMediaDuration(finalOutputPath) || variant?.meta.totalSeconds || 0;
       if (durationSeconds <= 0) return;
       const brief = draft.musicBrief
-        || (variant ? await deps.styleDirector.buildMusicBrief(draft.topic, variant, styleType, draftId) : null);
+        || (variant ? await deps.styleDirector.buildMusicBrief(
+          draft.topic, variant, styleType, draftId,
+          videoFormatOf(durationSeconds, draftDestination(draft.visualConfig))
+        ) : null);
       const musicPath = brief
         ? await spend("music.compose", draftId, ESTIMATE.music(), () =>
-            composeScore(brief, Math.round(durationSeconds * 1000), draftId))
+            composeScore(brief, Math.round(durationSeconds * 1000), draftId),
+            // composeScore books the request itself: only it knows a cache hit from a paid one.
+            METERED_INSIDE)
         : null;
       if (musicPath) {
         await masterMixMusic(finalOutputPath, musicPath, durationSeconds, signal, draft.musicGainDb ?? 0);
@@ -389,6 +386,16 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
     // Everything that affects a generated chunk's pixels but does NOT live on the
     // timeline. Omitting anything here means the cache will happily serve a stale
     // chunk after that input changes.
+    // The stage is a file whose PATH never changes while its CONTENTS do.
+    // Fingerprinting the path alone meant every edit to whiteboard.html or the
+    // shared stage scripts served chunks rendered by the old page — a fix to
+    // the stage appeared to do nothing until the cache was deleted by hand.
+    const stageStamp = [stagePath, ...["stage-core.js", "stage-effects.js", "stage-effects.css"]
+      .map((f) => path.join(path.dirname(stagePath), f))]
+      .map((f) => {
+        try { const st = fs.statSync(f); return `${path.basename(f)}:${st.size}:${st.mtimeMs}`; } catch { return `${path.basename(f)}:missing`; }
+      }).join("|");
+
     const fingerprints: Record<string, string> = {};
     for (const seg of timeline.segments) {
       if (seg.kind !== "generated") continue;
@@ -403,7 +410,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
         scene: scene ?? null,
         line: narration.lines.find((l) => l.sceneId === seg.sceneId) ?? null,
         audioStamp,
-        stagePath,
+        stageStamp,
         themeColors,
         artStyle,
       })).digest("hex");
@@ -470,38 +477,23 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
   async function renderRealVideoPatch(draftId: string, targetSceneId: string): Promise<string> {
     const draft = deps.draftsDb.getDraft(draftId);
     if (!draft) throw new Error(`Draft ${draftId} not found`);
-    const { matchedScenes, audioPaths, narration, timestamps, stagePath, themeColors, scenesDir, finalOutputPath } =
-      await buildRealRenderInputs(draftId);
-
-    const targetIdx = matchedScenes.findIndex((s) => String(s.sceneId) === String(targetSceneId));
-    if (targetIdx === -1) throw new Error(`Scene ${targetSceneId} not found in draft ${draftId}`);
-
-    if (!fs.existsSync(scenesDir)) fs.mkdirSync(scenesDir, { recursive: true });
-
-    const renderPreset = resolveRenderPreset(draft.renderConfig?.size, draft.renderConfig?.preset);
-
-    const renderer = new VideoRenderer({});
-    const targetChunkPath = path.join(scenesDir, `scene_${matchedScenes[targetIdx].sceneId}.mp4`);
-    await renderer.renderSceneChunk(
-      matchedScenes[targetIdx], audioPaths[targetIdx], targetChunkPath, narration, timestamps, matchedScenes, undefined, stagePath, renderPreset, themeColors, resolveArtStyle(draft.visualConfig.artStyle)
-    );
-
-    const scenePaths = matchedScenes.map((s: any) => path.join(scenesDir, `scene_${s.sceneId}.mp4`));
-    const missingChunk = scenePaths.find((p) => !fs.existsSync(p));
-    if (missingChunk) {
-      throw new Error(`Missing rendered chunk '${missingChunk}' — run a full render before patching individual scenes.`);
+    const { matchedScenes } = await buildRealRenderInputs(draftId);
+    if (!matchedScenes.some((s: any) => String(s.sceneId) === String(targetSceneId))) {
+      throw new Error(`Scene ${targetSceneId} not found in draft ${draftId}`);
     }
 
-    await renderer.concatScenes(scenePaths, scenesDir, finalOutputPath, undefined, matchedScenes.map((s: any) => s.transitionIn), renderPreset);
+    // This used to render the one scene into scenes/scene_<id>.mp4 and re-concat
+    // that directory, which only worked while full renders wrote the same
+    // layout. They go through the timeline now and cache chunks by fingerprint,
+    // so patching a draft rendered that way always failed on a missing chunk.
+    //
+    // The timeline render is already surgical: the patched scene's script and
+    // audio changed, so its fingerprint changed and it alone is re-rendered,
+    // while every other chunk is served from cache. It also re-applies the sound
+    // effects and music that the old path had to redo by hand.
+    await renderFromTimeline(draftId);
 
-    // The re-concat above rebuilt final_render.mp4 from raw chunks, discarding
-    // the SFX and music the previous pass had baked in — re-apply both so a
-    // timeline patch doesn't silently strip the whole video's sound design.
-    await renderer.applySoundEffects(matchedScenes, scenePaths, finalOutputPath);
-    await applyMusicMaster(draftId, finalOutputPath, draft.visualConfig.styleType);
-
-    deps.draftsDb.updateDraft(draftId, { renderStatus: "done" });
-    return targetChunkPath;
+    return path.resolve(deps.outputBase, draftId, "final_render.mp4");
   }
 
   return { activeRenders, toOutputUrl, renderFromTimeline, renderRealVideoPatch };

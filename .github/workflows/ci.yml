@@ -24,8 +24,48 @@ jobs:
 
       - run: npm ci
 
+      # Fails on high or critical advisories. The moderates left (phin via
+      # jimp via potrace) only clear by downgrading potrace, a breaking change;
+      # potrace is only fed images this app generated itself.
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
       - name: Type-check
         run: npx tsc --noEmit
 
       - name: Unit tests
         run: npm test
+
+      # `npm run build && npm start` is the documented production path; build it
+      # on every push so a missing asset copy fails here, not on first deploy.
+      - name: Build
+        run: npm run build
+
+      - name: Built app serves the dashboard
+        run: |
+          node dist/index.js --server &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:3000/dashboard.html > /dev/null && exit 0
+            sleep 1
+          done
+          echo "dist build did not serve /dashboard.html" >&2
+          exit 1
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # On pull requests gitleaks-action lists the PR's commits through the API,
+    # which the default read-only token cannot do without pull-requests: read.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Full history, so gitleaks can scan every commit in the pushed range.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

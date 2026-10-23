@@ -297,6 +297,7 @@ async function distillCorrection(input: DistillInput): Promise<DistillResult> {
   return callGemini<DistillResult>({
     agentName: "memory",
     action: "distill_correction",
+    draftId: input.provenance?.draftId,
     responseSchema: DISTILL_SCHEMA,
     contents: `A user corrected AI-generated video content. Restate their correction as ONE general,
 reusable rule that would help avoid the same problem in FUTURE, unrelated videos — not a rule about

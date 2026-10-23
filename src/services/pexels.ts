@@ -4,7 +4,8 @@ import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { GoogleGenAI } from "@google/genai";
 import { probeMedia } from "./mediaProbe";
-import { spend, checkSpend, recordGeminiUsage, ESTIMATE } from "../core/budgetGuard";
+import { spend, checkSpend, recordGeminiUsage, billedOutputTokens, ESTIMATE, type MeterRow, type GeminiUsage } from "../core/budgetGuard";
+import { getModelName } from "../core/gemini";
 import { logger } from "../core/logger";
 
 const PEXELS_SEARCH = "https://api.pexels.com/videos/search";
@@ -32,14 +33,15 @@ function slugPhrase(url: string): string {
 async function pickMostRelevant(
   descriptions: string[],
   keyword: string,
-  sceneContext: string
+  sceneContext: string,
+  draftId?: string
 ): Promise<number> {
   if (descriptions.length <= 1) return 0;
   try {
     const list = descriptions.map((d, i) => `${i}: ${d}`).join("\n");
-    checkSpend("pexels.pickVideo", undefined, ESTIMATE.llm(2000));
+    checkSpend("pexels.pickVideo", draftId, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
-      model: "gemini-2.5-flash",
+      model: getModelName(),
       contents: `A short-form video scene needs a background stock clip.
 Scene intent: "${sceneContext}"
 Search keyword used: "${keyword}"
@@ -49,7 +51,7 @@ ${list}
 
 Reply with ONLY the single index number (0-${descriptions.length - 1}) of the clip whose content best matches the scene intent. Just the number, nothing else.`,
     });
-    recordGeminiUsage("gemini-2.5-flash", response.usageMetadata, "videoRenderer", "pexels.pickVideo");
+    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.pickVideo", draftId);
     const n = parseInt((response.text ?? "").replace(/[^0-9]/g, "").slice(0, 2), 10);
     return Number.isInteger(n) && n >= 0 && n < descriptions.length ? n : 0;
   } catch {
@@ -81,7 +83,7 @@ function pickBestFile(
 // instead of blindly taking Pexels' first result for the keyword — the first
 // result is often only loosely on-topic. Falls back to the first candidate if
 // ranking is unavailable.
-export async function fetchStockClip(keyword: string, destDir: string, sceneContext?: string): Promise<string | null> {
+export async function fetchStockClip(keyword: string, destDir: string, sceneContext?: string, draftId?: string): Promise<string | null> {
   const apiKey = process.env.PEXELS_API_KEY;
   if (!apiKey) return null;
 
@@ -108,7 +110,7 @@ export async function fetchStockClip(keyword: string, destDir: string, sceneCont
     let chosenIdx = 0;
     if (sceneContext && videos.length > 1) {
       const descriptions = videos.map((v) => slugPhrase(v.url ?? keyword));
-      chosenIdx = await pickMostRelevant(descriptions, keyword, sceneContext);
+      chosenIdx = await pickMostRelevant(descriptions, keyword, sceneContext, draftId);
       logger.info(`[PEXELS RELEVANCE] "${keyword}" → picked candidate ${chosenIdx}: "${descriptions[chosenIdx]}"`);
     }
 
@@ -263,9 +265,9 @@ async function judgePhoto(
   image: { mimeType: string; data: string },
   keyword: string,
   sceneContext: string
-): Promise<boolean> {
+): Promise<PhotoVerdict> {
   const response = await genai().models.generateContent({
-    model: "gemini-2.5-flash",
+    model: getModelName(),
     contents: [
       {
         role: "user",
@@ -361,7 +363,20 @@ VERDICT: <ACCEPT or REJECT>`,
     ],
   });
 
-  return /VERDICT:\s*ACCEPT/i.test(response.text ?? "");
+  return { accepted: /VERDICT:\s*ACCEPT/i.test(response.text ?? ""), usage: response.usageMetadata };
+}
+
+type PhotoVerdict = { accepted: boolean; usage?: GeminiUsage };
+
+/** Ledger rows for the summed token usage of several judgePhoto calls. */
+function judgeRows(verdicts: PhotoVerdict[]): MeterRow[] {
+  const rows: MeterRow[] = [];
+  const input = verdicts.reduce((n, v) => n + (v.usage?.promptTokenCount ?? 0), 0);
+  const output = verdicts.reduce((n, v) => n + billedOutputTokens(v.usage), 0);
+  const base = { agentName: "videoRenderer", provider: "gemini", action: "pexels.rankPhotos" } as const;
+  if (input) rows.push({ ...base, modelOrAction: `${getModelName()}:input`, unitsUsed: input, unitType: "input_tokens" });
+  if (output) rows.push({ ...base, modelOrAction: `${getModelName()}:output`, unitsUsed: output, unitType: "output_tokens" });
+  return rows;
 }
 
 
@@ -433,7 +448,7 @@ async function rankPhotos(
     if (visual !== RANKER_UNAVAILABLE) return visual;
   }
 
-  return rankByAltText(photos, keyword, sceneContext);
+  return rankByAltText(photos, keyword, sceneContext, draftId);
 }
 
 /** Neither ranker could run at all — distinct from "looked and rejected all". */
@@ -463,11 +478,14 @@ export async function rankByImage(
   const verdicts = await spend("vision.rankPhotos", draftId, ESTIMATE.rankPhotos(usable), () =>
     Promise.all(
       images.map((img) =>
-        img ? judgePhoto(img, keyword, sceneContext).catch(() => false) : Promise.resolve(false)
+        img
+          ? judgePhoto(img, keyword, sceneContext).catch((): PhotoVerdict => ({ accepted: false }))
+          : Promise.resolve<PhotoVerdict>({ accepted: false })
       )
-    )
+    ),
+    judgeRows
   );
-  const accepted = verdicts.findIndex(Boolean);
+  const accepted = verdicts.findIndex((v) => v.accepted);
   // Every candidate seen and rejected is a real answer, not a failure — the
   // subject is not in the library and generation is the better route.
   return accepted !== -1 ? accepted : NO_ACCEPTABLE_PHOTO;
@@ -481,15 +499,16 @@ export async function rankByImage(
 export async function rankByAltText(
   photos: PexelsPhoto[],
   keyword: string,
-  sceneContext: string
+  sceneContext: string,
+  draftId?: string
 ): Promise<number> {
   const described = photos
     .map((p, i) => `${i}: ${p.alt?.trim() || "(no description)"}`)
     .join("\n");
   try {
-    checkSpend("pexels.rankAltText", undefined, ESTIMATE.llm(2000));
+    checkSpend("pexels.rankAltText", draftId, ESTIMATE.llm(2000));
     const response = await genai().models.generateContent({
-      model: "gemini-2.5-flash",
+      model: getModelName(),
       contents: `A short-form video scene needs a still photograph.
 Scene intent: "${sceneContext}"
 Search keyword used: "${keyword}"
@@ -531,7 +550,7 @@ Reply with ONLY one of:
 
 Nothing else.`,
     });
-    recordGeminiUsage("gemini-2.5-flash", response.usageMetadata, "videoRenderer", "pexels.rankAltText");
+    recordGeminiUsage(getModelName(), response.usageMetadata, "videoRenderer", "pexels.rankAltText", draftId);
     const raw = (response.text ?? "").trim();
     if (/none/i.test(raw)) return NO_ACCEPTABLE_PHOTO;
     const n = parseInt(raw.replace(/[^0-9]/g, "").slice(0, 2), 10);

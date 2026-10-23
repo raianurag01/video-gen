@@ -42,7 +42,7 @@ db.exec(`
   );
 `);
 
-export type AgentCategory = 'researcher' | 'scriptWriter' | 'styleDirector' | 'videoRenderer' | 'voice' | 'system';
+export type AgentCategory = 'researcher' | 'scriptWriter' | 'styleDirector' | 'videoRenderer' | 'voice' | 'imageGen' | 'system';
 
 export interface FinancialTransactionInput {
   draftId?: string;
@@ -66,6 +66,17 @@ export interface FinancialTransactionRecord extends FinancialTransactionInput {
   totalCostInr: number;
   isRepair: boolean;
   isUnregistered: boolean;
+}
+
+/**
+ * A paid call whose cost could not be written to the ledger. The caps read the
+ * ledger, so an unrecorded call is invisible to them: fail instead of continuing.
+ */
+export class LedgerWriteError extends Error {
+  constructor(cause: unknown) {
+    super(`Financial ledger write failed; refusing to continue unmetered spend: ${(cause as Error)?.message ?? cause}`);
+    this.name = "LedgerWriteError";
+  }
 }
 
 export class FinancialLedger {
@@ -162,6 +173,7 @@ export class FinancialLedger {
       );
     } catch (err) {
       logger.error({ err, input }, "Failed to insert transaction into financial ledger");
+      throw new LedgerWriteError(err);
     }
 
     return record;

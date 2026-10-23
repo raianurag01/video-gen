@@ -26,6 +26,7 @@ import { refineMoments, type Moment } from "../../pipeline/moments";
 import type { Platform } from "../../pipeline/platformSpec";
 import type { Segment, Timeline } from "../../pipeline/timeline";
 import { reframeVideo, centerDetector, geminiVisionDetector } from "../../services/reframe";
+import { withSpendScope } from "../../core/spendScope";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
 
@@ -55,9 +56,20 @@ const upload = multer({
   },
 });
 
+/**
+ * Ledger id for paid work on an uploaded video. It has no draft yet, so its
+ * calls are booked, and capped, under the asset instead of under nothing.
+ */
+export function mediaSpendId(assetId: string): string {
+  return `media:${assetId}`;
+}
+
 export function createMediaRoutes(): Router {
   const router = Router();
   const store = new MediaStore();
+  // Transcription runs in this process, so the in-flight set lives here too;
+  // a restart ends the job and the claim with it.
+  const transcribing = new Set<string>();
   const momentExtractor = new MomentExtractorAgent();
 
   /**
@@ -167,20 +179,30 @@ export function createMediaRoutes(): Router {
         return;
       }
 
+      // Claimed before the 202 with no await in between, so a second submit
+      // sees the first and cannot bill the same transcription twice.
+      if (transcribing.has(id)) {
+        res.status(409).json({ error: "a transcription is already in flight for this media" });
+        return;
+      }
+      transcribing.add(id);
+
       const { diarize, languageCode } = (req.body ?? {}) as { diarize?: boolean; languageCode?: string };
       res.status(202).json({ id, status: "transcribing" });
 
       void (async () => {
         try {
-          const transcript = await transcribeMedia(asset.srcPath, {
+          const transcript = await withSpendScope({ id: mediaSpendId(id) }, () => transcribeMedia(asset.srcPath, {
             workDir: path.join(MEDIA_DERIVED_DIR, id),
             diarize: diarize ?? true,
             languageCode,
-          });
+          }));
           store.update(id, { transcript });
         } catch (err) {
           logger.error({ id, error: (err as Error).message }, "Transcription failed");
           store.update(id, { error: `transcription failed: ${(err as Error).message}` });
+        } finally {
+          transcribing.delete(id);
         }
       })();
     } catch (err) {
@@ -254,7 +276,7 @@ export function createMediaRoutes(): Router {
   });
 
   // POST /api/media/:id/moments — find the clippable passages
-  router.post("/:id/moments", (req: Request, res: Response, next: NextFunction) => {
+  router.post("/:id/moments", validate(Bodies.moments), (req: Request, res: Response, next: NextFunction) => {
     try {
       const asset = store.get(String(req.params.id));
       if (!asset) { res.status(404).json({ error: "media not found" }); return; }
@@ -262,10 +284,9 @@ export function createMediaRoutes(): Router {
         res.status(409).json({ error: "media has no transcript yet — POST /transcribe first" });
         return;
       }
-      const { platform, maxResults } = (req.body ?? {}) as { platform?: Platform; maxResults?: number };
+      const { platform, maxResults, prompt } = (req.body ?? {}) as { platform?: Platform; maxResults?: number; prompt?: string };
 
-      momentExtractor
-        .extract(asset.transcript, { platform, maxResults })
+      withSpendScope({ id: mediaSpendId(asset.id) }, () => momentExtractor.extract(asset.transcript!, { platform, maxResults, prompt }))
         .then((moments) => res.json({ id: asset.id, platform: platform ?? "general", moments }))
         .catch(next);
     } catch (err) {
@@ -346,12 +367,12 @@ export function createMediaRoutes(): Router {
 
       void (async () => {
         try {
-          const result = await reframeVideo(asset.srcPath, outputPath, {
+          const result = await withSpendScope({ id: mediaSpendId(id) }, () => reframeVideo(asset.srcPath, outputPath, {
             targetAspect,
             sampleIntervalSeconds,
             // Vision costs money per batch, so it is never the default.
             detector: detector === "vision" ? geminiVisionDetector() : centerDetector,
-          });
+          }));
           logger.info({ id, keyframes: result.keyframes.length }, "Reframe finished");
         } catch (err) {
           logger.error({ id, error: (err as Error).message }, "Reframe failed");

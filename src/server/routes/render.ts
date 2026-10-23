@@ -1,13 +1,17 @@
 import { Router, Request, Response, NextFunction } from "express";
 import path from "path";
 import fs from "fs";
-import { DraftsDB, resolveActiveVariantKey, getActiveVariant } from "../../pipeline/db";
+import { DraftsDB, resolveActiveVariantKey, getActiveVariant, type ScriptDraft } from "../../pipeline/db";
 import { StyleDirectorAgent } from "../../agents/styleDirector";
 import { ScriptwriterAgent } from "../../agents/scriptWriter";
 import { AssetMatcherAgent } from "../../agents/assetMatcher";
 import { trimTrailingSilence } from "../../services/audioMaster";
 import { polishNarrationClip } from "../../services/narrationPolish";
 import { spend, ESTIMATE } from "../../core/budgetGuard";
+import { assertPublishable, clearedByEdit, restoredByRecheck } from "../../pipeline/grounding";
+import { DESTINATION_IDS, isDestination } from "../../pipeline/destinationSpec";
+import { renderDisclosureChecklist, type DisclosureDecision } from "../../pipeline/disclosure";
+import { checkScriptsAgainstPack } from "../../pipeline/groundingCheck";
 import {
   getStyleSpec,
   assertNarratorModeMatches,
@@ -20,7 +24,7 @@ import { runUnderRenderLimit } from "../../core/renderConcurrency";
 import { distillAndStore } from "../../pipeline/agentMemory";
 import type { Timeline } from "../../pipeline/timeline";
 import { EXPORT_PRESETS } from "../../pipeline/exportSpec";
-import { exportMaster } from "../../services/exporter";
+import { exportMaster, exportForDestination } from "../../services/exporter";
 import { validate } from "../middleware/validate";
 import { Bodies, draftIdParam } from "../schemas";
 import { logger } from "../../core/logger";
@@ -68,6 +72,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         res.status(409).json({ error: `renderStatus is '${draft.renderStatus}', must be 'ready_to_render'` });
         return;
       }
+      assertPublishable(draft);
 
       const styleType = draft.visualConfig.styleType;
       const spec = getStyleSpec(styleType);
@@ -151,6 +156,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         res.status(409).json({ error: "a render is already in flight for this draft" });
         return;
       }
+      assertPublishable(draft);
 
       deps.draftsDb.updateDraft(draftId, { renderStatus: "rendering", renderError: null });
       runUnderRenderLimit(draftId, () => renderFromTimeline(draftId)).catch((err) => {
@@ -179,6 +185,14 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const draftId = String(req.params.draftId);
       const draft = deps.draftsDb.getDraft(draftId);
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      const { presets, destination } = (req.body ?? {}) as { presets?: string[]; destination?: string };
+      // Grounding first, so an ungrounded draft is refused as that whatever else is missing.
+      assertPublishable(draft);
+      if (!isDestination(destination)) {
+        res.status(400).json({ error: `destination is required, one of: ${DESTINATION_IDS.join(", ")}` });
+        return;
+      }
+      assertPublishable(draft, destination);
 
       const master = path.resolve(deps.outputBase, draftId, "final_render.mp4");
       if (!fs.existsSync(master)) {
@@ -186,11 +200,20 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         return;
       }
 
-      const { presets } = (req.body ?? {}) as { presets?: string[] };
-      const ids = Array.isArray(presets) && presets.length ? presets : ["master_mp4"];
-
-      const files = await exportMaster(master, path.resolve(deps.outputBase, draftId, "exports"), ids);
+      // The destination's own file, validated against its row; any presets
+      // asked for (a web loop, a preview) are extras beside it.
+      const exportDir = path.resolve(deps.outputBase, draftId, "exports");
+      const deliverable = await exportForDestination(master, exportDir, destination);
+      const extras = Array.isArray(presets) && presets.length ? await exportMaster(master, exportDir, presets) : [];
+      const files = [deliverable, ...extras];
+      // The checklist covers this destination and every other one already decided.
+      const decided = DESTINATION_IDS.filter((d) => d !== destination && draft.disclosures?.[d]);
+      const checklist = path.join(exportDir, "DISCLOSURE.md");
+      fs.mkdirSync(exportDir, { recursive: true });
+      fs.writeFileSync(checklist, renderDisclosureChecklist(draft.topic, draft.disclosures ?? {}, [destination, ...decided]), "utf8");
       res.json({
+        destination,
+        disclosure: toOutputUrl(checklist),
         files: files.map((f) => ({
           ...f,
           // Absolute paths do not belong in an API response; the static handler
@@ -200,6 +223,35 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
           sizeMB: Number((f.sizeBytes / 1048576).toFixed(2)),
         })),
       });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/jobs/disclosure/:draftId — record the AI / synthetic-content
+  // decision for one destination. Export refuses a destination without one.
+  router.post("/jobs/disclosure/:draftId", validate(Bodies.recordDisclosure), (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const draftId = String(req.params.draftId);
+      const draft = deps.draftsDb.getDraft(draftId);
+      if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      const { destination, aiLabel, reason } = (req.body ?? {}) as { destination?: string; aiLabel?: "label" | "none"; reason?: string };
+      if (!isDestination(destination)) {
+        res.status(400).json({ error: `destination is required, one of: ${DESTINATION_IDS.join(", ")}` });
+        return;
+      }
+      if (aiLabel !== "label" && aiLabel !== "none") {
+        res.status(400).json({ error: 'aiLabel is required: "label" or "none"' });
+        return;
+      }
+      if (aiLabel === "none" && !reason?.trim()) {
+        res.status(400).json({ error: "a reason is required when no AI label will be applied" });
+        return;
+      }
+      const decision: DisclosureDecision = { aiLabel, decidedAt: new Date().toISOString(), ...(reason?.trim() ? { reason: reason.trim() } : {}) };
+      const disclosures = { ...(draft.disclosures ?? {}), [destination]: decision };
+      deps.draftsDb.updateDraft(draftId, { disclosures });
+      res.json({ draftId, disclosures });
     } catch (err) {
       next(err);
     }
@@ -231,6 +283,12 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
 
       const draft = deps.draftsDb.getDraft(draftId);
       if (!draft) { res.status(404).json({ error: "draft not found" }); return; }
+      assertPublishable(draft);
+      const researchPack = draft.researchPack;
+      if (!researchPack) {
+        res.status(409).json({ error: "This draft has no verified research to re-check a patch against. Regenerate it with research." });
+        return;
+      }
 
       const { targetSceneId, updatedScript } = await deps.scriptwriter.interpretTimelinePatch(draft, chatCommand);
 
@@ -238,10 +296,35 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       if (!activeVariantKey) { res.status(409).json({ error: "draft has no script variant to patch" }); return; }
       const scriptBeforePatch = draft.variants[activeVariantKey];
       const updatedVariants  = { ...draft.variants, [activeVariantKey]: updatedScript };
+      // Puts the draft back exactly as it was, so a failed patch can't leave new
+      // text over old audio, or an unchecked script marked as checked.
+      const rollBack = (audioFields: Partial<Pick<ScriptDraft, "audioStatus" | "audioError">>) =>
+        deps.draftsDb.updateDraft(draftId, {
+          variants: draft.variants,
+          grounded: draft.grounded,
+          groundingNote: draft.groundingNote ?? null,
+          ...audioFields,
+        });
+
       deps.draftsDb.updateDraft(draftId, {
         variants:    updatedVariants,
         audioStatus: "generating",
+        ...clearedByEdit(`Scene ${String(targetSceneId)} patched from chat ("${chatCommand.slice(0, 80)}")`),
       });
+
+      // The patch re-renders straight away, and render refuses an unchecked
+      // script, so re-check the new wording now, before paying for its voice.
+      const check = await checkScriptsAgainstPack(researchPack, { [activeVariantKey]: updatedScript }, draftId)
+        .catch((err: Error) => { rollBack({ audioStatus: draft.audioStatus }); throw err; });
+      if (!check.ok) {
+        rollBack({ audioStatus: draft.audioStatus });
+        res.status(409).json({
+          error: "The patched wording says things the sources don't support, so it was not applied.",
+          unsupported: check.unsupported,
+        });
+        return;
+      }
+      deps.draftsDb.updateDraft(draftId, restoredByRecheck());
 
       const targetIdx = updatedScript.scenes.findIndex(
         (s) => String(s.sceneId) === String(targetSceneId)
@@ -255,7 +338,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
       const timestampPath = audioPath.replace(/\.mp3$/, ".timestamps.json");
 
       if (!sceneText) {
-        deps.draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        rollBack({ audioStatus: draft.audioStatus });
         res.status(400).json({ error: `scene '${targetSceneId}' has no audio text to synthesize` });
         return;
       }
@@ -275,7 +358,10 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
             voiceSettings: buildVoiceSettings(updatedScript.framework, patchedScene?.speakerId, isEdgeScene),
           },
           { timeoutInSeconds: 25 }
-        ));
+        ), () => ({
+          agentName: "voice", provider: "elevenlabs", action: "tts_convert",
+          modelOrAction: "tts", unitsUsed: patchTtsText.length, unitType: "characters",
+        }));
 
         fs.writeFileSync(audioPath, Buffer.from(result.audioBase64, "base64"));
 
@@ -297,7 +383,7 @@ export function createRenderRoutes(deps: RouteDependencies): Router {
         deps.draftsDb.updateDraft(draftId, { audioStatus: "ready" });
       } catch (ttsErr) {
         logger.error({ err: ttsErr, draftId }, "ElevenLabs TTS failed");
-        deps.draftsDb.updateDraft(draftId, { audioStatus: "idle" });
+        rollBack({ audioStatus: "failed", audioError: (ttsErr as Error).message });
         res.status(500).json({ error: `ElevenLabs synthesis failed: ${(ttsErr as Error).message}` });
         return;
       }

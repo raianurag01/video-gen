@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { z } from "zod";
 import { DraftsDB, getActiveVariant } from "../../pipeline/db";
+import { assertPublishable } from "../../pipeline/grounding";
 import { buildCaptionCues, toVtt, type CaptionCue } from "../../pipeline/chapterCaptions";
 import { TranscriptSchema, type Transcript } from "../../pipeline/transcript";
 import { transcribeMedia } from "../../services/transcribe";
@@ -16,7 +17,7 @@ import { Bodies } from "../schemas";
 //
 // Everything an overview-video editor needs once a chapter video has rendered:
 // smart captions timed to the audio actually in the video, plus a title,
-// learning objectives and keywords. Built for the Sharpen demo.
+// learning objectives and keywords, ready to publish an educational video.
 //
 // The transcript and the metadata are cached next to the video and rebuilt only
 // when the video file changes, so reopening a chapter costs nothing.
@@ -75,6 +76,7 @@ export function createChapterPackageRoutes(deps: RouteDependencies): Router {
         res.status(404).json({ error: "draft not found" });
         return;
       }
+      assertPublishable(draft);
       const outputDir = path.resolve(deps.outputBase, draftId);
       const videoFile = path.join(outputDir, "final_render.mp4");
       if (draft.renderStatus !== "done" || !fs.existsSync(videoFile)) {

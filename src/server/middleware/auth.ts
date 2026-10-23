@@ -45,13 +45,34 @@ function bearerToken(req: Request): string | undefined {
   return h?.startsWith("Bearer ") ? h.slice(7) : undefined;
 }
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * A browser sends Origin on every cross-origin POST (and "null" from sandboxed
+ * frames and file: pages). No Origin means a non-browser client such as curl or
+ * the MCP server, which a web page cannot impersonate.
+ */
+export function isCrossOriginWrite(req: Request): boolean {
+  if (SAFE_METHODS.has(req.method)) return false;
+  if (req.headers["sec-fetch-site"] === "cross-site") return true;
+  const origin = req.headers.origin;
+  if (origin === undefined) return false;
+  try {
+    return new URL(origin).host !== req.headers.host;
+  } catch {
+    return true; // "null" or garbage
+  }
+}
+
 /**
  * With API_SECRET set, a request needs `Authorization: Bearer <secret>` or the
  * login cookie. The cookie exists because <video src> and <img src> cannot send
  * a header, and the dashboard loads rendered media that way.
  *
  * Without a secret the server is bound to loopback (see assertSafeBinding), and
- * the Host check stops a web page from reaching it through DNS rebinding.
+ * the Host check stops a web page from reaching it through DNS rebinding. Loopback
+ * alone doesn't stop a page in the owner's browser from submitting a form to it,
+ * so a state-changing request from another origin is refused too.
  */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   const secret = process.env.API_SECRET;
@@ -59,6 +80,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     const host = (req.hostname ?? "").replace(/^\[|\]$/g, "");
     if (!isLoopbackHost(host)) {
       res.status(403).json({ error: "Forbidden host" });
+      return;
+    }
+    if (isCrossOriginWrite(req)) {
+      res.status(403).json({ error: "Cross-origin request refused" });
       return;
     }
     next();

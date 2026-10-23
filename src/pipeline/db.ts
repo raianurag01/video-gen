@@ -2,6 +2,9 @@ import { db, tx } from "../core/sqlite";
 import type { Script } from "../agents/scriptWriter";
 import type { CanvasSize, QualityPreset } from "./styleSpec";
 import type { Platform } from "./platformSpec";
+import { DESTINATIONS, draftDestination, type Destination } from "./destinationSpec";
+import type { DisclosureDecisions } from "./disclosure";
+import { destinationCapUsd, setDraftCapResolver } from "../core/budgetGuard";
 import type { DeliveryPresetId } from "./deliverySpec";
 import type { ImageSource } from "./imageSourcing";
 import type { WhiteboardArtStyle } from "./artStyleSpec";
@@ -42,6 +45,8 @@ export interface VisualConfig {
   avatarId: string | null;
   themeColors: string[];
   platform?: Platform;
+  /** Where the finished file goes. Falls back to the one `platform` implies. */
+  destination?: Destination;
   artStyle?: WhiteboardArtStyle;
   /**
    * Which file this draft becomes. Chosen BEFORE the script is written, because
@@ -111,6 +116,18 @@ export interface ScriptDraft {
   /** Which variant the user selected in the editor. Null falls back to insertion order. */
   activeVariantId: string | null;
   researchPack?: ResearchPack | null;
+  /**
+   * True when the script was written from a research pack that passed
+   * verification; false when research failed and the script came from the raw
+   * text. Absent on older drafts (see isGrounded in grounding.ts).
+   */
+  grounded?: boolean;
+  /** Why `grounded` last changed: an edit that cleared it, or the re-check that restored it. */
+  groundingNote?: string | null;
+  /** The AI / synthetic-content decision per destination; export needs one (disclosure.ts). */
+  disclosures?: DisclosureDecisions;
+  /** Web source URLs the research cited, for the published description. */
+  sources?: string[];
   /**
    * "failed" is distinct from "idle" on purpose. Resetting a failed run to
    * "idle" is indistinguishable from one that never started, so the dashboard
@@ -191,17 +208,22 @@ export class DraftsDB {
       ...draft,
     };
 
+    // Excludes the real columns rather than listing the JSON fields, for the
+    // same reason as updateDraft: a listed blob silently drops new fields.
+    const {
+      id: _id, createdAt: _createdAt, topic: _topic,
+      audioStatus: _audioStatus, audioPath: _audioPath,
+      renderStatus: _renderStatus, renderError: _renderError,
+      voiceId: _voiceId, customVoiceId: _customVoiceId,
+      styleSetupComplete: _styleSetupComplete,
+      ...rest
+    } = fullDraft;
     const extra = {
-      visualConfig: fullDraft.visualConfig,
-      variants: fullDraft.variants,
-      activeVariantId: fullDraft.activeVariantId ?? null,
-      researchPack: fullDraft.researchPack ?? null,
-      stylePlan: fullDraft.stylePlan,
-      renderConfig: fullDraft.renderConfig,
-      musicBrief: fullDraft.musicBrief,
-      musicEnabled: fullDraft.musicEnabled,
-      timeline: fullDraft.timeline ?? null,
-      timelineHistory: fullDraft.timelineHistory ?? [],
+      ...rest,
+      activeVariantId: rest.activeVariantId ?? null,
+      researchPack: rest.researchPack ?? null,
+      timeline: rest.timeline ?? null,
+      timelineHistory: rest.timelineHistory ?? [],
     };
 
     db.prepare(`
@@ -274,6 +296,22 @@ export class DraftsDB {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Starts a voice job only if none is running: the status flip is one
+   * conditional UPDATE, so two submits cannot both see "not generating" and
+   * both bill the whole voiceover. Returns false when a job already holds it.
+   */
+  claimAudioJob(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt" | "audioStatus">> = {}): boolean {
+    return tx(() => {
+      const claimed = db.prepare(`
+        UPDATE drafts SET audioStatus = 'generating'
+        WHERE id = ? AND COALESCE(audioStatus, '') != 'generating'
+      `).run(id).changes === 1;
+      if (claimed) this.updateDraftUnsafe(id, { ...patch, audioStatus: "generating" });
+      return claimed;
+    });
   }
 
   private updateDraftUnsafe(id: string, patch: Partial<Omit<ScriptDraft, "id" | "createdAt">>): ScriptDraft | undefined {
@@ -349,3 +387,12 @@ export class DraftsDB {
     });
   }
 }
+
+// A draft made for a destination spends under that destination's cap: a
+// 10-minute long-form costs several shorts, and one default cap fits neither.
+setDraftCapResolver((draftId) => {
+  const row = db.prepare("SELECT data FROM drafts WHERE id = ?").get(draftId) as { data?: string } | undefined;
+  if (!row) return undefined;
+  const dest = draftDestination(JSON.parse(row.data || "{}").visualConfig);
+  return dest ? destinationCapUsd(dest, DESTINATIONS[dest].maxSpendUsd) : undefined;
+});

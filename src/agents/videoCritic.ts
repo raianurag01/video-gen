@@ -6,6 +6,7 @@ import { assess, type CritiqueResult, type Finding, type FindingKind } from "../
 import { extractJson } from "../core/extractJson";
 import { logger } from "../core/logger";
 import { recordGeminiUsage } from "../core/budgetGuard";
+import { getModelName } from "../core/gemini";
 
 // The agent that looks at the finished video.
 //
@@ -23,7 +24,8 @@ function client(): GoogleGenAI {
   return ai;
 }
 
-const VISION_MODEL = "gemini-2.5-flash";
+// Same model as every other call: whatever getModelName() resolves to.
+const VISION_MODEL = getModelName();
 
 export interface ShotContext {
   segmentId: string;

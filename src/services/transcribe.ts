@@ -48,8 +48,13 @@ export async function transcribeMedia(
   // Gated: transcription is billed per minute, so a long upload is the single
   // largest unbounded charge a user can trigger with one click.
   const seconds = probeMediaDuration(srcPath) || 0;
+  const provider = resolveTranscriptionProvider(opts.provider);
   return spend("transcribe", opts.draftId, ESTIMATE.transcribe(seconds), () =>
-    transcribeUnguarded(srcPath, opts));
+    transcribeUnguarded(srcPath, { ...opts, provider }),
+    () => ({
+      agentName: "system", provider, action: "transcribe",
+      modelOrAction: "stt", unitsUsed: Math.max(1, Math.round(seconds)), unitType: "seconds",
+    }));
 }
 
 async function transcribeUnguarded(

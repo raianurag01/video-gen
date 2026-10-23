@@ -13,7 +13,7 @@ import { mapWithConcurrency } from "../../core/concurrency";
 import { FFMPEG } from "../../core/ffmpeg";
 import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
 import { needsNarration } from "../../pipeline/deliverySpec";
-import { alignSceneTimings } from "../../pipeline/timingAligner";
+import { alignSceneTimings, pacedSpans } from "../../pipeline/timingAligner";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
 import { logger } from "../../core/logger";
@@ -58,22 +58,17 @@ function buildVocalFxFilter(vocalFx?: string): string | null {
 // actually shape the synthesized audio, which was concatenated back-to-back with no inserted gap.
 // This builds the ffmpeg input list (real scene clips interleaved with silent lavfi segments) and
 // filter graph so pauses are real, variable-length silence in the final track, not a WPM fiction.
-interface ConcatSegment { path?: string; silenceSec?: number }
+export interface ConcatSegment { path?: string; silenceSec?: number }
 
-function buildPacedConcatSegments(
+// The pauses follow pacedSpans, the same rule alignSceneTimings writes the timestamps with, so
+// the silence in the track and the cut points in the script agree. Only the order of segments
+// matters here, so speech durations are not needed.
+export function buildPacedConcatSegments(
   scenePaths: string[],
   scenes: { audio: { pauseAfter: number } }[]
 ): ConcatSegment[] {
-  const segments: ConcatSegment[] = [];
-  scenePaths.forEach((p, i) => {
-    segments.push({ path: p });
-    const isLast = i === scenePaths.length - 1;
-    const pause = scenes[i]?.audio?.pauseAfter ?? 0;
-    if (!isLast && pause > 0.05) {
-      segments.push({ silenceSec: pause });
-    }
-  });
-  return segments;
+  const { segments } = pacedSpans(scenePaths.map(() => 0), scenes.map((s) => s?.audio?.pauseAfter ?? 0));
+  return segments.map((s) => (s.kind === "speech" ? { path: scenePaths[s.index] } : { silenceSec: s.seconds }));
 }
 
 function concatSegmentsWithFfmpeg(segments: ConcatSegment[], outPath: string, extraAudioFilter: string | null): void {
@@ -201,7 +196,10 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
 
       // Voicing a variant is the user's selection signal — persist it so render,
       // style and patch all operate on the SAME script this audio was made from.
-      deps.draftsDb.updateDraft(draftId, { audioStatus: "generating", audioPath: null, voiceId, activeVariantId: variantId });
+      if (!deps.draftsDb.claimAudioJob(draftId, { audioPath: null, voiceId, activeVariantId: variantId })) {
+        res.status(409).json({ error: "a voice job is already in flight for this draft" });
+        return;
+      }
 
       const outputDir = path.resolve(deps.outputBase, draftId);
       const audioPath = path.join(outputDir, "voiceover.mp3");
@@ -264,22 +262,12 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
                     voiceSettings: buildVoiceSettings(variant.framework, scene.speakerId, isEdgeScene),
                   },
                   { timeoutInSeconds: 25 }
-                ));
+                ), () => ({
+                  agentName: "voice", provider: "elevenlabs", action: "tts_convert",
+                  modelOrAction: "tts", unitsUsed: sceneTtsText.length, unitType: "characters",
+                }));
 
                 fs.writeFileSync(scenePath, Buffer.from(result.audioBase64, "base64"));
-
-                try {
-                  const { financialLedger } = require("../../core/financialLedger");
-                  financialLedger.record({
-                    draftId,
-                    agentName: "voice",
-                    provider: "elevenlabs",
-                    action: "tts_convert",
-                    modelOrAction: "tts",
-                    unitsUsed: scene.audio.text ? scene.audio.text.length : 0,
-                    unitType: "characters",
-                  });
-                } catch {}
 
                 if (result.alignment) {
                   const timestampPath = scenePath.replace(/\.mp3$/, ".timestamps.json");

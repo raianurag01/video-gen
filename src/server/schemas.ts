@@ -90,7 +90,12 @@ export const Bodies = {
     // Relative to the mixer's default. Past +12 dB the bed drowns the voice.
     musicGainDb: z.number().finite().min(-40).max(12).optional(),
   }),
-  exportPresets: z.looseObject({ presets: z.array(Label).max(20).optional() }),
+  exportPresets: z.looseObject({ presets: z.array(Label).max(20).optional(), destination: Label.optional() }),
+  recordDisclosure: z.looseObject({
+    destination: Label.optional(),
+    aiLabel: z.enum(["label", "none"]).optional(),
+    reason: z.string().max(500).optional(),
+  }),
   patchTimeline: z.looseObject({ draftId: DraftId.optional(), chatCommand: z.string().max(5_000).optional() }),
 
   // voice
@@ -111,6 +116,7 @@ export const Bodies = {
 
   // media
   transcribe: z.looseObject({ force: z.boolean().optional() }),
+  moments: z.looseObject({ prompt: z.string().max(1_000).optional() }),
   toTimeline: z.looseObject({
     moments: z.array(z.looseObject({ startSeconds: Seconds, endSeconds: Seconds, title: Short.optional() })).max(200).optional(),
     startSeconds: Seconds.optional(),

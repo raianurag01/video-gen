@@ -9,6 +9,8 @@
 // Pure. Deciding the arguments is the part that is easy to get subtly wrong, so
 // it is separated from running ffmpeg and unit-tested.
 
+import type { DestinationSpec } from "./destinationSpec";
+
 export type ExportFormat = "mp4" | "webm" | "gif";
 
 export interface ExportRequest {
@@ -224,4 +226,88 @@ export const EXPORT_PRESETS: ExportPresetDef[] = [
 
 export function getExportPreset(id: string): ExportPresetDef | undefined {
   return EXPORT_PRESETS.find((p) => p.id === id);
+}
+
+// ── Destination deliverables ────────────────────────────────────────────────
+//
+// One file per destination, made to that destination's row in
+// destinationSpec.ts and then measured. The measurement is what is checked,
+// not the request: an encode can miss its framerate or a master can run long,
+// and a file that only looks right is refused at upload, after the work is done.
+
+/** The encode for a destination's file: its canvas width and framerate, with audio. */
+export function destinationExportRequest(d: DestinationSpec): ExportRequest {
+  return { format: "mp4", width: d.canvas.width, fps: d.fps, audio: true, quality: 85 };
+}
+
+/** What ffprobe and ebur128 measured on a file. */
+export interface MeasuredFile {
+  durationSeconds: number;
+  width: number;
+  height: number;
+  fps: number;
+  sizeBytes: number;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  /** Integrated loudness, LUFS; null when the file has no audio to measure. */
+  integratedLufs: number | null;
+}
+
+export type CheckedField = "duration" | "aspect" | "resolution" | "size" | "fps" | "codec" | "loudness";
+
+export interface FieldMismatch {
+  field: CheckedField;
+  expected: string;
+  actual: string;
+}
+
+// Container durations round to the frame; a 90.00 s short can probe as 90.02.
+const DURATION_SLACK_S = 0.1;
+// ebur128 reports silence as -70 LUFS: no programme to hold to a target.
+const SILENCE_LUFS = -70;
+
+/**
+ * Every way `m` fails `d`, or [] when it is deliverable. `only` limits the
+ * check to some fields, for the pre-flight on a master where only duration
+ * and aspect are final.
+ */
+export function checkAgainstDestination(m: MeasuredFile, d: DestinationSpec, only?: CheckedField[]): FieldMismatch[] {
+  const out: FieldMismatch[] = [];
+  const want = (f: CheckedField) => !only || only.includes(f);
+  const [lo, hi] = d.lengthBand;
+  if (want("duration") && (m.durationSeconds < lo - DURATION_SLACK_S || m.durationSeconds > hi + DURATION_SLACK_S)) {
+    out.push({ field: "duration", expected: `${lo}-${hi}s`, actual: `${m.durationSeconds.toFixed(2)}s` });
+  }
+  const [aw, ah] = d.aspect.split(":").map(Number);
+  const aspectOk = m.width > 0 && m.height > 0 && Math.abs(m.width / m.height - aw / ah) < 0.01;
+  if (want("aspect") && !aspectOk) {
+    out.push({ field: "aspect", expected: d.aspect, actual: `${m.width}x${m.height}` });
+  }
+  if (want("resolution") && aspectOk && (m.width !== d.canvas.width || m.height !== d.canvas.height)) {
+    out.push({ field: "resolution", expected: `${d.canvas.width}x${d.canvas.height}`, actual: `${m.width}x${m.height}` });
+  }
+  if (want("size") && m.sizeBytes > d.maxFileBytes) {
+    out.push({ field: "size", expected: `<= ${d.maxFileBytes} bytes`, actual: `${m.sizeBytes} bytes` });
+  }
+  if (want("fps") && Math.abs(m.fps - d.fps) > 0.5) {
+    out.push({ field: "fps", expected: String(d.fps), actual: m.fps.toFixed(2) });
+  }
+  if (want("codec")) {
+    const audioOk = !m.audioCodec || m.audioCodec === d.audioCodec;
+    if (m.videoCodec !== d.videoCodec || !audioOk) {
+      out.push({ field: "codec", expected: `${d.videoCodec}/${d.audioCodec}`, actual: `${m.videoCodec ?? "none"}/${m.audioCodec ?? "none"}` });
+    }
+  }
+  if (want("loudness") && m.integratedLufs !== null && m.integratedLufs > SILENCE_LUFS) {
+    const { targetLufs, toleranceLu } = d.loudness;
+    if (Math.abs(m.integratedLufs - targetLufs) > toleranceLu) {
+      out.push({ field: "loudness", expected: `${targetLufs} ±${toleranceLu} LUFS`, actual: `${m.integratedLufs.toFixed(1)} LUFS` });
+    }
+  }
+  return out;
+}
+
+export function describeMismatches(d: DestinationSpec, mismatches: FieldMismatch[]): string {
+  return `Not deliverable to ${d.label}: ` +
+    mismatches.map((m) => `${m.field} is ${m.actual}, needs ${m.expected}`).join("; ") + ".";
 }

@@ -101,6 +101,9 @@ const WORD_BUDGET_TABLE = `Word-count budget by total video length (Hook / Body-
 - ~60s video, ~150 words total: Hook 25 words / Agitation 40 words / Solution 60 words / CTA 25 words.
 - ~90s video, ~225 words total: Hook 38 words / Agitation 60 words / Solution 90 words / CTA 37 words.
 - ~120s video, ~300 words total: Hook 50 words / Agitation 80 words / Solution 120 words / CTA 50 words.
+- ~300s video, ~750 words total: Hook 60 words / Body 630 words / Close 60 words.
+- ~600s video, ~1500 words total: Hook 80 words / Body 1340 words / Close 80 words.
+On the two long rows the body is several teaching sections, not one stretch of prose: give each key point its own scene of 15-30 seconds, and let scenes run long rather than adding more of them.
 Estimate your own total spoken word count from your planned scene count and pacing, pick the nearest row above (interpolate if you land between two), and allocate words across scenes so each section hits its budget — don't let the middle section balloon at the CTA's expense.
 CTA rule (non-negotiable): the FINAL scene's audio.text must contain an explicit, concrete call-to-action (e.g. "follow for part two," "try this today," "comment your result") — never end on a passive summary line with no directive.`;
 
@@ -295,7 +298,7 @@ ${cfg.instructions}
 
 Target platform: ${platformSpec.label}.
 - Aim for a total video length (speech + pauses) between ${minSeconds} and ${maxSeconds} seconds — pick a scene count within this style's own range (${minScenes}-${maxScenes} scenes) that naturally lands your total duration in that window, favoring the low end of the scene-count range if the platform's window is short.
-- ${platformSpec.pacingNote}
+- ${platformSpec.pacingNote}${platformSpec.requiresCta ? "" : "\n- Ending rule for this platform (overrides the CTA rule above): the final scene recaps the key ideas and gives no call to action."}
 - Use this duration window (not the raw scene-count range alone) to pick the nearest row in the word-count budget table above.
 
 ${spec.promptGuidance()}

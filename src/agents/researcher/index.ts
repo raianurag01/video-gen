@@ -131,7 +131,7 @@ export class ResearcherAgent {
 
     // ── STAGE 3: VERIFY (Layer A: Pure Deterministic Check) ──
     logger.info({ draftId }, "ResearcherAgent [Stage 3: VERIFY] running anti-hallucination & structure validators");
-    let verification = validateResearchPack(pack, sourceText, plan);
+    let verification = validateResearchPack(pack, sourceText, plan, input.platform);
 
     let critique: ResearchCritique | undefined = undefined;
     if (enableCritic && verification.score < 0.75) {
@@ -233,7 +233,7 @@ export class ResearcherAgent {
         );
 
         // Re-verify after repair
-        verification = validateResearchPack(pack, sourceText, plan);
+        verification = validateResearchPack(pack, sourceText, plan, input.platform);
         critique = undefined; // reset critique after repair
       } catch (repairErr) {
         logger.error({ repairErr, attempt }, "Repair attempt failed");

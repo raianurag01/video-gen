@@ -2,6 +2,7 @@ import "dotenv/config";
 import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
+import { getModelName } from "../core/gemini";
 import type { PexelsPhoto } from "../services/pexels";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -40,7 +41,7 @@ async function inlineImage(url: string): Promise<{ mimeType: string; data: strin
 
 async function judge(image: { mimeType: string; data: string }, prompt: string): Promise<boolean> {
   const r = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: getModelName(),
     contents: [{ role: "user", parts: [{ inlineData: image }, { text: prompt }] }],
   });
   return /VERDICT:\s*ACCEPT/i.test(r.text ?? "");

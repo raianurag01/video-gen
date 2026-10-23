@@ -3,6 +3,7 @@ import type { Script } from "./scriptWriter";
 import { callGemini } from "../core/geminiRetry";
 import { zodToGemini } from "../core/zodToGemini";
 import { logger } from "../core/logger";
+import type { MetadataStyle } from "../pipeline/destinationSpec";
 import { getRelevantLessons, formatLessonsBlock } from "../pipeline/agentMemory";
 
 export interface PublishMetadata {
@@ -11,9 +12,22 @@ export interface PublishMetadata {
   tags: string[];
   firstCommentHook: string;
   chapters?: { time: string; label: string }[];
+  /** Web sources the script's research cited. Empty when there were none. */
+  sources?: string[];
 }
 
-export type Platform = "youtube" | "instagram" | "x";
+// The metadata styles are the destination registry's: each destination row
+// names the one it is written in.
+export type Platform = MetadataStyle;
+
+// Only YouTube descriptions have room for a source list; the short-form
+// platforms get the list in `sources` for the uploader to place.
+export function attachSources(meta: PublishMetadata, sources: string[], platform: Platform): PublishMetadata {
+  const description = platform === "youtube" && sources.length > 0
+    ? `${meta.description}\n\nSources:\n${sources.map((s) => `- ${s}`).join("\n")}`
+    : meta.description;
+  return { ...meta, description, sources: [...sources] };
+}
 
 // ── Zod schemas for Gemini output ──
 const ChapterSchema = z.object({
@@ -64,10 +78,12 @@ export class PublisherAgent {
     topic: string,
     script: Script | null | undefined,
     platform: Platform,
-    researchData?: string
+    researchData?: string,
+    /** Charges the metadata call to the draft it describes. */
+    draftId?: string
   ): Promise<PublishMetadata> {
     try {
-      return await this.generateWithAI(topic, script, platform, researchData);
+      return await this.generateWithAI(topic, script, platform, researchData, draftId);
     } catch (err) {
       logger.warn({ error: (err as Error).message, platform }, "AI metadata generation failed — using fallback");
       return this.generateFallback(topic, platform, researchData);
@@ -78,7 +94,8 @@ export class PublisherAgent {
     topic: string,
     script: Script | null | undefined,
     platform: Platform,
-    researchData?: string
+    researchData?: string,
+    draftId?: string
   ): Promise<PublishMetadata> {
     // Build scene summary with real timestamps if available
     const sceneSummary = script
@@ -103,6 +120,7 @@ export class PublisherAgent {
     const result = await callGemini<PublishMetadata>({
       agentName: "publisher",
       action: "generate_metadata",
+      draftId,
       contents: `You are a social media SEO specialist. Generate publishing metadata for a ${totalDuration}-second short-form video.
 
 ${PLATFORM_INSTRUCTIONS[platform]}

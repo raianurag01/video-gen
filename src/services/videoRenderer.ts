@@ -5,7 +5,7 @@ import { z } from "zod";
 import { validateVideoLayout } from "./layoutValidator";
 import { overlaySoundEffects, computeSfxEvents } from "./soundEffects";
 import type { CanvasSize, QualityPreset } from "../pipeline/styleSpec";
-import { FFMPEG, assertChunkOutput, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
+import { FFMPEG, assertChunkOutput, writeChunkAtomically, spawnFfmpeg, spawnFfmpegPiped, probeMediaDuration as probeDuration, probeVideoStreamDuration } from "../core/ffmpeg";
 import { extractSourceSegment, renderImageSegment, normalizeChunk, applyFfmpegEffects } from "./segmentRenderer";
 import { partitionPlan, type RenderUnit } from "../pipeline/timelineCompiler";
 import type { ImageSegment, SourceSegment } from "../pipeline/timeline";
@@ -32,6 +32,9 @@ const SceneSchema = z.object({
   text: z.string(),
   visualCue: z.string(),
   durationEstimate: z.number(),
+  // The script's audio.pauseAfter for this scene: real silence held after the
+  // narration, so scenes do not run into each other. Zero on the last scene.
+  pauseAfter: z.number().optional(),
   actionMarker: z.enum(["zoom_in", "zoom_out", "none"]),
   speakerId: z.enum(["host_A", "host_B"]).optional(),
   brollAssetPath: z.string().optional(),
@@ -279,15 +282,19 @@ export class VideoRenderer {
     stageEffects?: unknown[],
     sourceComposite?: { sourceVideoPath: string; sourceInPoint: number; sourceDuration: number }
   ): Promise<void> {
-    if (
-      scene.speakerId &&
-      scene.brollAssetPath && fs.existsSync(scene.brollAssetPath) &&
-      scene.hostVideoPath && fs.existsSync(scene.hostVideoPath)
-    ) {
-      await this.renderScenePiP(scene, audioPath, outputPath, signal, renderPreset);
-    } else {
-      await this.renderScene(scene, audioPath, outputPath, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
-    }
+    // The chunk path is the render cache key, so the encode lands there only
+    // once it is complete; a cancelled render leaves nothing to be served.
+    await writeChunkAtomically(outputPath, async (part) => {
+      if (
+        scene.speakerId &&
+        scene.brollAssetPath && fs.existsSync(scene.brollAssetPath) &&
+        scene.hostVideoPath && fs.existsSync(scene.hostVideoPath)
+      ) {
+        await this.renderScenePiP(scene, audioPath, part, signal, renderPreset);
+      } else {
+        await this.renderScene(scene, audioPath, part, narration, timestamps, allScenes, signal, stagePath, renderPreset, themeColors, artStyle, stageEffects, sourceComposite);
+      }
+    });
   }
 
   // Concatenates already-rendered scene chunk files into the final output.
@@ -579,7 +586,13 @@ export class VideoRenderer {
       // hears, and the stage's own word timings are derived from it.
       const audioDuration = probeDuration(resolvedAudio);
       const stageDuration = await page.evaluate(() => (globalThis as any).__stage.duration as number);
-      const duration = Math.max(0.2, audioDuration || stageDuration || scene.durationEstimate || 1);
+      // The scene's pause is held after the narration ends, which is the gap
+      // between one scene and the next. -shortest would otherwise cut the chunk
+      // back to the narration, so the audio is padded by the same amount.
+      // durationEstimate already spans to the next scene's timestamp, so the
+      // tail is only added when the audio file is the authority.
+      const tail = audioDuration ? Math.max(0, scene.pauseAfter ?? 0) : 0;
+      const duration = Math.max(0.2, (audioDuration || stageDuration || scene.durationEstimate || 1) + tail);
       const frameCount = Math.max(1, Math.ceil(duration * fps));
 
       const ff = spawnFfmpegPiped([
@@ -589,6 +602,7 @@ export class VideoRenderer {
         "-c:v", "libx264", "-preset", preset.ffmpegPreset, "-crf", String(preset.crf),
         "-pix_fmt", "yuv420p", "-r", String(fps),
         "-c:a", "aac", "-b:a", "192k",
+        ...(tail > 0.05 ? ["-af", `apad=pad_dur=${tail.toFixed(2)}`] : []),
         "-shortest",
         outputPath,
       ], signal);

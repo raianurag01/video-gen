@@ -20,18 +20,30 @@
     #overlay-container { position: absolute; inset: 0; display: none; }
 
     /* One big drawn illustration per scene, revealed by a hand. */
-    #board { position: absolute; left: 60px; right: 60px; top: 90px; bottom: 400px; }
+    /* Ends above the subtitle block (which starts around y=1340), not behind
+       it: at bottom:400px the board ran to y=1520 and the karaoke line was
+       printed across the middle of the drawing. */
+    #board { position: absolute; left: 60px; right: 60px; top: 90px; bottom: 880px; }
 
     /* Vector illustration drawn stroke-by-stroke (preferred). */
     .wb-draw { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
-    .wb-draw svg { display: block; width: 100%; height: 100%; }
-    .wb-draw svg path { fill: none; stroke: var(--wb-stroke, #16324f); stroke-width: var(--wb-stroke-w, 4); stroke-linecap: round; stroke-linejoin: var(--wb-stroke-join, round); }
+    /* Multiply on the whole svg, not on the <image> inside it: an element
+       blends with its own svg canvas, so the picture's white paper stayed white
+       and left a halo on the cream board. At this level it blends with the
+       board itself (white x anything = that thing), so only the lines show. */
+    .wb-draw svg { display: block; width: 100%; height: 100%; mix-blend-mode: multiply; }
+    /* The traced paths are the pen's route, never the picture: invisible, but
+       still laid out so getPointAtLength/getScreenCTM can be read off them. */
+    .wb-draw svg path.wb-geom { fill: none; stroke: none; }
+    .wb-draw svg path.wb-mask-stroke { fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: var(--wb-stroke-join, round); }
     .wb-draw-hand {
       position: absolute; width: 200px; height: 200px; left: 0; top: 0;
       transform: translate(-9999px, -9999px); pointer-events: none; z-index: 5;
     }
     .wb-draw-caption {
-      position: absolute; left: 0; right: 0; bottom: 30px; text-align: center;
+      /* Below the board, not on it: the drawing fills its box, so a caption
+         inside was printed across the picture. */
+      position: absolute; left: 0; right: 0; bottom: -96px; text-align: center;
       font-size: 58px; font-weight: 700; color: var(--stage-accent); line-height: 1.05;
       opacity: 0; transition: opacity .4s ease;
     }
@@ -224,9 +236,19 @@
   let currentDraw = null; // { segs:[{el,len,cum}], total, hand, startMs, durMs, container }
   const HAND_TIP = { x: 42, y: 24 }; // where the pen tip sits inside the 200px hand box
 
-  function setupVectorDraw(container, svgEl, handEl) {
+  function setupVectorDraw(container, svgEl, handEl, imageUrl) {
     const paths = Array.from(svgEl.querySelectorAll('path'));
     if (!paths.length) return null;
+    // The traced paths are geometry only — the pen's route. What the viewer
+    // sees is the generated drawing itself (imageUrl), revealed along that
+    // route. Drawing the trace instead loses the picture: potrace emits one
+    // path whose holes depend on its even-odd fill rule, and vectorize.ts
+    // splits it per shape, so a filled jar becomes a solid silhouette and a
+    // stroked one becomes a hollow double outline.
+    const srcW = parseFloat(svgEl.getAttribute('width')) || 1024;
+    const srcH = parseFloat(svgEl.getAttribute('height')) || 1024;
+    const srcMin = Math.min(srcW, srcH);
+    for (const el of paths) el.setAttribute('class', 'wb-geom');
     // Auto-trim: fit the viewBox to the actual drawing bbox (+padding) so it
     // fills the frame regardless of the source image's margins.
     try {
@@ -236,12 +258,94 @@
     } catch {}
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
 
-    const segs = []; let total = 0;
-    for (const el of paths) {
-      const len = el.getTotalLength() || 0;
-      el.style.strokeDasharray = len; el.style.strokeDashoffset = len;
-      segs.push({ el, len, cum: total }); total += len;
+    // One mask over the whole picture: every traced outline copied in, stroked
+    // white, each revealed in turn by its own dash offset. White shows the
+    // drawing through, so the picture appears where the pen has been.
+    const vb = (svgEl.getAttribute('viewBox') || '0 0 1000 1000').split(/\s+/).map(Number);
+    const vbMin = Math.min(vb[2] || 1000, vb[3] || 1000);
+
+    // How thick is this traced line, in viewBox units? A traced marker stroke is
+    // a long thin closed region, so area / (perimeter / 2) recovers its width.
+    // Guessing instead (a fixed percentage of the frame) gets it wrong in both
+    // directions: too thin and the shape stays hollow until it pops in at the
+    // end, too fat and the whole shape appears the moment the pen starts.
+    function strokeThickness(el, len) {
+      if (!len) return vbMin * 0.02;
+      const n = Math.max(40, Math.min(240, Math.round(len / 2)));
+      let area = 0, prev = el.getPointAtLength(0);
+      for (let k = 1; k <= n; k++) {
+        const pt = el.getPointAtLength((len * k) / n);
+        area += prev.x * pt.y - pt.x * prev.y; // shoelace
+        prev = pt;
+      }
+      const t = (Math.abs(area) / 2) / (len / 2);
+      // Fall back to the frame-relative guess if the shape isn't line-like.
+      return (isFinite(t) && t > 0) ? t : vbMin * 0.02;
     }
+    const svgNS = 'http://www.w3.org/2000/svg';
+    let defs = svgEl.querySelector('defs');
+    if (!defs) { defs = document.createElementNS(svgNS, 'defs'); svgEl.insertBefore(defs, svgEl.firstChild); }
+    const uid = 'wbm' + Math.random().toString(36).slice(2, 8);
+
+    const mask = document.createElementNS(svgNS, 'mask');
+    mask.setAttribute('id', uid);
+    mask.setAttribute('maskUnits', 'userSpaceOnUse');
+    // The region must be stated explicitly: its default is a percentage of the
+    // viewport measured from user-space origin 0, and the trimmed viewBox above
+    // usually starts somewhere else, which would leave the picture outside the
+    // mask box and hide all of it.
+    mask.setAttribute('x', '0');
+    mask.setAttribute('y', '0');
+    mask.setAttribute('width', String(srcW));
+    mask.setAttribute('height', String(srcH));
+    defs.appendChild(mask);
+
+    const segs = []; let total = 0;
+    for (let i = 0; i < paths.length; i++) {
+      const el = paths[i];
+      const len = el.getTotalLength() || 0;
+      // Comfortably wider than the traced line, so the pen uncovers its whole
+      // width plus a margin. Overshoot is free here: the drawing is black on
+      // white and multiplies into the board, so revealing extra white shows
+      // nothing. Too narrow would slice the line lengthwise.
+      // Clamped to a plausible nib: the estimate assumes a long thin region,
+      // which a ring's outer contour is not — a traced picture frame encloses
+      // most of the canvas, so area/half-perimeter calls it a 500px-wide line
+      // and the mask uncovers the whole drawing at once.
+      const nib = strokeThickness(el, len) * 2.5 * (0.85 + (stroke.w / 4) * 0.15);
+      const maskW = Math.max(srcMin * 0.008, Math.min(nib, srcMin * 0.04));
+
+      const maskPath = document.createElementNS(svgNS, 'path');
+      maskPath.setAttribute('d', el.getAttribute('d') || '');
+      maskPath.setAttribute('class', 'wb-mask-stroke');
+      maskPath.setAttribute('stroke-width', String(maskW));
+      maskPath.style.strokeDasharray = len;
+      maskPath.style.strokeDashoffset = len;
+      mask.appendChild(maskPath);
+
+      // Pen position is read off the rendered geometry path, not this copy: an
+      // element inside <defs> has no screen box to measure.
+      segs.push({ el, maskPath, len, cum: total, filled: false });
+      total += len;
+    }
+
+    // Held at zero opacity until the pen stops (see tickDraw), then switched on
+    // so nothing the trace missed is left out of the finished drawing.
+    const finalReveal = document.createElementNS(svgNS, 'rect');
+    finalReveal.setAttribute('x', '0'); finalReveal.setAttribute('y', '0');
+    finalReveal.setAttribute('width', String(srcW)); finalReveal.setAttribute('height', String(srcH));
+    finalReveal.setAttribute('fill', '#fff');
+    finalReveal.style.fillOpacity = '0';
+    mask.appendChild(finalReveal);
+
+    // The picture itself, masked by the strokes above. Multiply blending drops
+    // its white paper into the board, leaving only the drawn lines.
+    const img = document.createElementNS(svgNS, 'image');
+    img.setAttribute('href', imageUrl || '');
+    img.setAttribute('x', '0'); img.setAttribute('y', '0');
+    img.setAttribute('width', String(srcW)); img.setAttribute('height', String(srcH));
+    img.setAttribute('mask', `url(#${uid})`);
+    svgEl.appendChild(img);
 
     // Camera pan targets: normalized (0-1) position of the FIRST stroke's start
     // and the LAST stroke's end within the trimmed viewBox, so the "camera" can
@@ -258,7 +362,7 @@
       }
     } catch {}
 
-    return { segs, total: total || 1, hand: handEl, svgEl, panFrom, panTo };
+    return { segs, total: total || 1, hand: handEl, svgEl, panFrom, panTo, finalReveal, revealed: false };
   }
 
   function tickDraw() {
@@ -272,9 +376,9 @@
       const drawn = d.total * p;
       let cur = null, localLen = 0;
       for (const s of d.segs) {
-        if (drawn >= s.cum + s.len) { s.el.style.strokeDashoffset = 0; }
-        else if (drawn > s.cum) { const l = drawn - s.cum; s.el.style.strokeDashoffset = s.len - l; cur = s; localLen = l; }
-        else { s.el.style.strokeDashoffset = s.len; }
+        if (drawn >= s.cum + s.len) { s.maskPath.style.strokeDashoffset = 0; }
+        else if (drawn > s.cum) { const l = drawn - s.cum; s.maskPath.style.strokeDashoffset = s.len - l; cur = s; localLen = l; }
+        else { s.maskPath.style.strokeDashoffset = s.len; }
       }
       // Camera: a gentle push-in (Ken Burns) whose focus drifts from where the
       // drawing starts toward where it ends. Subtle on purpose (max ~11% zoom)
@@ -301,6 +405,9 @@
           }
         } catch {}
       } else if (d.hand && p >= 1) {
+        // Done: uncover the whole frame, so anything the trace missed (a faint
+        // line under the threshold) is still part of the finished drawing.
+        if (d.finalReveal && !d.revealed) { d.finalReveal.style.fillOpacity = '1'; d.revealed = true; }
         d.hand.style.opacity = 0;
         const cap = d.container.querySelector('.wb-draw-caption'); if (cap) cap.style.opacity = 1;
       }
@@ -316,7 +423,7 @@
     currentDraw = null;
 
     const cards = cardsBySceneId.get(sceneId) || [];
-    const vector = cards.find((c) => c.drawSvg);
+    const vector = cards.find((c) => c.drawSvg && c.image);
     const hero = cards.find((c) => c.image);
 
     if (vector) {
@@ -325,7 +432,7 @@
       const container = boardEl.querySelector('.wb-draw');
       const svgEl = container.querySelector('svg');
       const handEl = container.querySelector('.wb-draw-hand');
-      const setup = setupVectorDraw(container, svgEl, handEl);
+      const setup = setupVectorDraw(container, svgEl, handEl, fileUrl(vector.image));
       if (setup) currentDraw = { ...setup, container, startMs: performance.now(), durMs: drawDurationMs(sceneId) };
     } else if (hero) {
       // Fallback: the raster illustration revealed by a wipe.

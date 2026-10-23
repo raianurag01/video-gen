@@ -176,10 +176,21 @@ export function buildReframeFilter(
   ].join(",");
 }
 
-/** Even sample timestamps across a clip, for driving a detector. */
-export function sampleTimes(durationSeconds: number, intervalSeconds = 0.5): number[] {
+/**
+ * Most frames one reframe job may sample. A paid detector bills per frame, so
+ * the count has to be bounded by the job, not by the input: a two-hour talk at
+ * 0.5 s is 14,400 frames.
+ */
+export const MAX_REFRAME_SAMPLES = 600;
+
+/**
+ * Even sample timestamps across a clip, for driving a detector. A long clip
+ * gets a wider interval rather than more frames than `maxSamples`.
+ */
+export function sampleTimes(durationSeconds: number, intervalSeconds = 0.5, maxSamples = MAX_REFRAME_SAMPLES): number[] {
   const out: number[] = [];
-  for (let t = 0; t < durationSeconds; t += intervalSeconds) {
+  const step = Math.max(intervalSeconds, durationSeconds / Math.max(1, maxSamples));
+  for (let t = 0; t < durationSeconds && out.length < maxSamples; t += step) {
     out.push(Number(t.toFixed(3)));
   }
   return out;
