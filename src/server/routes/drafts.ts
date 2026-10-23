@@ -42,6 +42,8 @@ interface GeneratedScripts {
   groundingNote?: string | null;
   groundingUnsupported?: UnsupportedSentence[];
   sources: string[];
+  /** The deterministic validator's verdict per variant; picks the active one. */
+  validations?: Record<string, ScriptValidationResult>;
   styleType: StyleType;
   platform: Platform;
   deliveryPreset: DeliveryPresetId;
@@ -58,10 +60,16 @@ function storeGeneratedDraft(
   id: string,
   g: GeneratedScripts
 ) {
+  // The first variant that passes the length rule is the one voiced next; a
+  // failing one never becomes active while another passes.
+  const ids = Object.keys(g.variants);
+  const lengthFailure = (id: string) => g.validations?.[id]?.hardFailures.find((f) => f.startsWith("H_DURATION")) ?? null;
+  const passing = ids.find((id) => !lengthFailure(id));
   const script = {
     topic: g.topic,
     variants: g.variants,
-    activeVariantId: Object.keys(g.variants)[0] ?? null,
+    activeVariantId: passing ?? ids[0] ?? null,
+    lengthBlocked: passing || ids.length === 0 ? null : `No variant passes the length rule. ${lengthFailure(ids[0])}`,
     researchPack: g.researchPack,
     grounded: g.grounded,
     groundingNote: g.groundingNote ?? null,
@@ -391,6 +399,7 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
 
       const existing = draftId ? deps.draftsDb.getDraft(draftId) : undefined;
       const draft = storeGeneratedDraft(deps.draftsDb, existing, newDraftId, {
+        validations,
         topic: researchResult.pack.topic || topic,
         variants,
         researchPack: researchResult.pack,
@@ -431,10 +440,10 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
       const { topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources } = await researchThenGenerate(
         researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, enableWebGrounding, resolvedDelivery
       );
-      validateVariants(variants, resolvedStyle, resolvedPlatform);
+      const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
 
       const draft = storeGeneratedDraft(deps.draftsDb, forceRedraft ? existing : undefined, newDraftId, {
-        topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources,
+        topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources, validations,
         styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
       });
       res.json(draft);
@@ -560,10 +569,10 @@ export function createDraftsRoutes(deps: RouteDependencies): Router {
         const { topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources } = await researchThenGenerate(
           researcher, deps.scriptwriter, researchText, resolvedStyle, resolvedPlatform, newDraftId, wantsWebGrounding, resolvedDelivery
         );
-        validateVariants(variants, resolvedStyle, resolvedPlatform);
+        const validations = validateVariants(variants, resolvedStyle, resolvedPlatform);
 
         const draft = storeGeneratedDraft(deps.draftsDb, wantsForceRedraft ? existing : undefined, newDraftId, {
-          topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources,
+          topic, variants, researchPack, grounded, groundingNote, groundingUnsupported, sources, validations,
           styleType: resolvedStyle, platform: resolvedPlatform, deliveryPreset: resolvedDelivery,
         });
         res.json(draft);

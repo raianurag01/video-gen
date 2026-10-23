@@ -10,8 +10,6 @@
 // in the rules data file (see `policyRef`). They change; the owner verifies
 // them there, not here.
 
-import { destinationForPlatform } from "./platformSpec";
-
 export type Destination = "youtube_long" | "youtube_shorts" | "tiktok" | "reels" | "linkedin" | "x";
 
 /** How the publisher writes metadata. LinkedIn takes YouTube's long, sourced description. */
@@ -22,8 +20,13 @@ export interface DestinationSpec {
   label: string;
   aspect: "16:9" | "9:16";
   canvas: { width: number; height: number };
-  /** Accepted length in seconds, inclusive. Short-form stops at the product's 90 s. */
-  lengthBand: [number, number];
+  /**
+   * The one length rule, in seconds. Scripts are written and validated against
+   * `target` (scriptCritic H_DURATION, with its tolerance); a file is accepted
+   * for export anywhere from `min` to `max`. Short-form aims for 30-60 s and
+   * stops at 90 s.
+   */
+  length: { min: number; target: [number, number]; max: number };
   maxFileBytes: number;
   fps: number;
   videoCodec: "h264";
@@ -63,7 +66,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     label: "YouTube (long-form)",
     aspect: "16:9",
     canvas: { width: 1920, height: 1080 },
-    lengthBand: [60, 3600],
+    length: { min: 60, target: [300, 600], max: 3600 },
     maxFileBytes: 256 * GB,
     fps: 30,
     videoCodec: "h264",
@@ -80,7 +83,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     ...SHORT_FORM,
     id: "youtube_shorts",
     label: "YouTube Shorts",
-    lengthBand: [5, 90],
+    length: { min: 5, target: [30, 60], max: 90 },
     maxFileBytes: 256 * GB,
     captionSafeZone: { top: 0.08, bottom: 0.2, left: 0.05, right: 0.12 },
     metadataStyle: "youtube",
@@ -90,7 +93,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     ...SHORT_FORM,
     id: "tiktok",
     label: "TikTok",
-    lengthBand: [5, 90],
+    length: { min: 5, target: [30, 60], max: 90 },
     maxFileBytes: 287 * MB,
     captionSafeZone: { top: 0.08, bottom: 0.2, left: 0.05, right: 0.15 },
     metadataStyle: "instagram",
@@ -100,7 +103,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     ...SHORT_FORM,
     id: "reels",
     label: "Instagram / Facebook Reels",
-    lengthBand: [5, 90],
+    length: { min: 5, target: [30, 60], max: 90 },
     maxFileBytes: 4 * GB,
     captionSafeZone: { top: 0.14, bottom: 0.3, left: 0.05, right: 0.12 },
     metadataStyle: "instagram",
@@ -110,7 +113,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     ...SHORT_FORM,
     id: "linkedin",
     label: "LinkedIn",
-    lengthBand: [5, 600],
+    length: { min: 5, target: [30, 90], max: 600 },
     maxFileBytes: 5 * GB,
     captionSafeZone: { top: 0.05, bottom: 0.12, left: 0.05, right: 0.05 },
     maxSpendUsd: 2.5,
@@ -121,7 +124,7 @@ export const DESTINATIONS: Record<Destination, DestinationSpec> = {
     ...SHORT_FORM,
     id: "x",
     label: "X",
-    lengthBand: [5, 140],
+    length: { min: 5, target: [30, 60], max: 140 },
     maxFileBytes: 512 * MB,
     captionSafeZone: { top: 0.05, bottom: 0.12, left: 0.05, right: 0.05 },
     metadataStyle: "x",
@@ -137,10 +140,4 @@ export function isDestination(v: unknown): v is Destination {
 
 export function getDestination(id: Destination): DestinationSpec {
   return DESTINATIONS[id];
-}
-
-/** A draft's destination: the one chosen, else the one its pacing target implies. */
-export function draftDestination(vc?: { destination?: unknown; platform?: unknown }): Destination | null {
-  if (isDestination(vc?.destination)) return vc.destination;
-  return vc?.platform ? destinationForPlatform(vc.platform) : null;
 }

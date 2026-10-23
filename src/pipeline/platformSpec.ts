@@ -4,15 +4,15 @@
 // and any future render-side duration logic all read the same numbers
 // instead of re-deriving them.
 
-import type { Destination } from "./destinationSpec";
+import { DESTINATIONS, isDestination, type Destination } from "./destinationSpec";
 
 export type Platform = "general" | "tiktok_reels" | "youtube_shorts" | "linkedin" | "lesson_overview" | "lesson_explainer";
 
 export interface PlatformSpec {
   id: Platform;
   label: string;
-  // Optimal total video length range in seconds, per the platform's own
-  // documented engagement/completion-rate research.
+  // Target total length in seconds. For a row that names a destination this is
+  // that destination's `length.target`, so pacing and export read one rule.
   targetDurationRange: [number, number];
   pacingNote: string;
   // Whether the final scene/beat must be a call to action. Lessons end on a
@@ -38,7 +38,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
   tiktok_reels: {
     id: "tiktok_reels",
     label: "TikTok / Instagram Reels",
-    targetDurationRange: [7, 20],
+    targetDurationRange: DESTINATIONS.tiktok.length.target,
     pacingNote: "Extremely tight attention window — the hook must land in the first 1-2 seconds, cut anything that isn't essential, and keep every scene short.",
     requiresCta: true,
     destination: "tiktok",
@@ -46,7 +46,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
   youtube_shorts: {
     id: "youtube_shorts",
     label: "YouTube Shorts",
-    targetDurationRange: [15, 30],
+    targetDurationRange: DESTINATIONS.youtube_shorts.length.target,
     pacingNote: "Slightly more room than TikTok/Reels to build a complete thought, but still vertical-short pacing — no slow build-ups.",
     requiresCta: true,
     destination: "youtube_shorts",
@@ -54,7 +54,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
   linkedin: {
     id: "linkedin",
     label: "LinkedIn",
-    targetDurationRange: [30, 90],
+    targetDurationRange: DESTINATIONS.linkedin.length.target,
     pacingNote: "A more patient, professional audience — you can spend a few extra seconds establishing credibility/context before the payoff, and the CTA should read as professional (e.g. \"follow for more insights\"), not hypey.",
     requiresCta: true,
     destination: "linkedin",
@@ -74,7 +74,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
   lesson_explainer: {
     id: "lesson_explainer",
     label: "Long-form explainer (YouTube)",
-    targetDurationRange: [300, 600],
+    targetDurationRange: DESTINATIONS.youtube_long.length.target,
     pacingNote: "A viewer who chose to learn this topic — a patient teaching pace (about 150 words a minute, so 750-1500 words in total). Build the idea step by step, define each term once, give a concrete example for each key point, and use longer scenes (15-30 seconds of narration each) rather than more of them. End on a short recap of the key ideas, not a social-media call to action.",
     requiresCta: false,
     destination: "youtube_long",
@@ -96,4 +96,10 @@ export function getPlatformSpec(v?: unknown): PlatformSpec {
 /** The delivery destination a pacing target implies, if it names one. */
 export function destinationForPlatform(v?: unknown): Destination | null {
   return getPlatformSpec(v).destination;
+}
+
+/** A draft's destination: the one chosen, else the one its pacing target implies. */
+export function draftDestination(vc?: { destination?: unknown; platform?: unknown }): Destination | null {
+  if (isDestination(vc?.destination)) return vc.destination;
+  return vc?.platform ? destinationForPlatform(vc.platform) : null;
 }

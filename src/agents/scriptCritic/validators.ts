@@ -2,6 +2,7 @@ import type { Script } from "../scriptWriter";
 import type { StyleType } from "../../pipeline/db";
 import { getStyleSpec, assertNarratorModeMatches } from "../../pipeline/styleSpec";
 import { getPlatformSpec } from "../../pipeline/platformSpec";
+import { DESTINATIONS } from "../../pipeline/destinationSpec";
 
 export interface ScriptValidationResult {
   status: "ok" | "degraded" | "failed";
@@ -50,10 +51,12 @@ export function validateScript(script: Script, styleType: StyleType, platform?: 
   const totalSeconds = script.meta.totalSeconds;
   const tolerance = 0.2; // ±20% soft band around the platform's target window
   const hardMin = minSeconds * (1 - tolerance);
-  const hardMax = maxSeconds * (1 + tolerance);
+  // Never past what the destination accepts at export: one length rule.
+  const destMax = platformSpec.destination ? DESTINATIONS[platformSpec.destination].length.max : Infinity;
+  const hardMax = Math.min(maxSeconds * (1 + tolerance), destMax);
   if (totalSeconds < hardMin || totalSeconds > hardMax) {
     hardFailures.push(
-      `H_DURATION: ${totalSeconds}s is outside ${platformSpec.label}'s window (${minSeconds}-${maxSeconds}s, ±${tolerance * 100}% tolerance)`
+      `H_DURATION: ${totalSeconds}s is outside ${platformSpec.label}'s window (${minSeconds}-${maxSeconds}s, ±${tolerance * 100}% tolerance, ${Number(hardMin.toFixed(1))}-${Number(hardMax.toFixed(1))}s)`
     );
   } else if (totalSeconds < minSeconds || totalSeconds > maxSeconds) {
     softWarnings.push(
@@ -71,4 +74,9 @@ export function validateScript(script: Script, styleType: StyleType, platform?: 
   else if (softWarnings.length > 0) status = "degraded";
 
   return { status, hardFailures, softWarnings };
+}
+
+/** The length rule's verdict on a script: its H_DURATION failure, or null when it passes. */
+export function lengthRuleFailure(script: Script, styleType: StyleType, platform?: string): string | null {
+  return validateScript(script, styleType, platform).hardFailures.find((f) => f.startsWith("H_DURATION")) ?? null;
 }

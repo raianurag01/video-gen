@@ -13,7 +13,7 @@ import * as narrationPolish from "../services/narrationPolish";
 import * as transcribe from "../services/transcribe";
 import { createMediaRoutes } from "../server/routes/media";
 import { MediaStore } from "../pipeline/mediaStore";
-import { serve, post, stub, seedDraft } from "./routeHarness";
+import { serve, post, stub, seedDraft, SCRIPT } from "./routeHarness";
 
 const ledgerRows = (draftId: string) =>
   (db.prepare("SELECT COUNT(*) AS n FROM financial_ledger WHERE draftId = ?").get(draftId) as { n: number }).n;
@@ -42,7 +42,8 @@ test("one voice job per draft", async (t) => {
   const served = await serve(createVoiceRoutes({ draftsDb: dbx, outputBase, voicePath: "", mock: false }));
   t.after(served.close);
 
-  const id = seedDraft(dbx);
+  // 40 s: inside the default pacing target, so the length rule lets it be voiced.
+  const id = seedDraft(dbx, { variants: { v1: { ...structuredClone(SCRIPT), meta: { ...SCRIPT.meta, totalSeconds: 40 } } } });
   const body = { draftId: id, variantId: "v1", voiceId: "stock-voice" };
   const statuses = (await Promise.all([
     post(`${served.url}/jobs/generate-voice`, body),

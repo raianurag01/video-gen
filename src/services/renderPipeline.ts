@@ -18,7 +18,7 @@ import { createHash } from "crypto";
 import { Readable } from "node:stream";
 import { pipeline as streamPipeline } from "node:stream/promises";
 import { videoFormatOf } from "../pipeline/musicBrief";
-import { draftDestination } from "../pipeline/destinationSpec";
+import { draftDestination } from "../pipeline/platformSpec";
 import { logger } from "../core/logger";
 
 /**

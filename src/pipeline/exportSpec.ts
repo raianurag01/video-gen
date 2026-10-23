@@ -274,7 +274,7 @@ const SILENCE_LUFS = -70;
 export function checkAgainstDestination(m: MeasuredFile, d: DestinationSpec, only?: CheckedField[]): FieldMismatch[] {
   const out: FieldMismatch[] = [];
   const want = (f: CheckedField) => !only || only.includes(f);
-  const [lo, hi] = d.lengthBand;
+  const { min: lo, max: hi } = d.length;
   if (want("duration") && (m.durationSeconds < lo - DURATION_SLACK_S || m.durationSeconds > hi + DURATION_SLACK_S)) {
     out.push({ field: "duration", expected: `${lo}-${hi}s`, actual: `${m.durationSeconds.toFixed(2)}s` });
   }

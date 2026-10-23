@@ -13,6 +13,7 @@ import { mapWithConcurrency } from "../../core/concurrency";
 import { FFMPEG } from "../../core/ffmpeg";
 import { buildVoiceSettings, applyEmphasisMarkup } from "../../core/ttsProsody";
 import { needsNarration } from "../../pipeline/deliverySpec";
+import { lengthRuleFailure } from "../../agents/scriptCritic/validators";
 import { alignSceneTimings, pacedSpans } from "../../pipeline/timingAligner";
 import { validate } from "../middleware/validate";
 import { Bodies } from "../schemas";
@@ -168,6 +169,21 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
           reason: "this draft's delivery target has no narration",
           audioStatus: "ready",
           audioPath: null,
+        });
+        return;
+      }
+
+      // Never voice a script that fails the length rule. Checked live, so a
+      // revision that fixes (or breaks) the length is judged as it now stands.
+      const styleType = draft.visualConfig.styleType;
+      const platform = draft.visualConfig.platform;
+      const tooLong = lengthRuleFailure(variant, styleType, platform);
+      if (tooLong) {
+        const passing = Object.keys(draft.variants).filter((id) => !lengthRuleFailure(draft.variants[id], styleType, platform));
+        res.status(409).json({
+          error: passing.length
+            ? `Variant '${variantId}' fails the length rule; voice ${passing.map((id) => `'${id}'`).join(" or ")} instead. ${tooLong}`
+            : `No variant passes the length rule, so there is nothing to voice. Revise or regenerate the script. ${tooLong}`,
         });
         return;
       }
