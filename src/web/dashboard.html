@@ -644,6 +644,7 @@
               <option value="EXAVITQu4vr4xnSDxMaL">Sarah (Feminine / Narration)</option>
               <option value="onwK4e9ZLuTAKqWW03F9">Daniel (Masculine / News)</option>
               <option value="IKne3meq5aSn9XLyUdCD">Charlie (Masculine / Energetic)</option>
+              <option value="TX3LPaxmHKxFdv7VOQHJ">Liam (Masculine / Social Creator, High Energy)</option>
               <option value="pNInz6obpgDQGcFmaJgB">Adam (Masculine / Deep Narration)</option>
             </select>
 
@@ -779,7 +780,7 @@
     try {
       const res  = await fetch('/api/jobs/upload-voice', { method: 'POST', body: formData, signal: timeoutController.signal });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
+      if (!res.ok) throw new Error(data.detail || data.error || res.statusText);
 
       clonedVoiceId = data.voiceId;
       voiceDropZone.classList.remove('border-zinc-700/80');
@@ -1092,8 +1093,7 @@
     let text = grounded
       ? '✓ Grounded: every claim was checked against the sources'
       : '✗ Not grounded: claims not checked against the sources. Render, export and publish are blocked.';
-    if (!grounded && data.groundingNote) text += '
-' + data.groundingNote;
+    if (!grounded && data.groundingNote) text += '\n' + data.groundingNote;
     for (const u of unsupported || data.groundingUnsupported || []) text += `
 • Scene ${u.sceneId}: "${u.sentence}" (${u.why})`;
     badge.textContent = text;

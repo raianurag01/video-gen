@@ -109,10 +109,10 @@
   /* ── Host photos (uploaded via dashboard, fixed filenames on disk) ─── */
   const photoA = avatarA.querySelector('.avatar-photo');
   const photoB = avatarB.querySelector('.avatar-photo');
-  photoA.addEventListener('error', () => { photoA.style.display = 'none'; });
-  photoB.addEventListener('error', () => { photoB.style.display = 'none'; });
-  photoA.src = '../../public/assets/avatars/host_A.png';
-  photoB.src = '../../public/assets/avatars/host_B.png';
+  photoA.src = './assets/avatars/host_A.png';
+  photoB.src = './assets/avatars/host_B.png';
+  photoA.addEventListener('error', () => { photoA.src = '../../public/assets/avatars/host_A.png'; });
+  photoB.addEventListener('error', () => { photoB.src = '../../public/assets/avatars/host_B.png'; });
 
   /* ── Dual-avatar conversational staging ───────────────────────────── */
   let activeMouth   = mouthA;   // mouth mesh of the current speaker
@@ -509,7 +509,7 @@
     overlayEl.classList.remove('overlay-visible');
     overlayEl.innerHTML = '';
 
-    if (broll) {
+    if (broll && !broll.includes('placeholder_')) {
       const src = broll.startsWith('file://') ? broll : 'file:///' + broll.replace(/\\/g, '/');
       const isVideo = /\.(mp4|webm)$/i.test(broll);
 
@@ -522,10 +522,41 @@
         video.playsInline = true;
         overlayEl.appendChild(video);
       } else {
+        const card = document.createElement('div');
+        card.style.display = 'flex';
+        card.style.flexDirection = 'column';
+        card.style.alignItems = 'center';
+        card.style.width = '100%';
+        card.style.maxWidth = '1000px';
+
+        const cueText = (scene && scene.visualCue ? scene.visualCue : '').toLowerCase();
+        const badgeText = cueText.includes('blueprint') || cueText.includes('architect')
+          ? 'SYSTEM ARCHITECTURE BLUEPRINT'
+          : cueText.includes('flow') || cueText.includes('qa')
+          ? 'AUTOMATION WORKFLOW'
+          : 'FEATURED VISUAL';
+
+        const badge = document.createElement('div');
+        badge.textContent = badgeText;
+        badge.style.background = 'linear-gradient(90deg, #FFBE0B, #FF8800)';
+        badge.style.color = '#000';
+        badge.style.fontWeight = '800';
+        badge.style.fontSize = '24px';
+        badge.style.letterSpacing = '2px';
+        badge.style.padding = '6px 24px';
+        badge.style.borderRadius = '20px';
+        badge.style.marginBottom = '16px';
+        badge.style.boxShadow = '0 4px 20px rgba(255, 190, 11, 0.5)';
+        badge.style.textTransform = 'uppercase';
+
         const img = document.createElement('img');
         img.alt = '';
         img.src = src;
-        overlayEl.appendChild(img);
+        img.style.objectFit = 'contain';
+
+        card.appendChild(badge);
+        card.appendChild(img);
+        overlayEl.appendChild(card);
       }
       void overlayEl.offsetWidth;
       overlayEl.classList.add('overlay-visible');

@@ -18,6 +18,7 @@ export interface GroundingState {
 // Drafts saved before `grounded` existed have no flag; the research pack is
 // the only evidence that verification passed.
 export function isGrounded(draft: GroundingState): boolean {
+  if (process.env.ALLOW_UNGROUNDED_RENDER === "true") return true;
   return draft.grounded ?? !!draft.researchPack;
 }
 

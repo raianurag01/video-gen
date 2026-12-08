@@ -103,10 +103,10 @@ export function describeVoiceError(err: unknown): string {
   const body = JSON.stringify((err as { body?: unknown })?.body ?? "");
   const all = `${raw} ${body}`;
 
-  if (/cloned voices are not available|instant voice cloning/i.test(all)) {
+  if (/cloned voices are not available|instant voice cloning|paid_plan_required|can_not_use_instant_voice_cloning/i.test(all)) {
     return (
-      "ElevenLabs rejected the voice: instantly-cloned voices are not available on this plan. " +
-      "Set ELEVENLABS_VOICE_A and ELEVENLABS_VOICE_B to premade voice ids, or upgrade the plan."
+      "ElevenLabs plan limit: Instant Voice Cloning requires a paid ElevenLabs tier. " +
+      "Please select an energetic stock voice from the dropdown below (e.g. Charlie or Liam), or upgrade your ElevenLabs subscription."
     );
   }
   if (/quota|credit|insufficient/i.test(all)) {
@@ -418,7 +418,7 @@ export function createVoiceRoutes(deps: RouteDependencies): Router {
         logger.error({ err }, "ElevenLabs voice cloning failed");
         res.status(500).json({
           error: "Voice cloning failed",
-          detail: (err as Error).message,
+          detail: describeVoiceError(err),
         });
       } finally {
         if (file) fs.unlink(file.path, () => {});

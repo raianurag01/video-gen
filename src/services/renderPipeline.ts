@@ -77,6 +77,8 @@ function draftScenesToRendererScenes(scenes: any[], totalSeconds: number) {
       sceneId: s.sceneId,
       text: s.audio.text,
       visualCue: s.visual.action,
+      visualAsset: s.visual?.asset,
+      brollAssetPath: s.brollAssetPath,
       durationEstimate,
       // Held as silence after this scene's narration. The last scene has
       // nothing to separate from, so it ends when the narration does.
@@ -409,7 +411,7 @@ export function createRenderPipeline(deps: RenderPipelineDeps) {
     // Fingerprinting the path alone meant every edit to whiteboard.html or the
     // shared stage scripts served chunks rendered by the old page — a fix to
     // the stage appeared to do nothing until the cache was deleted by hand.
-    const stageStamp = [stagePath, ...["stage-core.js", "stage-effects.js", "stage-effects.css"]
+    const stageStamp = [stagePath, ...["stage-core.js", "stage-effects.js", "stage-effects.css", "style.css"]
       .map((f) => path.join(path.dirname(stagePath), f))]
       .map((f) => {
         try { const st = fs.statSync(f); return `${path.basename(f)}:${st.size}:${st.mtimeMs}`; } catch { return `${path.basename(f)}:missing`; }

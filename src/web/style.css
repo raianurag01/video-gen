@@ -248,16 +248,17 @@ html, body {
 /* ── B-roll overlay ───────────────────────────────────────────────── */
 #overlay-container {
   position: absolute;
-  bottom: 420px;
-  left: 54px;
-  right: 54px;
+  top: 220px;
+  left: 40px;
+  right: 40px;
+  height: 860px;
   display: flex;
   justify-content: center;
-  align-items: flex-end;
+  align-items: center;
   pointer-events: none;
-  z-index: 3;
+  z-index: 10;
   opacity: 0;
-  transform: translateY(40px);
+  transform: translateY(-20px) scale(0.96);
   transition:
     opacity   0.5s ease,
     transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
@@ -265,29 +266,23 @@ html, body {
 
 #overlay-container img,
 #overlay-container video {
-  max-width: 90%;
-  max-height: 600px;
-  width: auto;
+  max-width: 1000px;
+  max-height: 840px;
+  width: 100%;
   height: auto;
-  border-radius: 16px;
+  border-radius: 20px;
   object-fit: contain;
-  box-shadow: 0 8px 48px rgba(0, 0, 0, 0.65);
-  /* Lightweight color grade on raw stock footage — the CSS-filter equivalent
-     of a fast primary-correction node-tree pass (contrast S-curve, punched
-     saturation, slightly lifted brightness), applied by the browser as it
-     renders each frame so it's baked into the Playwright recording at zero
-     extra ffmpeg cost. Kept subtle/neutral rather than a stylized tint so it
-     reads as "graded," not filtered, across arbitrary topics. */
-  filter: contrast(1.08) saturate(1.18) brightness(1.02);
+  background: rgba(13, 17, 23, 0.95);
+  border: 3px solid rgba(255, 227, 26, 0.7);
+  box-shadow:
+    0 24px 80px rgba(0, 0, 0, 0.9),
+    0 0 45px rgba(255, 227, 26, 0.35);
+  filter: contrast(1.12) saturate(1.15) brightness(1.08);
 }
 
-/* Qualified with the #overlay-container id so this beats the base
-   #overlay-container{opacity:0} rule on specificity (ID rules always win over
-   a plain class rule regardless of source order) — otherwise the overlay never
-   becomes visible no matter what JS does to its classList. */
 #overlay-container.overlay-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
 }
 
 /* Platform safe-zone margins — cleared of TikTok/Reels/Shorts native UI

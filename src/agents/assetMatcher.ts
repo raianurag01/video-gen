@@ -39,10 +39,13 @@ function extractKeyword(text: string, visualCue: string): string {
 }
 
 function findLocalAsset(keyword: string): string | null {
+  if (!keyword) return null;
   for (const ext of [".png", ".jpg", ".jpeg", ".webp"]) {
     const p = path.join(BROLL_DIR, `${keyword}${ext}`);
     if (fs.existsSync(p)) return p;
   }
+  const directPath = path.resolve(BROLL_DIR, keyword);
+  if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) return directPath;
   return null;
 }
 
@@ -62,9 +65,6 @@ async function generatePlaceholder(keyword: string, durationSeconds: number): Pr
       outPath,
     ], { timeout: 30_000 });
   } catch (err) {
-    // A silently-written 0-byte file used to be returned here, which looked like a valid asset to
-    // every downstream consumer and only surfaced as a confusing mux/render failure much later.
-    // Fail loudly here instead, at the point the actual problem occurred.
     try { fs.unlinkSync(outPath); } catch { /* nothing partial to clean up */ }
     logger.error({ keyword, error: (err as Error).message }, "FFmpeg placeholder generation failed");
     throw new Error(`Failed to generate placeholder clip for keyword '${keyword}': ${(err as Error).message}`);
@@ -74,6 +74,28 @@ async function generatePlaceholder(keyword: string, durationSeconds: number): Pr
 
 // Resolves a scene's b-roll from the local library or a generated placeholder.
 async function resolveLocalAsset(scene: Scene): Promise<string> {
+  const visualAsset = (scene as any).visualAsset;
+  if (visualAsset) {
+    const matched = findLocalAsset(visualAsset);
+    if (matched) return matched;
+  }
+  if (scene.brollAssetPath && fs.existsSync(scene.brollAssetPath)) {
+    return scene.brollAssetPath;
+  }
+
+  // Check if any word in visualCue or text matches an existing asset in BROLL_DIR
+  try {
+    const files = fs.readdirSync(BROLL_DIR);
+    const combined = `${scene.visualCue} ${scene.text}`.toLowerCase();
+    for (const f of files) {
+      if (f.startsWith("placeholder_")) continue;
+      const base = path.basename(f, path.extname(f)).toLowerCase();
+      if (base.length >= 4 && combined.includes(base)) {
+        return path.join(BROLL_DIR, f);
+      }
+    }
+  } catch {}
+
   const keyword = extractKeyword(scene.text, scene.visualCue);
   return findLocalAsset(keyword) ?? await generatePlaceholder(keyword, scene.durationEstimate);
 }
@@ -101,10 +123,22 @@ export class AssetMatcherAgent {
       if (scene.brollAssetPath && fs.existsSync(scene.brollAssetPath)) {
         return scene;
       }
+      // Explicit visual asset (e.g. blueprint / uploaded diagram) always takes priority
+      const visualAsset = (scene as any).visualAsset;
+      if (visualAsset) {
+        const local = findLocalAsset(visualAsset);
+        if (local) return { ...scene, brollAssetPath: local };
+      }
+
+      const localCandidate = await resolveLocalAsset(scene);
+      if (localCandidate && !path.basename(localCandidate).startsWith("placeholder_")) {
+        return { ...scene, brollAssetPath: localCandidate };
+      }
+
       const keyword = stockKeywords[scene.sceneId] ?? extractKeyword(scene.text, scene.visualCue);
       const sceneContext = [scene.visualCue, scene.text].filter(Boolean).join(" — ").slice(0, 300);
       const clip = await fetchStockClip(keyword, stockDir, sceneContext, draftId);
-      return { ...scene, brollAssetPath: clip ?? await resolveLocalAsset(scene) };
+      return { ...scene, brollAssetPath: clip ?? localCandidate };
     }, false);
   }
 }
